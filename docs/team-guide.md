@@ -1,0 +1,205 @@
+# Team guide
+
+A walkthrough for an engineer joining a team vault, and for a reader running a first sync, report and dashboard.
+
+It assumes someone has already created the vault. If that someone is you, start with [the admin guide](admin.md). Every excerpt on this page comes from a run on synthetic sessions with made-up people.
+
+## Part 1: an engineer joins and shares
+
+You need Python 3.9 or newer, git, [age](https://github.com/FiloSottile/age), a coding agent, and push access to the team's vault repository.
+
+### 1. Clone agentscan and join the vault
+
+```bash
+git clone https://github.com/detkin/agentscan.git && cd agentscan
+claude        # or codex, gemini, or any agent that reads files and runs commands
+```
+
+Then `/agentscan setup`, choosing "my team already has a vault". It asks for your work email, name, role and teams. Use the team names your teammates use, spelled the same way: they decide which team leads can read you. Underneath, setup runs:
+
+```bash
+python3 scripts/agentscan.py config set --email you@example.com --name "Your Name" --role engineer --team platform
+python3 scripts/agentscan.py vault join --type git --url git@github.com:your-org/agentscan-vault.git
+```
+
+Joining shows you who can read what you publish:
+
+```text
+Joined the Example Org vault at git@github.com:your-org/agentscan-vault.git
+Your files will be encrypted to: scope `all` (generation 1)
+All readers:
+  Rae Kim <rae.kim@example.com> scopes=all key=age1...
+Readers who can open what you publish: rae.kim@example.com
+A reader added later can open what you publish without asking you; you are told. When a key is rotated you are told and your publishing carries on (vault policy readers_changes: notify).
+```
+
+Three things to take from that screen:
+
+- The people listed can open what you publish today. Nobody else can, including teammates with access to the repository.
+- The vault's owners can add a reader later without asking you, and a new reader can open what you already published. You are told when it happens, and `share show` always lists who can read.
+- If the readers are not who you expected, stop here and ask the vault's owner before sharing anything.
+
+Setup also asks once whether to keep your data flowing automatically. You can say no now and decide later: [Automatic mode](automatic-mode.md).
+
+### 2. Collect and analyze
+
+`/agentscan collect` reads the last 30 days of sessions from every supported tool on your machine. `/agentscan analyze` has your agent split them into episodes and mark anything personal as sensitive. Both stay on your laptop.
+
+If you want to see your own picture first, `/agentscan me` writes a private report that is never published:
+
+```text
+# How I work with AI: November 2026
+
+I ran 27 sessions on 19 days, about 4.7 hours of active time. Most of the tool work sits in one
+long Claude Code session that tuned a benchmark; the rest is many short sessions of feature work,
+refactoring and writing. Two habits stand out: edits are almost always followed by a test run in
+the same prompt, and the agent is connected to the systems around the code.
+
+| Type                        | Episodes | Tool calls | Active time |
+| Feature work                | 10       | 36         | 62 min      |
+| Maintenance and performance | 4        | 194        | 188 min     |
+| Refactoring                 | 4        | 8          | 18 min      |
+```
+
+### 3. Read what would be shared, then publish
+
+`/agentscan share` builds the shareable copy, runs the privacy gate, shows you the plaintext and the readers, and publishes only on your yes. The commands underneath:
+
+```bash
+python3 scripts/agentscan.py share build
+python3 scripts/agentscan.py validate
+python3 scripts/agentscan.py share show
+python3 scripts/agentscan.py share publish --yes
+```
+
+`share show` is the screen you say yes or no to. It prints exactly what would leave the machine and who can open it:
+
+```text
+What would be shared for ann-lee-example-com
+
+Who can read it
+  Rae Kim <rae.kim@example.com>, who reads everyone in the vault
+  Nobody else can open the files, including teammates with access to the vault.
+  The vault's owners can add a reader without asking you. A new reader can open everything
+  you have published, and you are told here and at your next session.
+  Everyone with access to the vault can also see, unencrypted: that you published, when,
+  which months, and the number and size of your files.
+
+What stays on this machine
+  Your sessions, prompt text and file paths. They are never written to a vault.
+  1 episode held back as sensitive: nothing about it is shared except that count, and the
+  scan windows below leave out sessions that were sensitive throughout.
+  Project and ticket names are left out: your own setting is off and the vault's policy is off.
+
+Totals
+  29 episodes from 28 sessions over 2 months (November 2026, December 2026): 134 prompts,
+  261 tool calls, 5h 03m active, 172.2k tokens.
+
+Episodes
+November 2026 (28 episodes)
+  Bug fixing (3)
+    Fix a compile error in a library  (Nov 12, coding, goose; 1 prompt, 3 tool calls, 4 min)
+        Corrected a borrow-checking error in library code and ran the tests; one lookup went
+        through a code-hosting integration.
+    Stabilize an intermittent test  (Nov 27, testing, copilot-vscode; 1 prompt, 1 tool call, 4 min)
+        Ran the test suite against an intermittent sign-in test; no edits were recorded.
+  ...
+```
+
+(Shortened and wrapped to fit. The real screen goes on to list every episode, each month's summary, the tools scanned and the names of installed skills and MCP servers.)
+
+If a line says more than you want a manager to read, ask your agent to reword it or to mark the episode sensitive, and look again. A publish is one commit: your files under `people/<you>/` and one line in the vault's audit log.
+
+```text
+Published 6 file(s) for ann-lee-example-com, removed 0.
+  wrote people/ann-lee-example-com/episodes/2026-11.jsonl.age
+  ...
+Readers who can open your files:
+  Rae Kim <rae.kim@example.com>, who reads everyone in the vault
+```
+
+### 4. Later
+
+- **Next month,** run collect, analyze and share again, or turn on [automatic mode](automatic-mode.md). `share show --since-last-publish` lists only what is new.
+- **When the readers change,** the top of `share show` says so under "Since you last looked", and with automatic mode on you get one line at the start of your next session. If you do not recognize a change, ask the vault's owner before you publish again.
+- **If a publish stops** with a message about keys you have not confirmed, your vault asks each person to approve key changes. Read the change with `readers list`, and run `readers confirm` once you recognize it.
+
+[Privacy](privacy.md) lists every field that is shared.
+
+## Part 2: a reader's first sync, report and dashboard
+
+A reader is someone who holds one of the vault's keys: `all` for everyone, or a team's key for the people on that team.
+
+### 1. Get added
+
+Generate your key and send the public half, the line starting `age1`, to someone who already reads the scope you need:
+
+```bash
+python3 scripts/agentscan.py readers keygen
+```
+
+The private key stays in `~/.agentscan/keys/reader.key`. Back it up somewhere private, and never paste it anywhere. That person runs one `readers add` command, and you can read at once, history included. Join the vault on your machine the same way an engineer does (`/agentscan setup`), so the tool knows where it is.
+
+### 2. Sync
+
+`/agentscan sync` pulls the vault and decrypts what your key opens into a cache on your machine.
+
+```bash
+python3 scripts/agentscan.py sync
+```
+
+```text
+Synced Example Org (git): 1 published, 0 unreadable, 0 missing, 2 readers who do not publish
+  ann-lee-example-com          published  last 2026-12-02T23:06:17Z periods 2026-11,2026-12
+  rae-kim-example-com          reader     last - periods -
+  tom-reyes-example-com        reader     last - periods -
+Reports 0, trend files 0, facts absent
+Your reader key holds: platform (generation 1)
+```
+
+| State | Means |
+| --- | --- |
+| `published` | Your key opened everything the person has in the vault |
+| `unreadable` | The person has published, and at least one file is not encrypted to a key you hold. For a team reader, that is anyone outside your teams |
+| `missing` | On the roster, not a reader, nothing in the vault yet |
+| `reader` | On the roster and in the readers list, nothing in the vault. They are here to read |
+
+`missing` is a fact about the data. It is not a reason to chase anyone. If someone is unreadable and you expected to read them, [the admin guide's troubleshooting section](admin.md#a-reader-sees-someone-as-unreadable) lists the reasons.
+
+### 3. Write a report
+
+`/agentscan report` asks for a month or a number of days, gathers every number with one command, and writes the report with you. It opens with what it covers and what it does not, then describes the work, its distribution, adoption of skills and MCP servers, habits, recommendations and caveats.
+
+```bash
+python3 scripts/agentscan.py report inputs --period 2026-11
+```
+
+```text
+# November 2026 team report
+
+## What this covers and what it does not
+- Included: 2 of 2 people expected to publish.
+- Sources seen: amp, antigravity, claude-code, codex, cursor, gemini-cli, ... Token numbers exist
+  for: claude-code, codex.
+
+## What the team worked on with AI
+- Feature work is the largest stream by episode count: 17 of 47 episodes, in both people's data.
+- One long performance session carries most of the tool activity.
+- Writing is a regular use: runbook updates, design notes, incident summaries.
+```
+
+You read the draft and approve it before it is stored, encrypted, in the vault. Reports describe and do not grade: people appear alphabetically and nothing ranks them. `/agentscan compare`, `/agentscan ask` and `/agentscan trends` work over the same cache.
+
+### 4. Build the dashboard
+
+`/agentscan dashboard` builds one static HTML file to open in your own browser: coverage, totals, usage over time, breakdowns by work type and tool, skills and MCP servers in use, habits, and the episodes themselves.
+
+```bash
+python3 scripts/agentscan.py dashboard build
+```
+
+![The reader dashboard, built from synthetic data: who has published, totals, and usage by week](images/dashboard.png)
+
+The page makes no network request. The file contains decrypted content and is as sensitive as the cache it is written into: do not commit it or send it to anyone who is not a reader. The next sync removes it, so build it again after each sync.
+
+Next: [The admin guide](admin.md), if you own the vault or manage its readers.

@@ -19,6 +19,19 @@ This rule has no exceptions, and it applies to issues, pull requests, fixtures a
 
 If you are unsure whether something is personal or sensitive, treat it as sensitive and leave it out.
 
+## Where things are
+
+| Document | What it holds |
+| --- | --- |
+| [docs/PLAN.md](docs/PLAN.md) | The design, the vault layout, the build phases and the known risks |
+| [docs/SPEC.md](docs/SPEC.md) | The technical contract: every command, flag, output, exit code and record shape |
+| [DATA_CONTRACT.md](DATA_CONTRACT.md) | What may live in each layer (repository, laptop, vault) and what enforces it |
+| [docs/HOOKS.md](docs/HOOKS.md) | The session hook and unattended command for each tool, and how far each was verified |
+| [AGENTS.md](AGENTS.md) | The guide coding agents follow in this repository |
+| [docs/status.md](docs/status.md) | What is tested, the known limits and the roadmap |
+
+The README stays short. User-facing detail goes into a guide under `docs/` that the README's Documentation table links to, and each guide ends with a link to the next one.
+
 ## Running the tests
 
 ```bash
@@ -43,7 +56,7 @@ These come from [AGENTS.md](AGENTS.md), which is also what coding agents follow 
 - **Files are canonical.** Vault records are JSON or JSONL validated by `schemas/`. Change a shape in [docs/SPEC.md](docs/SPEC.md) first, then in `schemas/`.
 - **Path construction has one home per layer:** `scripts/paths.py` for the data root, `scripts/vault/layout.py` for the vault.
 - **Describe, do not grade.** No output ranks people.
-- **Documentation is tested.** Every command line in the README, the spec and the mode files is checked against the real argument parser, so a new flag needs its documentation and a renamed one needs every mention updated.
+- **Documentation is tested.** Every command line in the README, the guides under `docs/`, the spec and the mode files is checked against the real argument parser, so a new flag needs its documentation and a renamed one needs every mention updated. Links, anchors and the README's length are tested too (`tests/test_readme.py`).
 
 ## Commits and pull requests
 

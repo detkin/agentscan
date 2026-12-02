@@ -104,7 +104,11 @@ class ClaudeCodeSkillLinkTest(unittest.TestCase):
         self.assertIn("nearest directory containing both `AGENTS.md` and `modes/`", read(SKILL))
 
     def test_readme_names_both_ways_into_claude_code(self):
-        text = read(os.path.join(ROOT, "README.md"))
+        """The README names the command and links docs/modes.md, which carries the detail of both ways in."""
+        readme = read(os.path.join(ROOT, "README.md"))
+        self.assertIn("`/agentscan <mode>`", readme)
+        self.assertIn("(docs/modes.md)", readme)
+        text = read(os.path.join(ROOT, "docs", "modes.md"))
         for phrase in ("`/agentscan <mode>`", "`.claude/skills/agentscan`", "/plugin install agentscan@agentscan",
                        "`/agentscan:agentscan <mode>`"):
             self.assertIn(phrase, text)
@@ -205,11 +209,39 @@ class RouterTest(unittest.TestCase):
         self.assertNotRegex(text, "[\u2014\U0001F300-\U0001FAFF]")
 
     def test_readme_is_honest_about_status(self):
-        text = read(os.path.join(ROOT, "README.md"))
-        for phrase in ("synthetic fixtures", "3.9 and 3.13", "third-party parser", "not been run on a real Mac",
-                       "real GitHub remote", "Windows is unsupported", "fcntl", "Apache-2.0", "career-ops", "sx"):
-            self.assertIn(phrase, text)
-        self.assertNotRegex(text, "[\u2014\U0001F300-\U0001FAFF]")
+        """The README's Status section is short and links docs/status.md, which carries every caveat."""
+        readme = read(os.path.join(ROOT, "README.md"))
+        for phrase in ("synthetic fixtures", "stand-in", "3.9 and 3.13", "Windows is unsupported", "(docs/status.md)",
+                       "Apache-2.0", "career-ops", "sx"):
+            self.assertIn(phrase, readme)
+        status = read(os.path.join(ROOT, "docs", "status.md"))
+        for phrase in ("synthetic fixtures", "stand-in", "3.9 and 3.13", "third-party parser",
+                       "not been run on a real Mac", "real GitHub remote", "Windows is unsupported", "fcntl",
+                       "untested by this project"):
+            self.assertIn(phrase, status)
+        for text in (readme, status):
+            self.assertNotRegex(text, "[\u2014\U0001F300-\U0001FAFF]")
+
+    def test_the_guides_say_what_was_not_tested(self):
+        """A guide that tells someone to rely on a hook or a GitHub setting says how far it was tried."""
+        admin = read(os.path.join(ROOT, "docs", "admin.md"))
+        for phrase in ("has not tested it against a real GitHub repository", "has not verified which GitHub plans",
+                       "local bare git repositories", "kept a copy of the repository and their key",
+                       "would block every publish"):
+            self.assertIn(phrase, admin)
+        auto = read(os.path.join(ROOT, "docs", "automatic-mode.md"))
+        for phrase in ("No hook has yet fired inside a real tool", "uses your model quota or tokens",
+                       "The privacy gate runs before every publish.", "Sensitive episodes never leave the machine.",
+                       "A stop is never silent.", "auto disable", "auto log", "share show --since-last-publish",
+                       "--dry-run", "(HOOKS.md)"):
+            self.assertIn(phrase, auto)
+        tools = read(os.path.join(ROOT, "docs", "supported-tools.md"))
+        for phrase in ("synthetic fixtures", "third-party parser", "No hook has yet fired inside a real tool"):
+            self.assertIn(phrase, tools)
+        privacy = read(os.path.join(ROOT, "docs", "privacy.md"))
+        for phrase in ("fewer than four people", "--allow-small-team", "(../DATA_CONTRACT.md)", "(../SECURITY.md)",
+                       "synthetic data only"):
+            self.assertIn(phrase, privacy)
 
     def test_schedule_mode_states_the_rule(self):
         text = read(os.path.join(ROOT, "modes", "schedule.md"))
@@ -239,11 +271,22 @@ FOREIGN_FLAGS = set(["--ff-only", "--stat",
 NOT_COMMANDS = set([("modes/ask.md", "report ID")])      # a value for `memory add --source`
 
 
+# The user guides under docs/ that the README links to. Each shows commands a person will type.
+GUIDES = ("docs/admin.md", "docs/automatic-mode.md", "docs/modes.md", "docs/privacy.md", "docs/status.md",
+          "docs/supported-tools.md", "docs/team-guide.md")
+# The fewest full command lines (`python3 scripts/agentscan.py ...`) each document must show.
+MIN_COMMAND_LINES = {"README.md": 19, "docs/admin.md": 18, "docs/automatic-mode.md": 8, "docs/team-guide.md": 8,
+                     "docs/privacy.md": 1, "docs/supported-tools.md": 1, "modes/auto.md": 1,
+                     ".agents/skills/agentscan/SKILL.md": 2}
+
+
 def documents():
-    """Every document whose command lines must stay true: the README, the agent guide, the spec, the
-    router skill and every mode file, references included."""
-    paths = [os.path.join(ROOT, "README.md"), os.path.join(ROOT, "AGENTS.md"), os.path.join(ROOT, "docs", "SPEC.md"),
-             os.path.join(ROOT, "docs", "HOOKS.md"), os.path.join(ROOT, "DATA_CONTRACT.md"), SKILL]
+    """Every document whose command lines must stay true: the README, every Markdown file under docs/
+    (the user guides, the spec, the hooks reference, the plan), CONTRIBUTING.md, the agent guide, the
+    data contract, the router skill and every mode file, references included."""
+    paths = [os.path.join(ROOT, "README.md"), os.path.join(ROOT, "AGENTS.md"), os.path.join(ROOT, "CONTRIBUTING.md"),
+             os.path.join(ROOT, "DATA_CONTRACT.md"), SKILL]
+    paths += sorted(glob.glob(os.path.join(ROOT, "docs", "*.md")))
     paths += sorted(glob.glob(os.path.join(ROOT, "modes", "**", "*.md"), recursive=True))
     return paths
 
@@ -327,8 +370,10 @@ class DocumentedCommandsTest(unittest.TestCase):
         names = [os.path.relpath(path, ROOT).replace(os.sep, "/") for path in documents()]
         for expected in ("README.md", "AGENTS.md", "docs/SPEC.md", "docs/HOOKS.md", "DATA_CONTRACT.md",
                          ".agents/skills/agentscan/SKILL.md", "modes/setup.md", "modes/_shared.md", "modes/auto.md",
-                         "modes/auto-analyze.md", "modes/references/patterns.md"):
+                         "modes/auto-analyze.md", "modes/references/patterns.md", "CONTRIBUTING.md",
+                         "docs/PLAN.md") + GUIDES:
             self.assertIn(expected, names)
+        self.assertEqual(len(names), len(set(names)))
         for mode, rel, _status in routing_rows():
             self.assertIn(rel, names, mode)
 
@@ -349,10 +394,9 @@ class DocumentedCommandsTest(unittest.TestCase):
                 seen += 1
                 per_file[name] = per_file.get(name, 0) + 1
         self.assertEqual(problems, [])
-        self.assertGreaterEqual(seen, 52, per_file)
-        self.assertGreaterEqual(per_file.get("README.md", 0), 19)
-        self.assertGreaterEqual(per_file.get("modes/auto.md", 0), 1)
-        self.assertGreaterEqual(per_file.get(".agents/skills/agentscan/SKILL.md", 0), 2)
+        self.assertGreaterEqual(seen, 90, per_file)
+        for document, fewest in MIN_COMMAND_LINES.items():
+            self.assertGreaterEqual(per_file.get(document, 0), fewest, (document, per_file))
 
     def test_commands_named_in_code_spans_exist_with_those_flags(self):
         """Inline mentions and the spec's synopses (`vault init --type path|git --url URL [--org NAME]`): the
@@ -374,7 +418,7 @@ class DocumentedCommandsTest(unittest.TestCase):
                     problems.append("%s: `%s`: %s" % (name, span, problem))
                 seen += 1
         self.assertEqual(problems, [])
-        self.assertGreaterEqual(seen, 300)
+        self.assertGreaterEqual(seen, 450)
 
     def test_every_flag_in_a_code_span_or_block_is_a_real_flag(self):
         """`--since Nd` in a flags table has no command beside it; it must still be a flag of some command."""
