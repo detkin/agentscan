@@ -58,7 +58,7 @@ After a join, say plainly that joining pinned this list, and that agentscan will
 
 ## 6. Finish
 
-- Run `vault status --json` and `doctor --json`. Show the org, the roster size, the readers, and that the pin matches. Every doctor check should be `ok`.
+- Run `vault status --json` and `doctor --json`. Show the org, the roster size, the readers, and that the pin matches. `not_published` in `vault status` lists every roster member with nothing in the vault, readers included: do not present a reader, or the user who has just joined, as a gap. Every doctor check should be `ok`.
 - Tell the user what comes next: `collect`, then `analyze`. Check the router table for which modes are built; do not promise one that is still planned.
 
 ## Do not

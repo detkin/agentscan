@@ -352,3 +352,15 @@ class ValidationTest(EpisodesCase):
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
         self.assertIn("objective is empty", err)
+
+
+class AnalysisFolderTest(TempHomeCase):
+    def test_build_creates_the_folders_the_analyze_mode_writes_into(self):
+        # The mode appends to the analysis file and writes narratives beside it right after this command.
+        self.assertEqual(self.cli("config", "set", "--email", EMAIL, "--name", "Ann Lee")[0], 0)
+        code, out, _ = self.cli("episodes", "build", "--json")
+        self.assertEqual(code, 0)
+        doc = json.loads(out)
+        self.assertTrue(os.path.isdir(os.path.dirname(doc["analysis_file"])))
+        self.assertTrue(os.path.isdir(paths.narrative_dir()))
+        self.assertFalse(os.path.exists(doc["analysis_file"]))

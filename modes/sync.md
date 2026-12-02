@@ -25,7 +25,7 @@ Explain the states in plain words:
 | State | Means |
 | --- | --- |
 | `published` | This key opened everything the person has in the vault. |
-| `unreadable` | The person has published, but at least one of their files is not encrypted to this key. None of their records are in the cache. |
+| `unreadable` | The person has published, but at least one of their files is not encrypted to this key. None of their records are in the cache. A person who is not a reader sees themselves this way too: what they published is encrypted to the readers, not to them, and their own copy is `local/shared/` on their machine. |
 | `missing` | The person is on the roster, is not a reader, and has nothing in the vault. |
 | `reader` | The person is on the roster and in the readers list, and has nothing in the vault. They are here to read. Counted under `readers`, never under `missing`. |
 
@@ -45,6 +45,8 @@ For an `unreadable` person, give the likely reasons and nothing more:
 - Peers can see who published and when; nobody can see content without a reader key. Do not describe a reader as able to see raw sessions or prompts. Those never leave each person's machine.
 
 ## Next
+
+Without a reader key, or for a report listed in `shared.reports_unreadable`, the unencrypted team version (if the report's author stored one) is still available: `report list --json` names it under `team_md_only` and `report show ID --json` returns it as `team_markdown`.
 
 Offer `report` (a period report), `ask` (questions over the cache), `compare` (shared habits) or `trends`. Check the router table for which are ready.
 

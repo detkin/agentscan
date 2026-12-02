@@ -34,10 +34,12 @@ def list_(args):
     index = reader.load_index()
     rows = report.listing()
     doc = {"reports": rows, "unreadable": (index.get("shared") or {}).get("reports_unreadable") or [],
-           "synced_at": index.get("synced_at")}
+           "team_md_only": reader.team_only_report_ids(), "synced_at": index.get("synced_at")}
     lines = query.table(rows, ["id", "title", "period_start", "period_end", "generated_by", "people"])
     if doc["unreadable"]:
         lines.append("Not readable with your key: %s" % ", ".join(doc["unreadable"]))
+    if doc["team_md_only"]:
+        lines.append("Team version readable with `report show ID`: %s" % ", ".join(doc["team_md_only"]))
     output.emit(args, doc, lines)
     return 0
 
@@ -45,7 +47,8 @@ def list_(args):
 def show(args):
     reader.load_index()
     found = reader.read_report(args.id)
-    output.emit(args, found, found["markdown"].rstrip("\n").splitlines() or ["(empty report.md)"])
+    body = found["markdown"] or (found["team_markdown"] or "" if found["report"] is None else "")
+    output.emit(args, found, body.rstrip("\n").splitlines() or ["(empty report.md)"])
     return 0
 
 

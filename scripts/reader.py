@@ -159,6 +159,8 @@ def _sync_shared(vault, key, root):
                       for plain in ("report.json", "report.md") if plain in names]
         except agecrypt.CryptError:
             result["reports_unreadable"].append(report_id)
+            if vault.exists(layout.report_team_md(report_id)):
+                _put(root, layout.report_team_md(report_id), vault.read(layout.report_team_md(report_id)))
             continue
         for rel, data in opened:
             _put(root, rel, data)
@@ -315,21 +317,35 @@ def report_ids():
                   if os.path.isfile(cache_path(layout.report_json(name))))
 
 
+def team_only_report_ids():
+    """Reports this key cannot open that still have an unencrypted team.md in the cache."""
+    folder = paths.reader_cache(layout.REPORTS_DIR)
+    if not os.path.isdir(folder):
+        return []
+    return sorted(name for name in os.listdir(folder)
+                  if not os.path.isfile(cache_path(layout.report_json(name)))
+                  and os.path.isfile(cache_path(layout.report_team_md(name))))
+
+
 def read_report(report_id):
     """{"report": dict, "markdown": str, "team_markdown": str or None}. UserError when not in the cache."""
     try:
         path = cache_path(layout.report_json(report_id))
     except ValueError:
         raise UserError("not a report id: %s" % report_id)
-    if not os.path.isfile(path):
-        raise UserError("no report %s in the reader cache; run: agentscan.py sync, then: report list" % report_id)
-
     def text(rel):
         target = cache_path(rel)
         if not os.path.isfile(target):
             return None
         with open(target, "r", encoding="utf-8") as handle:
             return handle.read()
+
+    if not os.path.isfile(path):
+        team_only = text(layout.report_team_md(report_id))
+        if team_only is None:
+            raise UserError("no report %s in the reader cache; run: agentscan.py sync, then: report list" % report_id)
+        # Not a reader of this report: only the unencrypted team version is available.
+        return {"report": None, "markdown": "", "team_markdown": team_only}
 
     return {"report": _read(path, False), "markdown": text(layout.report_md(report_id)) or "",
             "team_markdown": text(layout.report_team_md(report_id))}

@@ -75,6 +75,11 @@ def analysis_episodes():
     return local("analysis", "episodes.jsonl")
 
 
+def narrative_dir():
+    """Folder of the narratives; its parent is the folder of the analysis file."""
+    return local("analysis", "narrative")
+
+
 def narrative_file(period):
     return local("analysis", "narrative", period + ".json")
 

@@ -47,10 +47,12 @@ Set `--confidence` from the evidence, not from how interesting the change is:
 
 | Confidence | Evidence |
 | --- | --- |
-| 0.8 and up | Three or more periods moving the same way, same people covered, several people contributing |
+| 0.8 and up | Three or more months moving the same way, same people covered, several people contributing |
 | 0.5 to 0.8 | Two full periods, same people covered, a clear difference |
 | 0.3 to 0.5 | Two periods with a coverage difference, a partial period, or few people |
 | below 0.3 | Do not record. Mention it to the user as something to watch |
+
+A period here is a month. Weeks inside a single month, however many, are at most 0.3 to 0.5. With one full month of data, or with two or three people, the usual result of this mode is "nothing to record yet": say which months exist and why that is not enough.
 
 ## 5. Record
 

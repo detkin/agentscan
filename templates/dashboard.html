@@ -276,7 +276,7 @@ footer { color: var(--muted); font-size: .82rem; padding-bottom: 40px; }
     c.people.forEach(function (p) { byPerson[p.person] = p; });
     $("coverage-sub").textContent = c.published.length + " of " + PUBLISHERS +
       " people have published records this key opens." +
-      (READERS ? " " + READERS + (READERS === 1 ? " more is a reader" : " more are readers") + " and publish nothing." : "") +
+      (READERS ? " " + READERS + (READERS === 1 ? " more is a reader and publishes nothing." : " more are readers and publish nothing.") : "") +
       " People are in alphabetical order.";
     table($("coverage-table"), null,
       [{label: "Person"}, {label: "Teams"}, {label: "Status"}, {label: "Months published"},
@@ -304,7 +304,7 @@ footer { color: var(--muted); font-size: .82rem; padding-bottom: 40px; }
   function totals() {
     var t = D.totals, noTokens = D.token_data.filter(function (s) { return !s.has_token_data; }).length;
     var tiles = [
-      ["People with data", num(t.people), "of " + D.people.length + " on the roster shown"],
+      ["People with data", num(t.people), "of " + PUBLISHERS + " expected to publish"],
       ["Episodes", num(t.episodes), "units of work, as analyzed"],
       ["Sessions", num(t.sessions), ""],
       ["Tool calls", num(t.tool_calls), ""],
@@ -510,7 +510,8 @@ footer { color: var(--muted); font-size: .82rem; padding-bottom: 40px; }
       clear(list);
       rows.slice(0, shown).forEach(function (e) {
         var meta = [day(e.started), who(e.person), e.source, e.work_type, e.activity,
-                    num(e.active_minutes) + " min", num(e.prompts) + " prompts", num(e.tool_calls) + " tool calls"];
+                    num(e.active_minutes) + " min", num(e.prompts) + (e.prompts === 1 ? " prompt" : " prompts"),
+                    num(e.tool_calls) + (e.tool_calls === 1 ? " tool call" : " tool calls")];
         if (e.tokens) { meta.push(num(e.tokens) + " tokens"); }
         list.appendChild(el("li", null, [
           el("div", {cls: "objective", text: e.objective || "(no objective)"}),

@@ -50,12 +50,13 @@ An episode is one objective the person pursued: "Build the CSV export", "Find wh
 
 - Lean toward fewer, larger episodes. Most sessions are one episode.
 - Start a new episode only when the objective changes: a prompt that pivots to different work, a new ticket id, a long gap (`gap_before` of hours) followed by different work, or a `clear` marker followed by different work. A gap or a clear followed by the same work is the same episode.
+- A prompt that is only a command (`/clear`, `/plan`, `/compact`) still has an `n` and must be covered. Put it with the work that follows it; when it is the session's last prompt, with the work before it.
 - Episodes of a session are consecutive prompt ranges. Together they must cover every prompt, from 1 to the last `n`. They must not overlap.
 - An episode open at the end of one window carries on into the next. Write a windowed session's lines only after you have read its last window. If its windows straddle two batch files, read the next batch before writing that session.
 
 ### Write one line per episode
 
-Append to the analysis file (`analysis_file` in the `episodes build` output) after each batch. One compact JSON object per line:
+Append to the analysis file (`analysis_file` in the `episodes build` output) after each batch. The file does not exist before your first line; its folder does, because `episodes build` in step 1 creates it. One compact JSON object per line:
 
 ```json
 {"thread": "0f4e297332f5e613", "ordinal": 1, "first_prompt": 1, "last_prompt": 7, "objective": "Build a CSV export for a billing report", "summary": "Wrote a short spec, built the export with tests and opened a pull request.", "sensitivity": "ok", "work_type": "Feature work", "activity": "coding", "ticket": "BILL-412"}
@@ -92,6 +93,7 @@ These two fields are what a reader of the vault sees, so write them as if the pe
 Mark an episode `sensitive` when it concerns personal matters, health, money, legal or family matters, a job search, a side project the person keeps private, or anything else they would not say to their manager. Sensitive episodes are never published and are described nowhere; they add to a count.
 
 - When unsure, `sensitive`. A work episode wrongly marked sensitive costs one line of a report. The opposite mistake cannot be undone once shared.
+- Work can be sensitive too. Anything about named or identifiable colleagues or candidates (hiring, pay, performance, a dispute) is `sensitive` unless the user says it is theirs to share with this vault's readers. Ask once when a session like that turns up; without an answer, `sensitive`.
 - Split, do not taint: if a work session contains a personal detour, make the detour its own `sensitive` episode and keep the rest `ok`.
 - A sensitive episode still needs an objective. Keep it generic ("Personal finance question"); it stays on this machine.
 
@@ -115,14 +117,17 @@ What the agent did outranks what the prompt said. Read the `work` field first an
 | Mostly `edit:config`, tool or environment setup | `config` |
 | None of these | `other` |
 
+When two rows fit equally (a single prompt with one edit and one test run, or a long run of change-a-setting-then-rerun), choose by what the episode was for: `coding` when the edit was the point and the test checked it, `testing` when the run was the point and the edit fed it, `debugging` when a failure was being chased. Do not use `other` for these.
+
 A source that shows prompts but almost no `work` anywhere may not log its tool calls. For those sessions judge from the text, and expect `stats` to list the source under `thin_sources`.
 
 ### Choosing `work_type` labels
 
 `work_type` says why the work was done; `activity` says what kind of doing it was. A bug fix (`work_type`) can be mostly `debugging` or mostly `coding`.
 
-- Choose 5 to 8 labels for the whole run and reuse them exactly, character for character. The summary groups by label, so "Bug fixing" and "Bug fixes" become two rows.
-- Use plain developer labels. Start from this list and add one only for work it does not cover: "Feature work", "Bug fixing", "Incident response", "Refactoring", "Docs", "Tooling and automation", "Research and prototyping", "Reviews".
+- Choose 5 to 8 labels for the whole run and reuse them exactly, character for character. The summary groups by label, so "Bug fixing" and "Bug fixes" become two rows. The label for sensitive episodes does not count toward the 8; it never leaves the machine.
+- Use plain developer labels. Start from this list and use its wording exactly wherever it fits: "Feature work", "Bug fixing", "Incident response", "Refactoring", "Docs", "Tooling and automation", "Research and prototyping", "Reviews", "Infrastructure and operations", "Performance". Readers group the whole team by these labels, so a private variant of a listed label ("Infra", "Perf tuning", "Maintenance and performance") splits one row into several in every team report. Add a label of your own only for work none of these covers.
+- The label says why the work was done, not what was produced. A spec written for a feature is "Feature work"; a ticket write-up for an incident is "Incident response"; "Docs" is for documentation that is the goal itself (a runbook, a handbook page).
 - When resuming, read the labels already in the analysis file (the `work_type` values, nothing else) and keep using them.
 - Sensitive episodes can share one label such as "Personal".
 
@@ -153,7 +158,7 @@ Read the output (described in `modes/me.md`), then write `local/analysis/narrati
  "try_next": [{"title": "Plan before larger features", "why": "Plan mode was used once across 9 feature episodes."}]}
 ```
 
-- `workflows`: recurring ways of working that span several episodes, each with the number of `ok` episodes in `detail.episodes` that follow it. Count them; do not estimate. A workflow seen once is not a workflow.
+- `workflows`: recurring ways of working that span several episodes, each with the number of `ok` episodes that follow it. Count them, from the episodes you wrote in step 2 and what you saw of each in the batches (`detail.episodes` in the `stats` output lists the same episodes with their numbers, but not the per-prompt work); do not estimate. A workflow seen once is not a workflow.
 - `patterns`: habits the numbers clearly show. Each needs evidence quoted from the `stats` output: the number and what it counts. `modes/references/patterns.md` lists the habits to look for and the numbers that support each. Leave out a habit the data does not show.
 - `try_next`: at most three suggestions. Each must be tied to a gap you observed in this month's numbers or episodes, and to work the person already does. No generic advice.
 - The narrative is published with the summary. The writing rules above apply to every string: no prompt quotes, names, paths or project names. Use nothing from sensitive episodes.

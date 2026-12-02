@@ -380,6 +380,9 @@ def build(since=None, write=True):
     that case nothing is written. Raises UserError when no identity is configured."""
     person = config.person()
     threads = load_threads()
+    if write:
+        # The analyze mode appends to this file and writes narratives next to it; both folders must exist.
+        os.makedirs(paths.narrative_dir(), exist_ok=True)
     rows, problems = read_analysis()
     more, by_thread = check(rows, threads)
     problems = sorted(problems + more, key=lambda p: (p["line"], p["problem"]))

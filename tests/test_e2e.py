@@ -847,10 +847,14 @@ class TeamGitVaultTest(unittest.TestCase):
         self.assertIn(b"3 of 3 people", self.remote_tree()["reports/%s/team.md" % report_id])
         run(rae, "sync")
         self.assertIn("3 of 3 people", run(rae, "report", "show", report_id)["team_markdown"])
-        # An engineer sees that a report exists and cannot open it.
+        # An engineer sees that a report exists and cannot open it, and gets only the clear team version.
         synced = run(self.cy, "sync")
         self.assertEqual((synced["shared"]["reports"], synced["shared"]["reports_unreadable"]), ([], [report_id]))
-        code, _, err = cli(self.cy, "report", "show", report_id)
+        self.assertEqual(run(self.cy, "report", "list")["team_md_only"], [report_id])
+        team_only = run(self.cy, "report", "show", report_id)
+        self.assertEqual((team_only["report"], team_only["markdown"]), (None, ""))
+        self.assertIn("3 of 3 people", team_only["team_markdown"])
+        code, _, err = cli(self.cy, "report", "show", "2026-01-31-no-such-report")
         self.assertEqual(code, 1)
         self.assertIn("no report", err)
 

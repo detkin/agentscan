@@ -115,6 +115,11 @@ class BuildTest(DashboardCase):
         self.assertIn('reader: "Reader"', template)
         self.assertIn("PUBLISHERS = D.people.length - READERS", template)
         self.assertNotIn('" of " + D.people.length', template)
+        # Nor does the totals tile count readers, and counts of one read as singular.
+        self.assertNotIn("D.people.length + \" on the roster", template)
+        self.assertIn('"of " + PUBLISHERS + " expected to publish"', template)
+        self.assertIn('" more is a reader and publishes nothing."', template)
+        self.assertIn('e.prompts === 1 ? " prompt" : " prompts"', template)
         code, out, _ = self.cli("dashboard", "build")
         self.assertEqual(code, 0)
         self.assertIn("nothing published 1, not readable 0, readers who do not publish 1", out)

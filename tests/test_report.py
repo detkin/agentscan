@@ -318,6 +318,14 @@ class ReportSaveTest(ReportCase):
         self.run_json("sync")
         self.assertEqual(self.run_json("report", "show", REPORT_ID)["team_markdown"], TEAM_MD)
         self.assertTrue(self.run_json("report", "list")["reports"][0]["team_md"])
+        # Someone who cannot open the encrypted report still gets the team version, which is in clear.
+        tom = self.made["team_reader_home"]
+        self.assertEqual(self.run_json("sync", home=tom)["shared"]["reports_unreadable"], [REPORT_ID])
+        tom_list = self.run_json("report", "list", home=tom)
+        self.assertEqual((tom_list["reports"], tom_list["team_md_only"]), ([], [REPORT_ID]))
+        tom_view = self.run_json("report", "show", REPORT_ID, home=tom)
+        self.assertEqual((tom_view["report"], tom_view["markdown"], tom_view["team_markdown"]), (None, "", TEAM_MD))
+        self.assertEqual(self.run_json("report", "list")["team_md_only"], [])
         # Saving again without --team-md withdraws the clear copy.
         self.run_json("report", "save", "--dir", self.write_dir())
         self.assertFalse(vault.exists(layout.report_team_md(REPORT_ID)))
