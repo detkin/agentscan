@@ -1,0 +1,80 @@
+# Mode: share
+
+Publishes a person's redacted analysis to the vault, encrypted to the vault's readers. Only ever at the user's request, and only after they have read the plaintext. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, except `share show`, whose plain output is what the user reads.
+
+Exit codes matter here: 0 is success, 1 is a handled failure (read the one-line message), 2 is a privacy or validation block. A block is never something to work around.
+
+## 1. Preconditions
+
+Check all four. If one fails, say which and stop; point the user to the mode that fixes it.
+
+- **Identity is set.** `config show --json` has a non-empty `identity.email` and `person`. Otherwise: `setup` mode.
+- **A vault is configured.** `vault status --json` succeeds. Otherwise: `setup` mode.
+- **The readers list is confirmed.** `pin_matches` in `vault status --json` is true. If it is false, go to "When the readers list changed" below before anything else.
+- **The analysis is built.** `local/episodes.jsonl` and the summary for the period exist under the data root (the `analyze` mode, then `episodes build` and `summary build --period YYYY-MM`). If `share build` reports zero episodes and the user expected some, the analysis has not been built.
+
+## 2. Build the shareable copy
+
+- Run `share build --json` (add `--period YYYY-MM` to rebuild one month only).
+- It writes `local/shared/`, the plaintext mirror of the user's folder in the vault. It drops sensitive episodes, removes local-only fields, and blanks project and ticket names unless the user turned project sharing on and the vault's policy allows it (`projects_shared` in the output).
+- The output has counts only: `files` (records per file), `removed`, `episodes`, `sensitive_held_back`, `periods`. Report those numbers. Do not open the files to recount.
+
+## 3. Run the privacy gate
+
+Run `validate --json`. Exit 0 with `"ok": true` means every file passed. Exit 2 lists `findings`, each `{file, line, rule, excerpt}`. The excerpt is masked on purpose; do not go looking for the full value to paste into the conversation.
+
+For a `.jsonl` file the `line` is the record's line in that shared file. Find the same episode in the local analysis (the `id` is `thread:ordinal`) and fix it there.
+
+| Rule | Means | What to do |
+| --- | --- | --- |
+| `schema`, `unexpected-file` | A record does not match its schema, or a file that does not belong is in `local/shared/` | Rebuild (`episodes build`, `summary build`, then `share build`). If it persists it is a bug in a script; report it. Tell the user about a stray file; let them remove it. |
+| `sensitive-episode`, `sensitivity` | An episode that is sensitive locally is in the shared copy | Run `share build` again; a stale shared file is the usual cause. Never change an episode to `ok` to clear this. |
+| `local-only-key` | `session_id`, `first_prompt`, `last_prompt` or `text` is present | Rebuild. These never belong in shared output. |
+| `secret:*`, `url-credentials` | Something shaped like a key, token, password assignment or a URL with a password | Rewrite the objective, summary or narrative line in the local analysis so it describes the work without the value. Then `episodes build` or `summary build`, `share build`, `validate`. Tell the user a secret reached their analysis text, in case it needs rotating. |
+| `email` | An email address, including the user's own | Rewrite the line without the address (use a role, such as "a reviewer"). |
+| `absolute-path` | A path under `/Users/`, `/home/` or a drive letter | Rewrite the line with a file name or a description instead of the path. |
+| `project`, `ticket` | A project or ticket name while project sharing is off | Run `share build` again. If the user wants these shared, that is the `setup` mode's sharing preference plus the vault policy, not an edit here. |
+
+Rules for this step:
+
+- Fix the source (`local/analysis/episodes.jsonl` or `local/analysis/narrative/{period}.json`), rebuild, and run `validate` again. Repeat until it passes.
+- Never edit a file under `local/shared/` by hand. The next build overwrites it and the gate exists to check what the scripts produce.
+- Never bypass the gate, and never mark an episode sensitive or not sensitive just to make a finding disappear. If a finding looks like a false positive, tell the user what the rule is and where it fired, and reword the line. If rewording is not possible, stop and report it.
+- When unsure whether an episode is personal, mark it sensitive in the analysis and rebuild. It then counts toward `sensitive_held_back` and nothing else.
+
+## 4. Show the user exactly what will be shared
+
+- Run `share show` (without `--json`; add `--period YYYY-MM` if the user is publishing one month) and present its output to the user in full. Do not summarize, shorten or reorder it. This is the one place episode objectives are printed, and reading it is the user's check.
+- Then say, in plain words:
+  - **Who can read it.** The readers listed at the end of the output, by name, email and scope. Those people can decrypt the episodes, summaries, scan windows and inventory shown above. Nobody else can, including other teammates with access to the vault.
+  - **What everyone with vault access can still see.** That the user published, when, which months, and roughly how much (file names and sizes). Not the content.
+  - **What never leaves the machine.** Sessions, prompt text, file paths, and the sensitive episodes, which appear only as a count.
+  - If the output says the files will be stored unencrypted (a folder vault with no readers), say that anyone who can open the folder can read them.
+  - That a publish is history. Removing a reader later does not take back what they could already open.
+- If `pin_matches` is false or the output says the readers list is not the confirmed one, go to "When the readers list changed".
+
+## 5. Ask, then publish
+
+- Ask for an explicit yes to publish what was shown to the readers named. A vague answer, silence, or a yes given earlier in the conversation to something else is not a yes. If the user wants something changed, go back to the analysis, rebuild, validate and show again.
+- On a yes, run `share publish --yes --json`. `--yes` records that the user agreed; never pass it otherwise.
+- Report from the JSON: `files_written`, `files_removed`, `periods`, the `readers` who can open the files, and whether `reencrypted_all` is true (the readers list changed since the last publish, so every file was encrypted again for the current readers). `"committed": false` means the vault already held everything and nothing changed.
+- Exit 2 means nothing was written. Read the message: it is either the readers list (next section) or the privacy gate (step 3).
+- Exit 1 with "no reader in the vault covers you" means there is nobody to encrypt to. A vault owner has to add a reader (`readers` mode). Do not look for another way to write the files.
+
+## When the readers list changed
+
+`share publish` stops with exit 2 and prints the confirmed list and the current list. Nothing has been written.
+
+- Run `readers list --json` and show the difference by email: added, removed, and changed scope or key. `confirmed_readers` is what the user last agreed to; `readers` is the vault now.
+- Explain what it means: after confirming, every file the user has published, including earlier months, is re-encrypted so the new list can open it. An added reader gains the user's history; a removed reader keeps whatever they already pulled.
+- The user decides. Run `readers confirm --json` only on their clear say-so, then run `share show` again and ask for the publish yes again, because the audience changed.
+- If the user does not recognize the change, do not confirm and do not publish. Suggest they ask the vault owner; the vault's audit log names who changed the list.
+
+## Do not
+
+- Do not publish on your own initiative, as a follow-up to another task, or because an earlier publish was approved. Each publish needs its own yes after its own `share show`.
+- Do not run `share publish --yes` to see what happens. There is no dry run other than `share show`.
+- Do not run `readers confirm` to make a block go away.
+- Do not touch the vault folder, its git clone, or `local/shared/` directly. The CLI validates, encrypts, writes the audit line and commits.
+- Do not copy `share show` output anywhere except the conversation with the user: not into a file, a commit, an issue or a report for others.
+- Do not compare the user's numbers with anyone else's. Describe, do not grade.

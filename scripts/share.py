@@ -1,0 +1,308 @@
+"""Build the shareable plaintext under local/shared/ and work out what a publish has to write.
+
+`local/shared/` mirrors `people/{person}/` in the vault, without the `.age` suffix. A build rewrites
+whole files from the local analysis output; nothing here encrypts or touches the vault's person files.
+"""
+
+import hashlib
+import json
+import os
+
+import config as config_mod
+import jsonio
+import paths
+import schema
+from errors import UserError
+from vault import layout, open_vault
+
+LOCAL_ONLY_KEYS = ("session_id", "first_prompt", "last_prompt", "text")
+OK = "ok"
+# status.json needs a timestamp before the first publish; this one means "never published".
+NEVER_PUBLISHED = "1970-01-01T00:00:00Z"
+STATE_VERSION = 1
+
+KINDS = ((layout.REL_EPISODES_DIR, ".jsonl", "episode"), (layout.REL_COVERAGE_DIR, ".jsonl", "coverage"),
+         (layout.REL_SUMMARIES_DIR, ".json", "summary"))
+
+
+# ---------------------------------------------------------------- local/shared/ as a tree
+
+def kind_of(rel):
+    """The schema name for a path under local/shared/ (`episodes/2026-11.jsonl` -> `episode`), or None."""
+    if rel == layout.REL_INVENTORY:
+        return "inventory"
+    if rel == layout.REL_STATUS:
+        return "status"
+    parts = rel.split("/")
+    if len(parts) == 2:
+        for folder, suffix, kind in KINDS:
+            if parts[0] == folder and parts[1].endswith(suffix):
+                try:
+                    layout.month_of(parts[1][:-len(suffix)])
+                except ValueError:
+                    return None
+                if len(parts[1]) == 7 + len(suffix):
+                    return kind
+    return None
+
+
+def shared_files():
+    """Every file under local/shared/, as sorted forward-slash relative paths."""
+    root = paths.shared_dir()
+    found = []
+    for folder, _, names in os.walk(root):
+        for name in names:
+            found.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
+    return sorted(found)
+
+
+def shared_path(rel):
+    return paths.shared_dir(*rel.split("/"))
+
+
+def read_shared(rel):
+    with open(shared_path(rel), "rb") as handle:
+        return handle.read()
+
+
+def months_in(folder, suffix):
+    """The YYYY-MM names present in one folder of local/shared/."""
+    return sorted(rel.split("/")[1][:-len(suffix)] for rel in shared_files()
+                  if rel.startswith(folder + "/") and kind_of(rel))
+
+
+def shared_periods():
+    """Every period that has a shared summary."""
+    return months_in(layout.REL_SUMMARIES_DIR, ".json")
+
+
+# ---------------------------------------------------------------- project sharing
+
+def manifest_policy(cfg, sync=False):
+    """The vault manifest's policy block, {} when there is no vault, no manifest or it cannot be read."""
+    try:
+        vault = open_vault(cfg)
+        if sync:
+            try:
+                vault.sync()
+            except UserError:
+                pass   # offline: fall back to the copy on disk
+        doc = json.loads(vault.read(layout.MANIFEST).decode("utf-8"))
+    except (UserError, NotImplementedError, OSError, ValueError):
+        return {}
+    policy = doc.get("policy") if isinstance(doc, dict) else None
+    return policy if isinstance(policy, dict) else {}
+
+
+def projects_shared(cfg, sync=False):
+    """True only when the person turned project sharing on AND the vault's policy allows it."""
+    if (cfg.get("share") or {}).get("projects") is not True:
+        return False
+    return manifest_policy(cfg, sync).get("share_projects") is True
+
+
+# ---------------------------------------------------------------- build
+
+def _month(record, key, what, line):
+    try:
+        return layout.month_of(record.get(key) if isinstance(record, dict) else None)
+    except ValueError:
+        raise UserError("%s line %d has no usable `%s` timestamp; rebuild the local analysis first"
+                        % (what, line, key))
+
+
+def _shareable_episode(episode, person, keep_projects):
+    out = dict((k, v) for k, v in episode.items() if k not in LOCAL_ONLY_KEYS)
+    out["person"] = person
+    if not keep_projects:
+        out["project"] = ""
+        out["ticket"] = ""
+    return out
+
+
+def _episodes_by_month(person, keep_projects):
+    """({month: [shareable episodes]}, {month: held-back count}) from local/episodes.jsonl."""
+    by_month, held = {}, {}
+    for number, episode in enumerate(jsonio.read_jsonl(paths.episodes_file()), 1):
+        month = _month(episode, "started", "local/episodes.jsonl", number)
+        if episode.get("sensitivity") != OK:
+            held[month] = held.get(month, 0) + 1
+            continue
+        by_month.setdefault(month, []).append(_shareable_episode(episode, person, keep_projects))
+    for rows in by_month.values():
+        rows.sort(key=lambda e: (str(e.get("started")), str(e.get("id"))))
+    return by_month, held
+
+
+def _coverage_by_month(person):
+    """{month: [coverage lines]}; one line per (source, window), the most recently scanned one."""
+    latest = {}
+    for number, line in enumerate(jsonio.read_jsonl(paths.coverage_file()), 1):
+        month = _month(line, "captured_end", "local/coverage.jsonl", number)
+        row = dict(line)
+        row["person"] = person
+        key = (month, str(row.get("source")), str(row.get("captured_start")), str(row.get("captured_end")))
+        if key not in latest or str(row.get("scanned_at")) >= str(latest[key].get("scanned_at")):
+            latest[key] = row
+    by_month = {}
+    for key in sorted(latest):
+        by_month.setdefault(key[0], []).append(latest[key])
+    return by_month
+
+
+def _local_summary_periods():
+    folder = os.path.dirname(paths.summary_file("0000-00"))
+    if not os.path.isdir(folder):
+        return []
+    return sorted(name[:-5] for name in os.listdir(folder)
+                  if name.endswith(".json") and kind_of(layout.REL_SUMMARIES_DIR + "/" + name))
+
+
+def _summary(period, person):
+    try:
+        doc = jsonio.read_json(paths.summary_file(period))
+    except FileNotFoundError:
+        return None
+    except ValueError as exc:
+        raise UserError("local summary %s is not valid JSON: %s" % (period, exc))
+    if not isinstance(doc, dict):
+        raise UserError("local summary %s must hold a JSON object" % period)
+    doc = dict(doc)
+    doc["person"] = person
+    # The summary schema is strict and has no field that can name a project (only the totals.projects
+    # count), so a summary that passes it carries nothing project-specific.
+    errors = schema.validate(doc, schema.load("summary"))
+    if errors:
+        raise UserError("local summary %s does not match the summary schema (%d problems, first: %s); "
+                        "run: agentscan.py summary build --period %s" % (period, len(errors), errors[0], period))
+    if doc.get("period") != period:
+        raise UserError("local summary %s says it is for period %r; rebuild it" % (period, doc.get("period")))
+    return doc
+
+
+def _inventory(person):
+    try:
+        doc = jsonio.read_json(paths.inventory_file())
+    except FileNotFoundError:
+        doc = {}
+    except ValueError as exc:
+        raise UserError("local/inventory.json is not valid JSON: %s" % exc)
+    doc = dict(doc) if isinstance(doc, dict) else {}
+    out = {"schema_version": 1, "skills": {}, "commands": {}, "agents": [], "mcp_servers": {}}
+    out.update(doc)
+    out["person"] = person
+    return out
+
+
+def _remove(rel):
+    try:
+        os.remove(shared_path(rel))
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def read_state():
+    """What the last publish from this data root wrote: per-file plaintext hashes and the readers fingerprint."""
+    try:
+        state = jsonio.read_json(state_file())
+    except (FileNotFoundError, ValueError):
+        state = None
+    if not isinstance(state, dict) or not isinstance(state.get("files"), dict):
+        state = {}
+    return {"version": STATE_VERSION, "vault": state.get("vault") or "", "person": state.get("person") or "",
+            "readers_fingerprint": state.get("readers_fingerprint") or "",
+            "last_published": state.get("last_published") or "", "files": dict(state.get("files") or {})}
+
+
+def state_file():
+    return paths.local("publish-state.json")
+
+
+def write_status(person, last_published=None):
+    """(Re)write local/shared/status.json from the shared summaries. Returns the record."""
+    record = {"schema_version": 1, "person": person, "periods": shared_periods(),
+              "last_published": last_published or read_state()["last_published"] or NEVER_PUBLISHED}
+    jsonio.write_json(shared_path(layout.REL_STATUS), record)
+    return record
+
+
+def build(period=None):
+    """Write the shareable plaintext into local/shared/. Returns counts, never content.
+
+    With `period` only that month's episodes, coverage and summary are rewritten; without it every
+    month that has data is. Either way inventory.json and status.json are rewritten and shared month
+    files whose month no longer has local data are removed.
+    """
+    cfg = config_mod.load()
+    person = config_mod.person(cfg)
+    if period is not None:
+        try:
+            layout.month_of(period)
+            if len(period) != 7:
+                raise ValueError(period)
+        except ValueError:
+            raise UserError("--period takes a month as YYYY-MM, got: %s" % period)
+    keep_projects = projects_shared(cfg, sync=True)
+    episodes, held = _episodes_by_month(person, keep_projects)
+    coverage = _coverage_by_month(person)
+    summary_periods = _local_summary_periods()
+    files, removed = {}, []
+
+    def wanted(month):
+        return period is None or month == period
+
+    for folder, source, rel_of in ((layout.REL_EPISODES_DIR, episodes, layout.rel_episodes),
+                                   (layout.REL_COVERAGE_DIR, coverage, layout.rel_coverage)):
+        for month in sorted(source):
+            if wanted(month):
+                jsonio.write_jsonl(shared_path(rel_of(month)), source[month])
+        for month in months_in(folder, ".jsonl"):
+            if month not in source and _remove(rel_of(month)):
+                removed.append(rel_of(month))
+    for month in summary_periods:
+        if wanted(month):
+            jsonio.write_json(shared_path(layout.rel_summary(month)), _summary(month, person))
+    for month in shared_periods():
+        if month not in summary_periods and _remove(layout.rel_summary(month)):
+            removed.append(layout.rel_summary(month))
+    jsonio.write_json(shared_path(layout.REL_INVENTORY), _inventory(person))
+    write_status(person)
+
+    for rel in shared_files():
+        kind = kind_of(rel)
+        if kind in ("episode", "coverage"):
+            files[rel] = len(jsonio.read_jsonl(shared_path(rel)))
+        elif kind:
+            files[rel] = 1
+    return {"person": person, "shared_dir": paths.shared_dir(), "period": period or "",
+            "projects_shared": keep_projects, "files": files,
+            "removed": sorted(removed),
+            "episode_months": months_in(layout.REL_EPISODES_DIR, ".jsonl"),
+            "periods": shared_periods(),
+            "episodes": sum(n for rel, n in files.items() if kind_of(rel) == "episode"),
+            "sensitive_held_back": sum(n for m, n in held.items() if period is None or m == period)}
+
+
+# ---------------------------------------------------------------- what a publish has to write
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def publishable_files():
+    """{rel: plaintext bytes} for everything under local/shared/ that goes through encryption
+    (everything except status.json, which the vault holds in the clear)."""
+    return dict((rel, read_shared(rel)) for rel in shared_files() if rel != layout.REL_STATUS)
+
+
+def held_back(period=None):
+    """How many local episodes are not `ok` and so stay out of everything shared."""
+    count = 0
+    for episode in jsonio.read_jsonl(paths.episodes_file()):
+        if isinstance(episode, dict) and episode.get("sensitivity") == OK:
+            continue
+        started = episode.get("started") if isinstance(episode, dict) else ""
+        if period is None or str(started or "")[:7] == period:
+            count += 1
+    return count

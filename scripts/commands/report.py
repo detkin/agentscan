@@ -1,0 +1,76 @@
+"""report inputs | save | list | show."""
+
+import output
+import query
+import reader
+import report
+
+
+def inputs(args):
+    index = reader.load_index()
+    flt = query.Filters.from_args(args)
+    doc = report.inputs(index, flt, recent=args.recent, top=args.top)
+    cov, totals = doc["coverage"], doc["totals"]
+    lines = ["Report inputs %s to %s" % (doc["period"]["start"], doc["period"]["end"]),
+             "Published %d, missing %d, unreadable %d; %d gaps"
+             % (len(cov["published"]), len(cov["missing"]), len(cov["unreadable"]), len(cov["gaps"]))]
+    lines += query.table([totals], list(query.METRICS))
+    lines.append("Use --json for the full document.")
+    output.emit(args, doc, lines)
+    return 0
+
+
+def save(args):
+    result = report.save(args.dir, team_md=args.team_md)
+    lines = ["Saved report %s (%s)" % (result["id"], "replaced" if result["replaced"] else "new")]
+    lines += ["  " + rel for rel in result["written"]]
+    lines.append("Run `agentscan.py sync` to see it in `report list`.")
+    output.emit(args, result, lines)
+    return 0
+
+
+def list_(args):
+    index = reader.load_index()
+    rows = report.listing()
+    doc = {"reports": rows, "unreadable": (index.get("shared") or {}).get("reports_unreadable") or [],
+           "synced_at": index.get("synced_at")}
+    lines = query.table(rows, ["id", "title", "period_start", "period_end", "generated_by", "people"])
+    if doc["unreadable"]:
+        lines.append("Not readable with your key: %s" % ", ".join(doc["unreadable"]))
+    output.emit(args, doc, lines)
+    return 0
+
+
+def show(args):
+    reader.load_index()
+    found = reader.read_report(args.id)
+    output.emit(args, found, found["markdown"].rstrip("\n").splitlines() or ["(empty report.md)"])
+    return 0
+
+
+def register(sub):
+    parser = sub.add_parser("report", help="reader: report inputs, and storing a finished report")
+    inner = parser.add_subparsers(dest="report_command")
+    p_inputs = inner.add_parser("inputs", help="every number the report mode needs, as one JSON document")
+    query.add_filter_flags(p_inputs, episode_filters=False)
+    p_inputs.add_argument("--recent", type=int, default=report.DEFAULT_RECENT,
+                          help="recent episodes listed per person (default %d)" % report.DEFAULT_RECENT)
+    p_inputs.add_argument("--top", type=int, default=report.DEFAULT_TOP,
+                          help="augmentations listed per person (default %d)" % report.DEFAULT_TOP)
+    output.add_json_flag(p_inputs)
+    p_inputs.set_defaults(func=inputs)
+    p_save = inner.add_parser("save", help="validate, encrypt and store DIR/report.json and DIR/report.md")
+    p_save.add_argument("--dir", required=True)
+    p_save.add_argument("--team-md", dest="team_md", action="store_true",
+                        help="also store DIR/team.md unencrypted (must not name anyone)")
+    output.add_json_flag(p_save)
+    p_save.set_defaults(func=save)
+    p_list = inner.add_parser("list", help="reports in the reader cache")
+    output.add_json_flag(p_list)
+    p_list.set_defaults(func=list_)
+    p_show = inner.add_parser("show", help="one report from the reader cache")
+    p_show.add_argument("id")
+    output.add_json_flag(p_show)
+    p_show.set_defaults(func=show)
+    output.add_json_flag(parser)
+    parser.set_defaults(func=list_)

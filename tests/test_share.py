@@ -1,0 +1,447 @@
+"""share build, share show and share publish on a path vault. Inputs are written by hand: the
+phase that produces local/episodes.jsonl and the summaries is not imported here."""
+
+import copy
+import json
+import os
+import unittest
+
+from tests.helpers import TempHomeCase
+from tests.vault_support import EXAMPLES, needs_age
+
+import config
+import crypt
+import jsonio
+import paths
+import schema
+import share
+from vault import layout
+
+EMAIL = "ann.lee@example.com"
+PERSON = "ann-lee-example-com"
+T1, T2, T3 = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"
+
+
+def episode(thread, ordinal, started, **over):
+    """A local episode: the shareable shape plus the local-only keys."""
+    row = copy.deepcopy(EXAMPLES["episode"])
+    row.update({"id": "%s:%d" % (thread, ordinal), "thread": thread, "ordinal": ordinal, "person": PERSON,
+                "started": started, "ended": started, "project": "billing-api", "ticket": "ENG-12",
+                "session_id": "native-session-%s" % thread, "first_prompt": 1, "last_prompt": 4})
+    row.update(over)
+    return row
+
+
+def coverage(end, **over):
+    row = dict(EXAMPLES["coverage"], person="", captured_start="2026-10-01T00:00:00Z", captured_end=end,
+               scanned_at=end)
+    row.update(over)
+    return row
+
+
+def summary(period, **over):
+    doc = copy.deepcopy(EXAMPLES["summary"])
+    doc.update({"period": period, "person": PERSON})
+    doc.update(over)
+    return doc
+
+
+DEFAULT_EPISODES = [
+    episode(T1, 1, "2026-10-31T23:59:59Z", objective="Fix the flaky login test"),
+    episode(T1, 2, "2026-11-01T00:00:00Z", objective="Build the CSV export"),
+    episode(T2, 1, "2026-11-10T09:00:00Z", objective="Private matter", summary="Not for sharing.",
+            sensitivity="sensitive"),
+    episode(T3, 1, "2026-11-12T09:00:00Z", objective="Review the retry change", activity="review"),
+]
+DEFAULT_COVERAGE = [coverage("2026-10-31T12:00:00Z"), coverage("2026-11-28T10:00:00Z"),
+                    coverage("2026-11-28T10:00:00Z", source="codex")]
+
+
+def write_local(episodes=None, coverage_lines=None, summaries=("2026-10", "2026-11"), inventory=True):
+    """Write the phase 3 outputs into the current data root."""
+    jsonio.write_jsonl(paths.episodes_file(), DEFAULT_EPISODES if episodes is None else episodes)
+    jsonio.write_jsonl(paths.coverage_file(), DEFAULT_COVERAGE if coverage_lines is None else coverage_lines)
+    for period in summaries:
+        jsonio.write_json(paths.summary_file(period), summary(period))
+    if inventory:
+        jsonio.write_json(paths.inventory_file(), dict(EXAMPLES["inventory"], person=""))
+
+
+def shared(rel):
+    """Parsed content of one file under local/shared/."""
+    text = share.read_shared(rel).decode("utf-8")
+    return jsonio.loads_jsonl(text) if rel.endswith(".jsonl") else json.loads(text)
+
+
+def tree(root):
+    """{relative path: bytes} of a directory, skipping .git."""
+    found = {}
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in names:
+            full = os.path.join(folder, name)
+            with open(full, "rb") as handle:
+                found[os.path.relpath(full, root).replace(os.sep, "/")] = handle.read()
+    return found
+
+
+class ShareCase(TempHomeCase):
+    def run_json(self, *argv, **kwargs):
+        code, out, err = self.cli(*(argv + ("--json",)), **kwargs)
+        self.assertEqual(code, 0, "%s failed: %s" % (" ".join(argv), err))
+        return json.loads(out)
+
+    def set_identity(self, home, email, name, *teams):
+        argv = ["config", "set", "--email", email, "--name", name, "--role", "engineer"]
+        if teams:
+            argv += ["--team"] + list(teams)
+        return self.run_json(*argv, home=home)
+
+    def path_vault(self, policy_share_projects=False):
+        self.vault_dir = os.path.join(self.tmp, "vault")
+        self.run_json("vault", "init", "--type", "path", "--url", self.vault_dir, "--org", "Example Org")
+        if policy_share_projects:
+            manifest_path = os.path.join(self.vault_dir, "agentscan.json")
+            manifest = jsonio.read_json(manifest_path)
+            manifest["policy"]["share_projects"] = True
+            jsonio.write_json(manifest_path, manifest)
+        return self.vault_dir
+
+    def person_files(self, person=PERSON):
+        root = os.path.join(self.vault_dir, "people", person)
+        return sorted(tree(root)) if os.path.isdir(root) else []
+
+
+class ShareBuildTest(ShareCase):
+    def setUp(self):
+        ShareCase.setUp(self)
+        self.set_identity(None, EMAIL, "Ann Lee", "platform")
+        write_local()
+
+    def test_layout_counts_and_schemas(self):
+        result = self.run_json("share", "build")
+        self.assertEqual(result["files"], {"coverage/2026-10.jsonl": 1, "coverage/2026-11.jsonl": 2,
+                                           "episodes/2026-10.jsonl": 1, "episodes/2026-11.jsonl": 2,
+                                           "inventory.json": 1, "status.json": 1,
+                                           "summaries/2026-10.json": 1, "summaries/2026-11.json": 1})
+        self.assertEqual(share.shared_files(), sorted(result["files"]))
+        self.assertEqual(result["episodes"], 3)
+        self.assertEqual(result["sensitive_held_back"], 1)
+        self.assertEqual(result["periods"], ["2026-10", "2026-11"])
+        self.assertFalse(result["projects_shared"])
+        for rel in share.shared_files():
+            kind = share.kind_of(rel)
+            rows = shared(rel) if rel.endswith(".jsonl") else [shared(rel)]
+            for row in rows:
+                schema.check(row, kind)
+        self.assertEqual(shared("status.json")["periods"], ["2026-10", "2026-11"])
+        self.assertEqual(shared("inventory.json")["person"], PERSON)
+
+    def test_output_never_carries_content(self):
+        code, out, _ = self.cli("share", "build", "--json")
+        code2, out2, _ = self.cli("share", "build")
+        self.assertEqual((code, code2), (0, 0))
+        for text in (out, out2):
+            for needle in ("CSV export", "flaky login", "Private matter", "billing-api", "native-session"):
+                self.assertNotIn(needle, text)
+
+    def test_sensitive_episodes_and_local_only_keys_are_dropped(self):
+        share.build()
+        rows = shared("episodes/2026-10.jsonl") + shared("episodes/2026-11.jsonl")
+        self.assertEqual([r["id"] for r in rows], [T1 + ":1", T1 + ":2", T3 + ":1"])
+        raw = b"".join(share.read_shared(rel) for rel in share.shared_files())
+        for needle in (b"Private matter", b"Not for sharing", b"session_id", b"first_prompt", b"last_prompt",
+                       b"native-session", T2.encode()):
+            self.assertNotIn(needle, raw)
+        self.assertTrue(all(r["sensitivity"] == "ok" for r in rows))
+
+    def test_months_split_at_the_boundary(self):
+        share.build()
+        self.assertEqual([r["started"] for r in shared("episodes/2026-10.jsonl")], ["2026-10-31T23:59:59Z"])
+        self.assertEqual([r["started"] for r in shared("episodes/2026-11.jsonl")],
+                         ["2026-11-01T00:00:00Z", "2026-11-12T09:00:00Z"])
+
+    def test_project_and_ticket_need_both_switches(self):
+        def projects():
+            share.build()
+            return set((r["project"], r["ticket"]) for r in shared("episodes/2026-11.jsonl"))
+
+        self.assertEqual(projects(), {("", "")})                       # no vault, switch off
+        self.run_json("config", "set", "--share-projects", "on")
+        self.assertEqual(projects(), {("", "")})                       # person on, no vault
+        self.path_vault()
+        self.assertEqual(projects(), {("", "")})                       # person on, policy off
+        self.path_vault(policy_share_projects=True)
+        self.assertEqual(projects(), {("billing-api", "ENG-12")})      # both on
+        self.assertTrue(share.build()["projects_shared"])
+        self.run_json("config", "set", "--share-projects", "off")
+        self.assertEqual(projects(), {("", "")})                       # policy on, person off
+
+    def test_coverage_person_filled_and_identical_windows_merged(self):
+        lines = DEFAULT_COVERAGE + [coverage("2026-11-28T10:00:00Z", sessions=9, scanned_at="2026-11-29T08:00:00Z"),
+                                    coverage("2026-11-28T10:00:00Z", person=PERSON, source="cursor")]
+        write_local(coverage_lines=lines)
+        share.build()
+        november = shared("coverage/2026-11.jsonl")
+        self.assertEqual(sorted(r["source"] for r in november), ["claude-code", "codex", "cursor"])
+        self.assertEqual(set(r["person"] for r in november + shared("coverage/2026-10.jsonl")), {PERSON})
+        self.assertEqual([r["sessions"] for r in november if r["source"] == "claude-code"], [9])
+
+    def test_rebuild_removes_months_that_no_longer_have_data(self):
+        share.build()
+        self.assertIn("episodes/2026-10.jsonl", share.shared_files())
+        write_local(episodes=DEFAULT_EPISODES[1:], coverage_lines=DEFAULT_COVERAGE[1:], summaries=())
+        os.remove(paths.summary_file("2026-10"))
+        result = share.build()
+        self.assertEqual(result["removed"], ["coverage/2026-10.jsonl", "episodes/2026-10.jsonl",
+                                             "summaries/2026-10.json"])
+        self.assertEqual(share.shared_files(), ["coverage/2026-11.jsonl", "episodes/2026-11.jsonl",
+                                                "inventory.json", "status.json", "summaries/2026-11.json"])
+        self.assertEqual(shared("status.json")["periods"], ["2026-11"])
+
+    def test_a_month_left_with_only_sensitive_episodes_is_removed(self):
+        share.build()
+        rows = [dict(r, sensitivity="sensitive") if r["started"].startswith("2026-11") else r
+                for r in DEFAULT_EPISODES]
+        write_local(episodes=rows)
+        result = share.build()
+        self.assertIn("episodes/2026-11.jsonl", result["removed"])
+        self.assertEqual(result["sensitive_held_back"], 3)
+
+    def test_period_rebuilds_one_month_only(self):
+        share.build()
+        october = share.read_shared("episodes/2026-10.jsonl")
+        rows = [dict(r, objective="Changed " + r["objective"]) for r in DEFAULT_EPISODES]
+        write_local(episodes=rows)
+        result = self.run_json("share", "build", "--period", "2026-11")
+        self.assertEqual(result["period"], "2026-11")
+        self.assertEqual(result["sensitive_held_back"], 1)
+        self.assertEqual(share.read_shared("episodes/2026-10.jsonl"), october)
+        self.assertTrue(shared("episodes/2026-11.jsonl")[0]["objective"].startswith("Changed "))
+        code, _, err = self.cli("share", "build", "--period", "November")
+        self.assertEqual(code, 1)
+        self.assertIn("YYYY-MM", err)
+
+    def test_build_is_repeatable(self):
+        share.build()
+        first = tree(paths.shared_dir())
+        share.build()
+        self.assertEqual(tree(paths.shared_dir()), first)
+
+    def test_handled_failures(self):
+        jsonio.write_json(paths.summary_file("2026-11"), dict(summary("2026-11"), project="billing-api"))
+        code, out, err = self.cli("share", "build")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("summary schema", err)
+        self.assertNotIn("billing-api", err)
+        with open(paths.config_file(), "w") as handle:
+            handle.write("{}")
+        code, _, err = self.cli("share", "build")
+        self.assertEqual(code, 1)
+        self.assertIn("identity is not set", err)
+
+
+class ShareShowTest(ShareCase):
+    def setUp(self):
+        ShareCase.setUp(self)
+        self.set_identity(None, EMAIL, "Ann Lee", "platform")
+        write_local()
+
+    def test_show_needs_a_build(self):
+        code, _, err = self.cli("share", "show")
+        self.assertEqual(code, 1)
+        self.assertIn("share build", err)
+
+    def test_show_prints_what_would_be_shared(self):
+        self.path_vault()
+        share.build()
+        code, out, _ = self.cli("share", "show")
+        self.assertEqual(code, 0)
+        for needle in ("Fix the flaky login test", "Build the CSV export", "Added an export endpoint and tests.",
+                       "Feature work", "review", "31 tool calls", "Summary 2026-11", "episodes=5", "Test first",
+                       "Sensitive episodes held back (never shared, count only): 1", "stored unencrypted"):
+            self.assertIn(needle, out)
+        for needle in ("Private matter", "Not for sharing", "native-session", "billing-api"):
+            self.assertNotIn(needle, out)
+        doc = self.run_json("share", "show", "--period", "2026-10")
+        self.assertEqual([e["objective"] for e in doc["episodes"]], ["Fix the flaky login test"])
+        self.assertEqual([s["period"] for s in doc["summaries"]], ["2026-10"])
+        self.assertEqual(doc["sensitive_held_back"], 0)
+        self.assertEqual(doc["readers"], [])
+        self.assertEqual(doc["vault"], {"configured": True, "type": "path", "encrypted": False})
+        self.assertTrue(doc["pin_matches"])
+
+    @needs_age
+    def test_show_lists_only_readers_whose_scope_covers_the_person(self):
+        self.path_vault()
+        keys = [crypt.keygen(os.path.join(self.tmp, "k%d.key" % n)) for n in range(3)]
+        for name, key, scope in (("Rae Diaz", keys[0], "all"), ("Tom Ito", keys[1], "platform,web"),
+                                 ("Uma Roy", keys[2], "data")):
+            self.run_json("readers", "add", "--name", name, "--email", name.split()[0].lower() + "@example.com",
+                          "--key", key, "--scope", scope)
+        share.build()
+        doc = self.run_json("share", "show")
+        self.assertEqual(doc["readers"], [{"name": "Rae Diaz", "email": "rae@example.com", "scope": "all"},
+                                          {"name": "Tom Ito", "email": "tom@example.com",
+                                           "scope": ["platform", "web"]}])
+        self.assertFalse(doc["pin_matches"])
+        code, out, _ = self.cli("share", "show")
+        self.assertIn("Rae Diaz <rae@example.com> scope=all", out)
+        self.assertIn("Tom Ito <tom@example.com> scope=platform,web", out)
+        self.assertNotIn("uma@example.com", out)
+        self.assertIn("not the one you confirmed", out)
+
+
+class SharePublishPathTest(ShareCase):
+    def setUp(self):
+        ShareCase.setUp(self)
+        self.set_identity(None, EMAIL, "Ann Lee", "platform")
+        write_local()
+        self.path_vault()
+
+    def test_refused_without_yes(self):
+        share.build()
+        before = tree(self.vault_dir)
+        code, out, err = self.cli("share", "publish", "--json")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("share show", err)
+        self.assertIn("--yes", err)
+        self.assertEqual(tree(self.vault_dir), before)
+
+    def test_nothing_built_is_a_handled_failure(self):
+        code, _, err = self.cli("share", "publish", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("share build", err)
+        self.assertEqual(self.person_files(), [])
+
+    def test_no_readers_writes_clear_files(self):
+        share.build()
+        result = self.run_json("share", "publish", "--yes")
+        expected = ["coverage/2026-10.jsonl", "coverage/2026-11.jsonl", "episodes/2026-10.jsonl",
+                    "episodes/2026-11.jsonl", "inventory.json", "summaries/2026-10.json", "summaries/2026-11.json"]
+        self.assertEqual(result["written"], ["people/%s/%s" % (PERSON, rel) for rel in expected])
+        self.assertEqual(self.person_files(), sorted(expected + ["status.json"]))
+        self.assertFalse(any(name.endswith(".age") for name in self.person_files()))
+        self.assertEqual((result["files_written"], result["files_removed"]), (7, 0))
+        self.assertEqual(result["readers"], [])
+        self.assertFalse(result["encrypted"])
+        self.assertFalse(result["reencrypted_all"])
+        self.assertTrue(result["committed"])
+        vault_tree = tree(os.path.join(self.vault_dir, "people", PERSON))
+        for rel in expected:
+            self.assertEqual(vault_tree[rel], share.read_shared(rel))
+        status = json.loads(vault_tree["status.json"].decode("utf-8"))
+        schema.check(status, "status")
+        self.assertEqual(status["periods"], ["2026-10", "2026-11"])
+        self.assertEqual(status["last_published"], result["last_published"])
+        self.assertEqual(shared("status.json"), status)
+        self.assertNotIn(b"Private matter", b"".join(tree(self.vault_dir).values()))
+
+    def test_second_publish_writes_nothing_then_only_what_changed(self):
+        share.build()
+        self.run_json("share", "publish", "--yes")
+        before = tree(self.vault_dir)
+        again = self.run_json("share", "publish", "--yes")
+        self.assertEqual((again["written"], again["removed"], again["committed"]), ([], [], False))
+        self.assertEqual(tree(self.vault_dir), before)
+        share.build()
+        self.assertFalse(self.run_json("share", "publish", "--yes")["committed"])
+
+        rows = [dict(r, summary="Reworded.") if r["id"] == T3 + ":1" else r for r in DEFAULT_EPISODES[1:]]
+        write_local(episodes=rows, coverage_lines=DEFAULT_COVERAGE[1:], summaries=("2026-11",))
+        os.remove(paths.summary_file("2026-10"))
+        share.build()
+        result = self.run_json("share", "publish", "--yes")
+        self.assertEqual(result["written"], ["people/%s/episodes/2026-11.jsonl" % PERSON])
+        self.assertEqual(result["removed"], ["people/%s/%s" % (PERSON, rel) for rel in
+                                             ("coverage/2026-10.jsonl", "episodes/2026-10.jsonl",
+                                              "summaries/2026-10.json")])
+        self.assertEqual(self.person_files(), ["coverage/2026-11.jsonl", "episodes/2026-11.jsonl", "inventory.json",
+                                               "status.json", "summaries/2026-11.json"])
+        self.assertEqual(result["periods"], ["2026-11"])
+
+    def test_a_validation_finding_blocks_and_leaves_the_vault_unchanged(self):
+        share.build()
+        self.run_json("share", "publish", "--yes")
+        rows = [dict(r, summary="Wrote to bo.kim@example.com about it.") if r["id"] == T3 + ":1" else r
+                for r in DEFAULT_EPISODES]
+        write_local(episodes=rows)
+        share.build()
+        before = tree(self.vault_dir)
+        state = jsonio.read_json(share.state_file())
+        code, out, err = self.cli("share", "publish", "--yes", "--json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("privacy gate", err)
+        self.assertIn("episodes/2026-11.jsonl:2  email  bo.k…", err)
+        self.assertNotIn("bo.kim@example.com", err)
+        self.assertEqual(tree(self.vault_dir), before)
+        self.assertEqual(jsonio.read_json(share.state_file()), state)
+
+    def test_audit_line_has_counts_only(self):
+        share.build()
+        result = self.run_json("share", "publish", "--yes")
+        month = result["last_published"][:7]
+        with open(os.path.join(self.vault_dir, ".agentscan", "audit", month + ".jsonl")) as handle:
+            events = [json.loads(line) for line in handle if line.strip()]
+        self.assertEqual([e["event"] for e in events], ["vault.init", "share.publish"])
+        event = events[-1]
+        self.assertEqual(event, {"ts": result["last_published"], "actor": EMAIL, "event": "share.publish",
+                                 "target": PERSON, "data": {"files": 7, "periods": ["2026-10", "2026-11"]}})
+        schema.check(event, "audit")
+        self.run_json("share", "publish", "--yes")
+        with open(os.path.join(self.vault_dir, ".agentscan", "audit", month + ".jsonl")) as handle:
+            self.assertEqual(len([line for line in handle if line.strip()]), 2)
+
+    @needs_age
+    def test_with_a_reader_files_are_encrypted_to_that_reader_only(self):
+        reader_key = os.path.join(self.tmp, "reader.key")
+        other_key = os.path.join(self.tmp, "other.key")
+        public = crypt.keygen(reader_key)
+        crypt.keygen(other_key)
+        share.build()
+        self.run_json("share", "publish", "--yes")                      # clear files, no readers yet
+        self.run_json("readers", "add", "--name", "Rae Diaz", "--email", "rae@example.com", "--key", public,
+                      "--scope", "all")
+        before = tree(self.vault_dir)
+        code, out, err = self.cli("share", "publish", "--yes", "--json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("rae@example.com", err.split("Current readers")[1])
+        self.assertEqual(tree(self.vault_dir), before)
+        self.run_json("readers", "confirm")
+
+        result = self.run_json("share", "publish", "--yes")
+        self.assertTrue(result["reencrypted_all"])
+        self.assertTrue(result["encrypted"])
+        self.assertEqual(result["readers"], [{"name": "Rae Diaz", "email": "rae@example.com", "scope": "all"}])
+        self.assertEqual(result["files_written"], 7)
+        names = self.person_files()
+        self.assertEqual([n for n in names if not n.endswith(".age")], ["status.json"])
+        self.assertEqual(len(names), 8)
+        vault_tree = tree(os.path.join(self.vault_dir, "people", PERSON))
+        for name in names:
+            if name == "status.json":
+                continue
+            plain = share.read_shared(layout.clear(name))
+            self.assertNotEqual(vault_tree[name], plain)
+            self.assertNotIn(b"CSV export", vault_tree[name])
+            self.assertEqual(crypt.decrypt(vault_tree[name], reader_key), plain)
+            with self.assertRaises(crypt.CryptError):
+                crypt.decrypt(vault_tree[name], other_key)
+        self.assertFalse(self.run_json("share", "publish", "--yes")["committed"])
+
+    @needs_age
+    def test_readers_exist_but_none_covers_the_person(self):
+        public = crypt.keygen(os.path.join(self.tmp, "reader.key"))
+        self.run_json("readers", "add", "--name", "Uma Roy", "--email", "uma@example.com", "--key", public,
+                      "--scope", "data")
+        self.run_json("readers", "confirm")
+        share.build()
+        before = tree(self.vault_dir)
+        code, _, err = self.cli("share", "publish", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("no reader", err)
+        self.assertEqual(tree(self.vault_dir), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

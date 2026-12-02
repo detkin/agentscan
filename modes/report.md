@@ -1,0 +1,99 @@
+# Mode: report
+
+For readers. Writes a period report across the people this reader can open, then stores it encrypted in the vault. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
+
+The script counts; this mode reads, describes and recommends. Every number in the report comes from command output. Never count by reading cache or vault files.
+
+## 1. Sync and scope
+
+- Run `sync --json` (see `modes/sync.md`). A report on a stale cache describes the wrong period.
+- Ask for the window if the user did not give one: a month (`--period YYYY-MM`) or the last N days (`--since Nd`). Optionally one team (`--team T`) or named people (`--person P`, repeatable).
+- Ask once whether there is a focus question ("how are we using sub-agents?", "what changed since the migration?"). It goes into `focus` and shapes the emphasis. With no focus, write the general report.
+- Read context: `memory list --json` for durable facts and `trends list --json` for recorded trends. Use them to interpret numbers. Cite a fact or trend when it is used.
+
+## 2. Gather
+
+```bash
+python3 scripts/agentscan.py report inputs --period 2026-11 --json      # or --since 30d, plus --team / --person
+```
+
+One JSON document holds everything:
+
+| Key | Holds |
+| --- | --- |
+| `period` | `start`, `end`, the `months` in the window |
+| `coverage` | `published`, `missing`, `unreadable`; per person the periods published, sources and covered windows; `gaps` |
+| `totals` | episodes, sessions, tool_calls, tokens, active_minutes, people |
+| `usage` | `by_week`, `by_source`, `by_work_type`, `by_activity`, `by_team` (a person on two teams counts in both) |
+| `people` | per person: `totals`, `work_types`, `activities`, `sources`, `top_augmentations`, `habits` and `narrative` per period, `recent_episodes` (objective and summary), `private` |
+| `augmentations` | `people_total` and, per skill, MCP server or agent: calls, sessions, `people`, `people_list` |
+| `habits` | per period: each person's habits, the `medians` across people, and how many people each median `counted` |
+| `token_data` | per source whether token numbers exist |
+| `private` | per person, counts of episodes held back as sensitive. Counts only |
+
+`--recent N` changes how many recent episodes are listed per person (default 5). For a closer look at one thing, use `query` (see `modes/ask.md`); do not open files.
+
+## 3. Write
+
+Create a working folder under the data root, for example `~/.agentscan/local/reports/drafts/2026-11/`. Never write a draft inside this repository or the vault.
+
+Write `report.md` from `templates/report.md`, keeping its section order:
+
+1. **Coverage.** First, before any finding: who is included, who is `missing`, who is `unreadable`, and every entry in `coverage.gaps` in plain words. A reader of the report must know what the numbers do not cover before reading them.
+2. **What the team worked on with AI.** From `usage.by_work_type`, `usage.by_week` and the episode objectives and summaries. Themes, not a list of episodes.
+3. **How work is distributed.** Across work types, activities, sources and teams, from `usage`.
+4. **Augmentations and their adoption.** From `augmentations`: "the review skill is used by 2 of 3 people". Counts by default.
+5. **Habits that go with effective use.** From `habits` and the per-person `narrative`. Describe the habit, what it looks like in practice, and how many people show it. Use `modes/compare.md` for this section when the user wants depth.
+6. **Per-person sections.** One per person in `people`, in the order given. What they worked on, how they work, what stands out as worth sharing. Description only.
+7. **Recommendations.** Each one names the evidence (a number from the inputs, with its period) and a concrete next step someone can take this week.
+8. **Data caveats.** Sources without token data (`token_data`), sources that log few tool calls, short windows, small counts, held-back episode counts.
+
+Write `report.json` next to it:
+
+```json
+{"schema_version": 1, "title": "November 2026 team report", "focus": "",
+ "period_start": "<period.start>", "period_end": "<period.end>",
+ "people": ["<coverage.published>"],
+ "coverage": {"published": [], "missing": [], "unreadable": []},
+ "totals": {"<copied from inputs.totals>": 0},
+ "sections": {"coverage": "...", "work": "...", "distribution": "...", "augmentations": "...",
+              "habits": "...", "people": {"<person>": "..."}, "recommendations": [], "caveats": "..."}}
+```
+
+- Copy `coverage` lists and `totals` from the inputs unchanged. Leave out `id`, `generated_at` and `generated_by`; `report save` fills them. The id becomes `{period_end date}-{slug of title}`.
+- No other top-level keys are accepted. `sections` is free-form.
+
+## Rules for the text
+
+- Describe, do not grade. No rankings, no ordering of people by any number, no "top", "most productive", "behind" or "lagging", no comparison of one named person against another.
+- People appear in the order the script gives (alphabetical by folder name). Do not reorder them.
+- A per-person number is fine as description ("ran tests in most editing sessions"). The same number as a score is not.
+- Sources log different amounts. A person with few tool calls on a source that does not log them is not a person who did less. Say so where it matters.
+- Tokens: sum or compare them only across sources where `has_token_data` is true, and say which sources those are.
+- Sensitive work appears only as the count in `private`, and only where it explains coverage. Never guess what it was.
+- Thin data: with fewer than a handful of episodes for a person or a period, say that the picture is partial instead of drawing a conclusion.
+- Never include prompt text, file paths, secrets or email addresses.
+
+## 4. Optional team version
+
+If the user wants a version the whole team can read, write `team.md` in the same folder: the same report with every per-person section removed and no names anywhere. Counts only ("2 of 3 people"). It is stored unencrypted, so anyone who can clone the vault can read it. `report save --team-md` refuses the file (exit 2) if it contains a roster name, part of a name, an email or a person's folder name, and prints the lines. Fix the lines; do not work around the check.
+
+## 5. Review and save
+
+- Show the user `report.md` (and `team.md` if written) and wait for a yes. Say who will be able to open it: readers with scope `all`, plus this reader.
+- Run:
+
+```bash
+python3 scripts/agentscan.py report save --dir DIR --json            # add --team-md to store DIR/team.md in clear
+```
+
+- Exit 2 is a block: `report.json` failed its schema, `team.md` names someone, or the vault's readers list is not the one the user confirmed. For the readers case go to `modes/readers.md`, "Review a changed list". Do not retry around a block.
+- On success show `id` and `written`. Run `sync --json`, then `report list --json` to confirm the report is there. `report show ID --json` returns it.
+- Offer to record durable facts the user stated along the way (`memory add`, see `modes/ask.md`) and to check trends (`modes/trends.md`).
+
+## Do not
+
+- Do not write a report without the coverage section, or bury a gap below the findings.
+- Do not compute a total, an average or a share by reading files. If a number is not in `report inputs` or `query`, say it is not available.
+- Do not write to `reports/` in the vault by hand or with git.
+- Do not send the report anywhere. Storing it in the vault is the only delivery this mode does.

@@ -27,15 +27,15 @@ Read `modes/_shared.md` first, every time. Then route on `$mode`:
 | `setup` | `modes/setup.md` | ready |
 | `doctor` | `modes/doctor.md` | ready |
 | `collect` | `modes/collect.md` | ready |
-| `analyze` | `modes/analyze.md` | planned, phase 3 |
-| `me` | `modes/me.md` | planned, phase 3 |
-| `share` | `modes/share.md` | planned, phase 4 |
+| `analyze` | `modes/analyze.md` | ready |
+| `me` | `modes/me.md` | ready |
+| `share` | `modes/share.md` | ready |
 | `readers` | `modes/readers.md` | ready |
-| `sync` | `modes/sync.md` | planned, phase 5 |
-| `report` | `modes/report.md` | planned, phase 5 |
-| `compare` | `modes/compare.md` | planned, phase 5 |
-| `ask` | `modes/ask.md` | planned, phase 5 |
-| `trends` | `modes/trends.md` | planned, phase 5 |
+| `sync` | `modes/sync.md` | ready |
+| `report` | `modes/report.md` | ready |
+| `compare` | `modes/compare.md` | ready |
+| `ask` | `modes/ask.md` | ready |
+| `trends` | `modes/trends.md` | ready |
 | `update` | `modes/update.md` | planned, phase 6 |
 
 If the mode file does not exist, say that the mode is not built yet and point to `docs/PLAN.md`. Do not improvise the mode.
