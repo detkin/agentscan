@@ -1,0 +1,52 @@
+# Contributing to agentscan
+
+Thanks for looking. The project is early: everything is built and tested, but only against synthetic data. The most useful contributions right now are reports from real machines.
+
+## What helps most
+
+- **Run the collector for one tool on your own machine and tell us what happened.** `python3 scripts/agentscan.py collect --list-sources` shows which stores were found, and `collect --sources ID --days 7` reads one of them. If the counts are empty or odd, open an issue that describes the shape of the store: file names, the keys of a record, the type of each value. A synthetic reproduction (a made-up record with the same shape, ideally as a change to `tests/fixtures/make_fixtures.py`) is the best possible report.
+- **Try a session hook in the real tool.** `auto enable --dry-run` prints the entries it would add. Tell us whether the hook fired, and what the vendor's format looks like today if it differs from [docs/HOOKS.md](docs/HOOKS.md).
+- **Try it on macOS**, where the launchd path has only run with the system calls stubbed, and against a real GitHub remote.
+- **Read the privacy boundary critically.** [DATA_CONTRACT.md](DATA_CONTRACT.md) says what may leave a laptop. A way around it is a security issue: see [SECURITY.md](SECURITY.md).
+
+## Never share real session data
+
+This rule has no exceptions, and it applies to issues, pull requests, fixtures and screenshots:
+
+- No real sessions, prompts, episode text or `share show` output, not even redacted.
+- No secrets, tokens, private hostnames, customer names or private repository names.
+- Describe a format by its shape. Invent the values.
+
+If you are unsure whether something is personal or sensitive, treat it as sensitive and leave it out.
+
+## Running the tests
+
+```bash
+make test
+```
+
+That runs `python3 -m unittest discover -s tests -t . -v`. The tests need `git` and the `age` binary on the PATH (the `age` package also provides `age-keygen`). They must pass on Python 3.9 and on a current Python, which is what CI runs.
+
+When you experiment by hand, use a throwaway data root so nothing reads or creates your real `~/.agentscan`:
+
+```bash
+AGENTSCAN_HOME="$(mktemp -d)" python3 scripts/agentscan.py doctor
+```
+
+## Rules of the repository
+
+These come from [AGENTS.md](AGENTS.md), which is also what coding agents follow here.
+
+- **Standard library only.** Python 3.9 or newer, no third-party packages. The single external dependency is the `age` binary.
+- **Skills carry the logic.** Analysis and judgment live in `modes/*.md`. Scripts in `scripts/` do deterministic work: collection, redaction, stats, validation, encryption, vault I/O. Do not move judgment into scripts or arithmetic into modes.
+- **One script, one job, with tests** under `tests/`. Fixtures are synthetic.
+- **Files are canonical.** Vault records are JSON or JSONL validated by `schemas/`. Change a shape in [docs/SPEC.md](docs/SPEC.md) first, then in `schemas/`.
+- **Path construction has one home per layer:** `scripts/paths.py` for the data root, `scripts/vault/layout.py` for the vault.
+- **Describe, do not grade.** No output ranks people.
+- **Documentation is tested.** Every command line in the README, the spec and the mode files is checked against the real argument parser, so a new flag needs its documentation and a renamed one needs every mention updated.
+
+## Commits and pull requests
+
+- Use [Conventional Commits](https://www.conventionalcommits.org/) messages, for example `fix(collect): read the new Gemini session layout`.
+- Keep a pull request to one change, with the test that would have caught the problem.
+- Say what you ran it on (operating system, Python version, which coding agent) when the change concerns a real tool.
