@@ -15,6 +15,7 @@ import jsonio
 import paths
 import schema
 import share
+import validate as gate
 from vault import layout
 
 EMAIL = "ann.lee@example.com"
@@ -221,7 +222,35 @@ class ShareBuildTest(ShareCase):
         november = shared("coverage/2026-11.jsonl")
         self.assertEqual(sorted(r["source"] for r in november), ["claude-code", "codex", "cursor"])
         self.assertEqual(set(r["person"] for r in november + shared("coverage/2026-10.jsonl")), {PERSON})
-        self.assertEqual([r["sessions"] for r in november if r["source"] == "claude-code"], [9])
+        # 9 sessions were scanned; the one that is sensitive throughout (T2) is not counted (see below).
+        self.assertEqual([r["sessions"] for r in november if r["source"] == "claude-code"], [8])
+
+    def test_coverage_leaves_out_sessions_that_are_sensitive_throughout(self):
+        """A per-tool session count that included a held-back session would say which tool it was in."""
+        nov = "2026-11-28T10:00:00Z"
+        write_local(coverage_lines=[coverage(nov, sessions=4, automated_sessions=1),
+                                    coverage(nov, source="codex", sessions=4, automated_sessions=1),
+                                    coverage("2026-10-31T12:00:00Z", sessions=2, automated_sessions=0)])
+        share.build()
+        rows = dict((r["source"], r) for r in shared("coverage/2026-11.jsonl"))
+        self.assertEqual(rows["claude-code"]["sessions"], 3)          # T2 (claude-code, sensitive) is gone
+        self.assertEqual(rows["claude-code"]["automated_sessions"], 1)
+        self.assertEqual(rows["codex"]["sessions"], 4)                # another tool is untouched
+        self.assertEqual(shared("coverage/2026-10.jsonl")[0]["sessions"], 2)   # a window T2 does not reach
+        # What is visible never exceeds what the coverage claims, and the local file keeps the real count.
+        visible = len(set(e["thread"] for e in shared("episodes/2026-11.jsonl") if e["source"] == "claude-code"))
+        self.assertLessEqual(visible, rows["claude-code"]["sessions"] - rows["claude-code"]["automated_sessions"])
+        self.assertEqual(sorted(r["sessions"] for r in jsonio.read_jsonl(paths.coverage_file())), [2, 4, 4])
+        self.assertEqual(gate.check()[0], [])
+        # A session with one ok episode and one sensitive episode is visible, so it stays counted.
+        mixed = DEFAULT_EPISODES + [episode(T2, 2, "2026-11-10T10:00:00Z", objective="Tidy the build script")]
+        write_local(episodes=mixed, coverage_lines=[coverage(nov, sessions=4, automated_sessions=1)])
+        share.build()
+        self.assertEqual(shared("coverage/2026-11.jsonl")[0]["sessions"], 4)
+        # The count never goes below the automated sessions, whatever the episodes say.
+        write_local(coverage_lines=[coverage(nov, sessions=1, automated_sessions=1)])
+        share.build()
+        self.assertEqual(shared("coverage/2026-11.jsonl")[0]["sessions"], 1)
 
     def test_rebuild_removes_months_that_no_longer_have_data(self):
         share.build()
@@ -309,8 +338,8 @@ class ShareShowTest(ShareCase):
         code, out, _ = self.cli("share", "show")
         self.assertEqual(code, 0)
         for needle in ("Fix the flaky login test", "Build the CSV export", "Added an export endpoint and tests.",
-                       "Feature work", "review", "31 tool calls", "Summary 2026-11", "episodes=5", "Test first",
-                       "Sensitive episodes held back (never shared, count only): 1", "stored unencrypted"):
+                       "Feature work", "review", "31 tool calls", "Summary for November 2026", "5 episodes",
+                       "Test first", "1 episode held back as sensitive", "stored unencrypted"):
             self.assertIn(needle, out)
         for needle in ("Private matter", "Not for sharing", "native-session", "billing-api"):
             self.assertNotIn(needle, out)
@@ -337,10 +366,93 @@ class ShareShowTest(ShareCase):
                                            "scope": ["platform", "web"]}])
         self.assertFalse(doc["pin_matches"])
         code, out, _ = self.cli("share", "show")
-        self.assertIn("Rae Diaz <rae@example.com> scope=all", out)
-        self.assertIn("Tom Ito <tom@example.com> scope=platform,web", out)
+        self.assertIn("Rae Diaz <rae@example.com>, who reads everyone in the vault", out)
+        self.assertIn("Tom Ito <tom@example.com>, who reads teams platform, web", out)
         self.assertNotIn("uma@example.com", out)
         self.assertIn("not the one you confirmed", out)
+
+    def test_show_is_a_screen_a_person_can_read(self):
+        self.path_vault()
+        many = DEFAULT_COVERAGE + [coverage("2026-11-%02dT10:00:00Z" % day, sessions=day) for day in range(1, 21)]
+        write_local(episodes=DEFAULT_EPISODES + [episode(T3, 2, "2026-11-12T10:00:00Z", objective="Write the notes",
+                                                         prompts=1, tool_calls=1, tokens=45210,
+                                                         active_minutes=0.5, work_type="Docs")],
+                    coverage_lines=many)
+        share.build()
+        code, out, _ = self.cli("share", "show")
+        self.assertEqual(code, 0)
+        lines = out.splitlines()
+        self.assertLess(len(lines), 70, out)
+        # The order a person needs: who reads it and what stays private come before any detail.
+        order = [out.index(text) for text in ("Who can read it", "What stays on this machine", "Totals",
+                                              "Episodes", "Summary for October 2026", "Scan windows", "Installed")]
+        self.assertEqual(order, sorted(order))
+        # Grouped by month, then by work type; an episode is its objective with numbers, then its summary.
+        self.assertIn("November 2026 (3 episodes)", lines)
+        self.assertIn("October 2026 (1 episode)", lines)
+        self.assertIn("  Docs (1)", lines)
+        self.assertIn("  Feature work (2)", lines)
+        at = lines.index("    Write the notes  (Nov 12, coding, claude-code; 1 prompt, 1 tool call, 0.5 min, "
+                         "45.2k tokens)")
+        self.assertEqual(lines[at + 1], "        Added an export endpoint and tests.")
+        # No raw keys, no second-precision timestamps, no "1 prompts".
+        for raw in ("has_token_data", "=False", "=True", "1 prompts", "1 episodes", "T10:00:00Z", "edit:code=",
+                    "tokens=", "scope="):
+            self.assertNotIn(raw, out)
+        # Twenty-three scan windows of two tools are two lines, each with a range of dates.
+        scans = lines[lines.index("Scan windows (which tools were looked at, and when)") + 1:]
+        scans = scans[:scans.index("")]
+        self.assertEqual(len(scans), 2)
+        self.assertRegex(scans[0], r"^  claude-code: 22 scans, Oct 1, 2026 to Nov 28, 2026; latest found \d+ sessions")
+        # What is held back, and which switch keeps names out.
+        self.assertIn("1 episode held back as sensitive", out)
+        self.assertIn("Project and ticket names are left out: your own setting is off (config set "
+                      "--share-projects on) and the vault's policy is off", out)
+        self.run_json("config", "set", "--share-projects", "on")
+        self.assertIn("left out: the vault's policy is off (vault policy --share-projects on",
+                      self.cli("share", "show")[1])
+        self.assertNotIn("your own setting is off", self.cli("share", "show")[1])
+        # --json is a superset of what it was.
+        doc = self.run_json("share", "show")
+        for key in ("person", "period", "episodes", "coverage", "summaries", "inventory", "sensitive_held_back",
+                    "projects_shared", "readers", "pin_matches", "vault", "files"):
+            self.assertIn(key, doc)
+        self.assertEqual(doc["projects"], {"shared": False, "your_setting": True, "vault_policy": False})
+        self.assertEqual((doc["totals"]["episodes"], doc["totals"]["sessions"], doc["totals"]["months"]),
+                         (4, 2, ["2026-10", "2026-11"]))
+        self.assertEqual(len(doc["coverage"]), 23)                  # the JSON keeps every window
+
+    def test_show_since_last_publish(self):
+        self.path_vault()
+        share.build()
+        first = self.run_json("share", "show", "--since-last-publish")["changes"]
+        self.assertTrue(first["never_published"])
+        self.assertEqual(len(first["episodes"]["new"]), 3)
+        self.run_json("share", "publish", "--yes")
+        doc = self.run_json("share", "show", "--since-last-publish")
+        self.assertTrue(doc["changes"]["nothing"])
+        self.assertEqual(len(doc["episodes"]), 3)                   # the full lists are still there
+        self.assertIn("Nothing has changed since the last publish", self.cli("share", "show",
+                                                                             "--since-last-publish")[1])
+        changed = [dict(e, summary="Rewrote the export.") if e["objective"] == "Build the CSV export" else e
+                   for e in DEFAULT_EPISODES if e["objective"] != "Fix the flaky login test"]
+        write_local(episodes=changed + [episode(T3, 2, "2026-11-13T09:00:00Z", objective="Draft the release notes")])
+        share.build()
+        changes = self.run_json("share", "show", "--since-last-publish")["changes"]
+        self.assertEqual([e["objective"] for e in changes["episodes"]["new"]], ["Draft the release notes"])
+        self.assertEqual([e["objective"] for e in changes["episodes"]["changed"]], ["Build the CSV export"])
+        self.assertEqual(changes["episodes"]["removed"], [T1 + ":1"])
+        self.assertEqual(changes["files"]["removed"], ["episodes/2026-10.jsonl"])
+        self.assertFalse(changes["nothing"])
+        code, out, _ = self.cli("share", "show", "--since-last-publish")
+        self.assertEqual(code, 0)
+        self.assertIn("New episodes (1)", out)
+        self.assertIn("Draft the release notes", out)
+        self.assertIn("Episodes that changed (1)", out)
+        self.assertIn("1 episode withdrawn", out)
+        self.assertNotIn("Review the retry change", out)            # unchanged, so not listed
+        self.assertNotIn("Private matter", out)
+        self.assertIn("Who can read it", out)
 
 
 class SharePublishPathTest(ShareCase):
@@ -437,7 +549,8 @@ class SharePublishPathTest(ShareCase):
         self.assertEqual([e["event"] for e in events], ["vault.init", "share.publish"])
         event = events[-1]
         self.assertEqual(event, {"ts": result["last_published"], "actor": EMAIL, "event": "share.publish",
-                                 "target": PERSON, "data": {"files": 7, "periods": ["2026-10", "2026-11"]}})
+                                 "target": PERSON, "data": {"files": 7, "periods": ["2026-10", "2026-11"],
+                                                            "consent": "interactive"}})
         schema.check(event, "audit")
         self.run_json("share", "publish", "--yes")
         with open(os.path.join(self.vault_dir, ".agentscan", "audit", month + ".jsonl")) as handle:

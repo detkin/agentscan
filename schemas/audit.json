@@ -14,6 +14,7 @@
     "vault.init",
     "vault.join",
     "vault.policy",
+    "vault.work_types",
     "readers.add",
     "readers.remove",
     "share.publish",

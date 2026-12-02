@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import paths
 from collect import core
-from collect.core import active_minutes, app_data_dirs, home, iso_z, parse_ts, read_json, redact
+from collect.core import AUTO_MARKER, active_minutes, app_data_dirs, home, iso_z, parse_ts, read_json, redact
 from collect.sources import SOURCE_IDS, SOURCES, present_stores
 
 SCHEMA_VERSION = 1
@@ -177,6 +177,13 @@ def load_thread(thread):
     return None
 
 
+def is_own_run(thread):
+    """True for the session agentscan's own unattended analysis left behind: its first prompt starts
+    with the marker line of modes/auto-analyze.md."""
+    prompts = thread.get("prompts") or []
+    return bool(prompts) and str(prompts[0].get("text") or "").lstrip().startswith(AUTO_MARKER)
+
+
 def _flag_automation(records):
     """Set `automated` on this run's records, counting first prompts over them and over the
     threads already on disk, and flag older threads on disk that now cross the threshold.
@@ -194,11 +201,11 @@ def _flag_automation(records):
     counts = Counter(fp for fp in fps.values() if fp)
     for r in records:
         fp = r["first_prompt_fingerprint"]
-        r["automated"] = bool(fp and counts[fp] >= AUTOMATION_MIN)
+        r["automated"] = bool(fp and counts[fp] >= AUTOMATION_MIN) or is_own_run(r)
     updated = 0
     for key, (path, t) in sorted(on_disk.items()):
         fp = fps[key]
-        if fp and counts[fp] >= AUTOMATION_MIN and not t.get("automated"):
+        if ((fp and counts[fp] >= AUTOMATION_MIN) or is_own_run(t)) and not t.get("automated"):
             t["automated"] = True
             _write_json(path, t)
             updated += 1
@@ -327,12 +334,15 @@ def _scan(wanted, since):
     return sessions, status
 
 
-def collect(days=30, sources=None):
+def collect(days=30, sources=None, record_coverage=True):
     """Collect the last `days` days from the given source ids (default: all) into the local layer.
 
     Writes local/threads/{source}/{thread}.json for every human and automated session found
     (overwriting the file of a session seen before, never deleting others), appends one line per
     present store to local/coverage.jsonl and rewrites local/inventory.json.
+    `record_coverage=False` leaves coverage.jsonl alone: the automatic tick collects every hour and
+    records a scan window once a day, so the file (and what is shared from it) does not grow by a
+    line per tool per hour.
     Returns a summary dict that holds counts and names only, never prompt text."""
     wanted = resolve_sources(sources)
     core.reset_run_state()
@@ -363,7 +373,7 @@ def collect(days=30, sources=None):
                                          "prompts": 0})
 
     who = person()
-    _append_jsonl(paths.coverage_file(), [
+    _append_jsonl(paths.coverage_file(), [] if not record_coverage else [
         {"schema_version": SCHEMA_VERSION, "person": who, "source": name,
          "captured_start": iso_z(since), "captured_end": iso_z(now),
          "sessions": row["sessions"], "automated_sessions": row["automated"], "scanned_at": iso_z(now)}
@@ -388,7 +398,7 @@ def collect(days=30, sources=None):
         "older_threads_marked_automated": reflagged,
         "secrets_redacted": sum(core.REDACTION_COUNTS.values()),
         "redactions": dict(sorted(core.REDACTION_COUNTS.items())),
-        "coverage_lines": len(per_source),
+        "coverage_lines": len(per_source) if record_coverage else 0,
         "threads_dir": paths.threads_dir(),
         "notes": list(core.NOTES),
     }

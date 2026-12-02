@@ -97,6 +97,8 @@ def confirm(args):
     before = cfg.get("pinned_readers") or ""
     readers.pin(doc, cfg)
     config.save(cfg)
+    import auto  # noqa: PLC0415  (automatic mode's "readers changed" note is answered by this confirmation)
+    auto.clear_notice("readers")
     result = _result(vault, cfg, doc, {"previous_pin": before, "changed": before != cfg["pinned_readers"]})
     output.emit(args, result, ["Pinned readers list %s:" % cfg["pinned_readers"][:12]]
                 + ["  " + readers.describe(r) for r in doc.get("readers", [])])

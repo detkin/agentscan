@@ -48,7 +48,8 @@ class ConfigCliTest(CliCase):
         again = self.run_json("config", "show")
         self.assertEqual(again["identity"]["teams"], ["platform", "web"])
         self.assertEqual(sorted(k for k in again if k not in ("person", "path")),
-                         ["identity", "pinned_readers", "salt", "share", "vault", "version"])
+                         ["auto", "identity", "pinned_readers", "salt", "share", "vault", "version"])
+        self.assertEqual(again["auto"]["enabled"], False)       # automatic mode is opt-in
         code, out, _ = self.cli("config", "show")
         self.assertEqual(code, 0)
         self.assertIn("ann.lee@example.com", out)
@@ -205,6 +206,50 @@ class PathVaultCliTest(CliCase):
         self.assertEqual((code, out), (1, ""))
         self.assertIn("on or off", err)
         self.assertEqual(jsonio.read_json(manifest_path)["policy"], {"share_projects": False})
+
+    def test_work_types_show_set_and_clear(self):
+        """The vault can fix the work-type labels everyone uses, so a reader's groups line up."""
+        self.set_identity(None, "ann.lee@example.com", "Ann Lee")
+        vault = os.path.join(self.tmp, "vault")
+        self.run_json("vault", "init", "--type", "path", "--url", vault, "--org", "Example Org")
+        shown = self.run_json("vault", "work-types")
+        self.assertEqual((shown["work_types"], shown["changed"], shown["other"]), ([], False, "Other"))
+        self.assertEqual(self.run_json("vault", "status")["work_types"], [])
+        self.assertEqual(self.run_json("batches")["work_types"], [])
+        self.assertEqual(self.run_json("batches")["work_types_from"], "starter-list")
+
+        done = self.run_json("vault", "work-types", "--set", "Feature work, Bug fixing ,Docs,  Other")
+        self.assertEqual(done["work_types"], ["Feature work", "Bug fixing", "Docs"])   # "Other" is implied
+        self.assertTrue(done["changed"])
+        self.assertEqual(self.run_json("vault", "status")["work_types"], ["Feature work", "Bug fixing", "Docs"])
+        batches = self.run_json("batches")
+        self.assertEqual((batches["work_types"], batches["work_types_from"]),
+                         (["Feature work", "Bug fixing", "Docs"], "vault"))
+        with open(os.path.join(vault, "agentscan.json"), encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        self.assertEqual(manifest["policy"], {"share_projects": False,
+                                              "work_types": ["Feature work", "Bug fixing", "Docs"]})
+        schema.check(manifest, "manifest")
+        month = os.listdir(os.path.join(vault, ".agentscan", "audit"))[0]
+        with open(os.path.join(vault, ".agentscan", "audit", month), encoding="utf-8") as handle:
+            events = [json.loads(line) for line in handle if line.strip()]
+        self.assertEqual([(e["event"], e["data"]) for e in events][-1], ("vault.work_types", {"work_types": 3}))
+        # Setting the same list again writes nothing; the policy switch is untouched by it.
+        self.assertFalse(self.run_json("vault", "work-types", "--set", "Feature work,Bug fixing,Docs")["changed"])
+        self.run_json("vault", "policy", "--share-projects", "on")
+        self.assertEqual(self.run_json("vault", "work-types")["work_types"], ["Feature work", "Bug fixing", "Docs"])
+        code, out, _ = self.cli("vault", "work-types")
+        self.assertIn('plus "Other"', out)
+        # Bad lists are handled failures that change nothing.
+        for bad in ("A,a", "x" * 61, ",".join("t%d" % n for n in range(21))):
+            code, _out, err = self.cli("vault", "work-types", "--set", bad)
+            self.assertEqual(code, 1, bad)
+        self.assertEqual(self.run_json("vault", "work-types")["work_types"], ["Feature work", "Bug fixing", "Docs"])
+        # An empty list clears it; a manifest without the key is what every older vault has.
+        cleared = self.run_json("vault", "work-types", "--set", "")
+        self.assertEqual((cleared["work_types"], cleared["changed"]), ([], True))
+        with open(os.path.join(vault, "agentscan.json"), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["policy"], {"share_projects": True})
 
     def test_join_needs_an_initialized_vault(self):
         self.set_identity(None, "ann.lee@example.com", "Ann Lee")

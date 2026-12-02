@@ -15,6 +15,14 @@
    "properties": {
     "share_projects": {
      "type": "boolean"
+    },
+    "work_types": {
+     "items": {
+      "maxLength": 60,
+      "minLength": 1,
+      "type": "string"
+     },
+     "type": "array"
     }
    },
    "required": [

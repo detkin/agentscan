@@ -91,6 +91,9 @@ def scrub_prompt(s):
     return s
 
 
+# The first line of the prompt agentscan's own unattended analysis run starts with (modes/auto-analyze.md).
+# A session whose first prompt starts with it is the tool's own work, never a person's.
+AUTO_MARKER = "[agentscan:auto]"
 MAX_PROMPT_CHARS = 500
 MAX_GOAL_CHARS = 300
 

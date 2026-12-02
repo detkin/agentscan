@@ -1,6 +1,6 @@
 # Mode: setup
 
-For everyone, once per machine. Sets the profile and sharing preference, creates or joins a vault, and pins the readers list. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
+For everyone, once per machine. Sets the profile and sharing preference, creates or joins a vault, pins the readers list, and asks once whether the data should keep flowing on its own from here on. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
 
 ## 1. Check the machine
 
@@ -56,12 +56,42 @@ After `vault join`, show the user, from the command's JSON:
 
 After a join, say plainly that joining pinned this list, and that agentscan will stop and ask again if it ever changes. Ask whether the list is what they expected. If it is not, tell them not to run `share` and to raise it with the vault's owner.
 
-## 6. Finish
+## 6. Automatic mode: ask once
+
+A user should only have to set this up once. Ask now, after the vault is joined and the readers are confirmed, whether agentscan should keep their data flowing without them running anything. `modes/auto.md` has the detail; this step is the question.
+
+Explain in plain words, all of it, before asking:
+
+- **It collects** after a coding-agent session ends and once an hour. Raw sessions and prompt text stay on this machine.
+- **It analyzes** new sessions by running their coding agent in the background. That uses their model quota or tokens without them watching.
+- **It publishes on its own** to the named readers, after the same privacy gate. List the readers by name and email, from `readers_who_can_read_you` in `readers list --json`.
+- **What gets stopped waits for them.** Anything the gate finds, or a change to the readers list, stops publishing, and is shown to them at their next session.
+- **Sensitive sessions are held back by the agent's judgment**, with "when unsure, sensitive". Nobody reviews each publish, so they are trusting that judgment.
+- **Teammates can see that they publish, and when.** Not what.
+- **How to turn it off:** `auto disable`. **How to see what was sent:** `share show`, `auto log`.
+
+Then offer three choices and record the answer with the command:
+
+| Choice | Command |
+| --- | --- |
+| Full automatic: collect, analyze, share | `auto enable --share on --analyze on --json` |
+| Collect and analyze only: they still read `share show` and approve each publish | `auto enable --share off --analyze on --json` |
+| Off: they run `collect`, `analyze` and `share` themselves | nothing (`auto disable --json` if it was on) |
+
+- Before either `auto enable`, run the same command with `--dry-run` and show `changes` and `schedule.entry`: the exact entries it would add to their coding agents' settings and to their crontab or LaunchAgents folder. Then run it for real on a clear yes.
+- "Full automatic" needs readers the user has confirmed and at least one reader who covers them. If the vault has no reader yet (a new team vault), offer "collect and analyze only" now and say sharing can be turned on later in the `auto` mode.
+- `--share on` is the user's standing consent to publish without review. Pass it only on an explicit choice of "full automatic", never on "sure, set it up".
+- Relay each `note` in `changes`. Codex runs the new hook only after the user has trusted it with `/hooks` inside Codex. A change with `"action": "refused"` was not made; the note has the text to add by hand.
+- If `harness_used` is null, no coding agent with an unattended mode was found on PATH: collecting works, analysis is skipped until one is installed. Say so.
+
+## 7. Finish
 
 - Run `vault status --json` and `doctor --json`. Show the org, the roster size, the readers, and that the pin matches. `not_published` in `vault status` lists every roster member with nothing in the vault, readers included: do not present a reader, or the user who has just joined, as a gap. Every doctor check should be `ok`.
-- Tell the user what comes next: `collect`, then `analyze`. Check the router table for which modes are built; do not promise one that is still planned.
+- Tell the user what comes next. With automatic mode on: nothing; the first tick runs after their next session or within the hour, and `auto status` shows it. With it off: `collect`, then `analyze`. Check the router table for which modes are built; do not promise one that is still planned.
+- If the user owns the vault and wants the whole team's episodes to group under the same names, offer `vault work-types --set "A,B,C" --json`: the analysis then uses exactly those labels plus "Other". `vault work-types --json` shows the list.
 
 ## Do not
 
 - Do not edit `config.json`, `readers.json`, `agentscan.json` or anything in the vault by hand. The CLI validates, writes the audit line and commits.
 - Do not run `readers confirm` in this mode without the user having seen the list.
+- Do not turn automatic mode on without the explanation in step 6 and a clear choice. Skipping the question is fine; answering it for the user is not.

@@ -14,6 +14,11 @@ DEFAULT = {
     "vault": {},
     "pinned_readers": "",
     "share": {"projects": False},
+    # Automatic mode (see scripts/auto.py). Off until the person turns it on with `auto enable`.
+    # `share` is the standing consent to publish without a per-publish yes.
+    "auto": {"enabled": False, "share": False, "analyze": False, "consented_at": "", "harness": "",
+             "min_interval_minutes": 60, "analyze_min_new_sessions": 3, "analyze_max_age_hours": 24,
+             "analyze_max_sessions": 25, "analyze_timeout_minutes": 20},
     "salt": "",
 }
 
@@ -83,3 +88,11 @@ def vault_settings(cfg=None):
     if not vault.get("type") or not vault.get("url"):
         raise UserError("no vault is configured; run: agentscan.py vault init (or vault join)")
     return vault
+
+
+def auto(cfg=None):
+    """The automatic-mode block with defaults filled in."""
+    cfg = cfg if cfg is not None else load()
+    block = dict(DEFAULT["auto"])
+    block.update(cfg.get("auto") or {})
+    return block

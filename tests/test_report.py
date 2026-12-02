@@ -303,15 +303,41 @@ class ReportSaveTest(ReportCase):
         for text in ("# Report\n\nAnn Lee leads on tests.\n", "# Report\n\nAsk Cy about the docs skill.\n",
                      "# Report\n\nContact bo.kim@example.com.\n", "# Report\n\nSee %s.\n" % rs.DEE,
                      "# Report\n\nann lee again.\n"):
-            code, out, err = self.cli("report", "save", "--dir", self.write_dir(team=text), "--team-md", "--json")
+            code, out, err = self.cli("report", "save", "--dir", self.write_dir(team=text), "--team-md",
+                                      "--allow-small-team", "--json")
             self.assertEqual((code, out), (2, ""), text)
             self.assertIn("line 3", err)
         self.assertEqual(self.vault().list(layout.REPORTS_DIR), [])
         self.assertEqual(audit.read(self.vault(), jsonio.now_iso()[:7]), [])
 
+    def test_team_md_for_a_small_team_is_blocked_unless_accepted(self):
+        """Fewer than four people published: an unencrypted version cannot hide who is who."""
+        folder = self.write_dir(team=TEAM_MD)
+        code, out, err = self.cli("report", "save", "--dir", folder, "--team-md", "--json")
+        self.assertEqual((code, out), (2, ""))
+        for phrase in ("blocked", "unencrypted", "only 3 people", "fewer than 4", "--allow-small-team"):
+            self.assertIn(phrase, err)
+        self.assertEqual(self.vault().list(layout.REPORTS_DIR), [])           # nothing was written,
+        self.assertEqual(audit.read(self.vault(), jsonio.now_iso()[:7]), [])  # not even the encrypted report
+        # The encrypted report alone is not affected.
+        self.assertFalse(self.run_json("report", "save", "--dir", folder)["small_team_accepted"])
+        # Four people published in the period: no flag needed.
+        doc = report_doc()
+        doc["coverage"] = dict(doc["coverage"], published=list(rs.PEOPLE) + [rs.DEE], missing=[])
+        saved = self.run_json("report", "save", "--dir", self.write_dir(doc, team=TEAM_MD, name="four"), "--team-md")
+        self.assertEqual((saved["team_md"], saved["small_team_accepted"]), (True, False))
+        # Accepting it is recorded in the audit log.
+        self.run_json("report", "save", "--dir", folder, "--team-md", "--allow-small-team")
+        events = audit.read(self.vault(), jsonio.now_iso()[:7])
+        self.assertEqual([e["data"] for e in events],
+                         [{"people": 3, "team_md": False}, {"people": 3, "team_md": True},
+                          {"people": 3, "team_md": True, "small_team_accepted": True}])
+
     def test_clean_team_md_is_stored_in_clear(self):
-        saved = self.run_json("report", "save", "--dir", self.write_dir(team=TEAM_MD), "--team-md")
+        saved = self.run_json("report", "save", "--dir", self.write_dir(team=TEAM_MD), "--team-md",
+                              "--allow-small-team")
         self.assertTrue(saved["team_md"])
+        self.assertTrue(saved["small_team_accepted"])
         self.assertEqual(saved["written"][-1], "reports/%s/team.md" % REPORT_ID)
         vault = self.vault()
         self.assertEqual(vault.read(layout.report_team_md(REPORT_ID)).decode("utf-8"), TEAM_MD)
@@ -367,7 +393,7 @@ class ReportSaveGitTest(ReportCase):
         made = rs.build_team_vault(self, vault_type="git")
         self.run_json("sync")
         before = remote_files(made["url"])
-        self.run_json("report", "save", "--dir", self.write_dir(team=TEAM_MD), "--team-md")
+        self.run_json("report", "save", "--dir", self.write_dir(team=TEAM_MD), "--team-md", "--allow-small-team")
         added = sorted(set(remote_files(made["url"])) - set(before))
         self.assertEqual(added, [".agentscan/audit/%s.jsonl" % jsonio.now_iso()[:7],
                                  "reports/%s/report.json.age" % REPORT_ID,

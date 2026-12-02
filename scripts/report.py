@@ -246,7 +246,26 @@ def load_dir(folder, cfg):
     return doc, markdown
 
 
-def save(folder, team_md=False):
+SMALL_TEAM = 4
+
+
+def check_team_size(doc, allow_small_team=False):
+    """The unencrypted team.md needs enough people behind it that nobody can be picked out.
+
+    Returns how many people published data in the report's period. Raises Blocked under SMALL_TEAM
+    unless the reader accepts that with --allow-small-team."""
+    published = len(set((doc.get("coverage") or {}).get("published") or []))
+    if published < SMALL_TEAM and not allow_small_team:
+        raise Blocked(
+            "team.md is stored unencrypted, and only %d %s published data in this report's period. With fewer "
+            "than %d, counts such as \"1 of %d\" point at individuals even when no name appears, so anyone who "
+            "can clone the vault could tell who is who. Save the report without --team-md, or, if the people "
+            "concerned accept that, add --allow-small-team."
+            % (published, "person has" if published == 1 else "people have", SMALL_TEAM, max(published, 1)))
+    return published
+
+
+def save(folder, team_md=False, allow_small_team=False):
     """Encrypt and store DIR/report.json and DIR/report.md (and DIR/team.md in clear). Returns a result dict."""
     cfg = config_mod.load()
     config_mod.identity(cfg)
@@ -255,6 +274,8 @@ def save(folder, team_md=False):
         raise UserError("not a folder: %s" % folder)
     doc, markdown = load_dir(folder, cfg)
     team_text = _read_text(os.path.join(folder, "team.md"), "team.md") if team_md else None
+    published = check_team_size(doc, allow_small_team) if team_md else None
+    small = bool(team_md and published < SMALL_TEAM)
     vault = open_vault(cfg)
     state = {}
 
@@ -283,7 +304,8 @@ def save(folder, team_md=False):
         changed = sorted(set([layout.clear(c) for c in changed] + [layout.encrypted(c) for c in changed]
                              + [team_rel]))
         changed.append(audit.append(vault, "report.save", doc["id"],
-                                    {"people": len(doc.get("people") or []), "team_md": team_text is not None}))
+                                    dict({"people": len(doc.get("people") or []), "team_md": team_text is not None},
+                                         **({"small_team_accepted": True} if small else {}))))
         vault.commit("feat: report %s" % doc["id"], changed)
         state.update(written=written, replaced=replaced)
 
@@ -293,7 +315,7 @@ def save(folder, team_md=False):
         step()
     return {"id": doc["id"], "title": doc.get("title"), "generated_at": doc["generated_at"],
             "generated_by": doc["generated_by"], "written": state["written"], "replaced": state["replaced"],
-            "team_md": team_text is not None,
+            "team_md": team_text is not None, "small_team_accepted": small,
             "recipients": len(store.shared_recipients(vault, cfg))}
 
 

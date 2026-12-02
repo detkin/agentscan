@@ -5,9 +5,9 @@ Read this before any other mode file.
 ## Privacy
 
 - Raw sessions and prompt text stay in the local data root. Never copy them into a vault, a report meant for others, or a commit.
-- Before anything is published, run `python3 scripts/agentscan.py validate` (the privacy gate, `scripts/validate.py`), show the user the plaintext and the names of the readers who will be able to open it, and wait for a yes.
+- Nothing is published without the privacy gate passing (`python3 scripts/agentscan.py validate`, `scripts/validate.py`) and the user's consent. Consent is one of two things: a yes to this publish, after you have shown them the plaintext and the names of the readers who will be able to open it; or automatic sharing, which they turned on themselves after being told plainly what it means (`modes/auto.md`) and can turn off at any time. Never treat one as the other: without automatic sharing on, every publish needs its own yes.
 - A sensitive episode (personal matters, health, money, job search, anything the user would not say to their manager) is never published. When unsure, mark it sensitive.
-- If the vault's readers list differs from the one the user last confirmed, stop and show the difference.
+- If the vault's readers list differs from the one the user last confirmed, stop and show the difference. Automatic sharing stops at the same point and waits for them.
 
 ## How to describe people
 

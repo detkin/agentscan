@@ -59,7 +59,8 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
 | `ask` | readers | Questions over episodes, reports, facts and trends |
 | `trends` | readers | Compare periods, record trends above a confidence threshold |
 | `dashboard` | readers | Build one static HTML file over the decrypted cache |
-| `schedule` | everyone | Install, inspect or remove a weekly collect; it never analyzes or publishes |
+| `schedule` | everyone | Install, inspect or remove a weekly collect; it never analyzes or publishes. Under automatic mode the same entry is the hourly fallback |
+| `auto` | everyone | Turn automatic mode on or off, show what it is doing, explain a notice |
 | `doctor` | everyone | Check the machine, the config, the keys and the vault |
 | `update` | everyone | Compare the tool's own checkout with its origin and fast-forward it |
 
@@ -74,9 +75,21 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
 | 4. Share | `validate.py`, `share` mode, audit lines, re-encryption on readers change | A seeded secret, a sensitive episode and a file path are each blocked; a clean publish is one commit touching one folder | Built and tested on synthetic data; not yet run on real session logs |
 | 5. Reader analysis | `readers`, `sync`, `report`, `compare`, `ask`, `trends`, memory | A report over a three-person synthetic vault matches hand-counted totals; a team-scoped reader sees only their team | Built and tested on synthetic data; not yet run on real session logs |
 | 6. Automation and viewing | Weekly scheduled collect with a pending-data reminder, a static dashboard for readers, the update command, plugin packaging | A scheduled run collects without publishing or analyzing anything; a reader builds the dashboard from the decrypted cache with no network requests | Built and tested on synthetic data; the macOS launchd path and a real crontab have not been run |
+| 7. Set up once | Automatic mode: `auto tick` (collect, analyze by running the person's coding agent headless, build, publish under standing consent), lifecycle hooks for the harnesses that have them, the hourly fallback, notices; the readable `share show`; shared work types; the small-team guard on `team.md` | From the hook line written into a fake settings file, an unattended tick collects, analyzes with a stand-in agent, passes the gate and publishes to a git vault a reader can then open; a readers change and a gate finding each stop it and leave a notice | Built and tested with a stand-in agent and fake home folders; no hook has fired inside a real tool and no real agent has been run unattended |
 | Later | Hosted backend, chat delivery, browser-chat capture |  | Not started |
 
-Scheduled sharing and scheduled reports were dropped from phase 6 because nothing is published without the person reading it and saying yes, and a report needs a reader's private key.
+Scheduled reports were dropped from phase 6 because a report needs a reader's private key. Scheduled sharing was dropped there too, on the rule that nothing is published without the person reading it and saying yes; phase 7 brings it back as an opt-in, described next.
+
+## Automation
+
+Decided Dec 2, 2026. A person should only have to set this up once. Relying on someone to run `collect`, `analyze` and `share` again and again means the data goes stale.
+
+- **Standing consent, as an opt-in.** A person either approves each publish, or turns on automatic sharing once, during setup, after being told plainly what it means. They can turn it off at any time. It is recorded in their own config (`auto`), never in the vault.
+- **One command does the work.** `auto tick` collects, analyzes, builds and publishes, as far as the person allowed. It takes a lock so only one runs, is throttled to once an hour, and records every step in a state file and a log.
+- **Two triggers.** Each harness with a documented user-level lifecycle hook gets one that starts a tick when a session ends and prints a notice at session start (`docs/HOOKS.md`). The existing scheduled entry becomes an hourly tick, so tools without hooks are covered and a missed hook does not matter.
+- **Analysis runs the person's own coding agent headless**, with a fixed prompt (`modes/auto-analyze.md`) and the narrowest permissions that harness can express. It waits for at least three new sessions (or one a day old) and never runs on a session active in the last 30 minutes. The tick checks what the agent wrote and discards it when it is malformed or touches sessions outside its work order.
+- **Safeguards that are never skipped.** The privacy gate before every publish; a changed readers list stops publishing until the person confirms; any gate finding stops publishing; sensitive episodes never leave. A stop becomes a notice shown at the person's next session start.
+- **Accepted trade.** With automatic sharing nobody reads the plaintext before it goes. The agent's judgment of what is sensitive, "when unsure, sensitive", and the gate's patterns are what stands between a session and the readers.
 
 Phases 1 to 5 are also exercised together: `tests/test_e2e.py` runs the whole pipeline through the real commands, as one person on a folder vault and as a team on a git vault, on synthetic session logs.
 
@@ -85,6 +98,9 @@ Phases 1 to 5 are also exercised together: `tests/test_e2e.py` runs the whole pi
 - Collector formats for every source except Claude Code, Codex and Claude's desktop agent are verified only against synthetic fixtures.
 - Token and cost data is available for some sources only. Reports must say which.
 - A weekly report needs a reader's private key, so it cannot run in CI without storing that key as a secret.
+- Automatic mode depends on each vendor's hook format and headless flags, which change. They were taken from the vendors' documentation on Dec 2, 2026 and have not been run in the real tools. Cursor's and Kiro's entries rest on weaker evidence than the others (`docs/HOOKS.md`).
+- Under automatic sharing an objective or summary that says too much is published without a person seeing it first. The gate catches secrets, addresses and paths, not a sentence that names a customer.
+- An unattended analysis spends the person's model quota. It is bounded per run (25 sessions, 20 minutes) and backs off after a failure, but there is no spending cap.
 
 ## Open decisions
 

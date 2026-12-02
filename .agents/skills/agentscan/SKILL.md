@@ -7,7 +7,7 @@ description: >-
   vault.
 arguments: mode
 user-invocable: true
-argument-hint: "[setup | collect | analyze | share | me | readers | sync | report | compare | ask | trends | dashboard | schedule | doctor | update]"
+argument-hint: "[setup | collect | analyze | share | me | readers | sync | report | compare | ask | trends | dashboard | schedule | auto | doctor | update]"
 license: Apache-2.0
 ---
 
@@ -22,6 +22,17 @@ Before reading any repo-relative path, find `PROJECT_ROOT`: start at this file's
 Once per session, before routing, run from `PROJECT_ROOT`:
 
 ```bash
+python3 scripts/agentscan.py auto status --json
+```
+
+If `enabled` is true, automatic mode is on (`modes/auto.md`): sessions are collected, analyzed and, when `share` is true, published without anyone running a command.
+
+- Run `python3 scripts/agentscan.py auto notice`. It prints at most one line. If it prints one, show it to the user once, as it is, and offer the `auto` mode to deal with it. If it prints nothing, say nothing.
+- Do not start `analyze` or `share` as a reaction to it, and never clear what a notice is about by other means: a stopped publish waits for the user.
+
+If `enabled` is false, check the weekly collect instead:
+
+```bash
 python3 scripts/agentscan.py schedule status --json
 ```
 
@@ -29,7 +40,7 @@ python3 scripts/agentscan.py schedule status --json
 - If `installed` is true and `pending` is not null, tell the user once, in one sentence: sessions were collected on `pending.date` (`pending.sessions` of them) and have not been analyzed or shared. Offer `analyze`. Do not repeat it later in the session, and do not start `analyze` or `share` without being asked.
 - If `last_run.ok` is false, say the scheduled collect failed and show `last_run.error`.
 - After the user has run `analyze` on that data, or says they do not want the reminder, run `schedule ack --json`.
-- The schedule only collects. Nothing is analyzed or published on a timer; publishing always needs the user to read the plaintext and say yes (`modes/share.md`).
+- The weekly schedule only collects. Without automatic mode nothing is analyzed or published on a timer, and publishing needs the user to read the plaintext and say yes (`modes/share.md`).
 
 ## Routing
 
@@ -52,6 +63,7 @@ Read `modes/_shared.md` first, every time. Then route on `$mode`:
 | `trends` | `modes/trends.md` | ready |
 | `dashboard` | `modes/dashboard.md` | ready |
 | `schedule` | `modes/schedule.md` | ready |
+| `auto` | `modes/auto.md` | ready |
 | `update` | `modes/update.md` | ready |
 
 If the mode file does not exist, say that the mode is not built yet and point to `docs/PLAN.md`. Do not improvise the mode.

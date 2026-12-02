@@ -1,0 +1,101 @@
+# Mode: auto
+
+For everyone. Turns automatic mode on or off, shows what it is doing, and explains a notice. Automatic mode is the "set it up once" path: after a yes here, sessions are collected, analyzed and (if the user chose that) shared without anyone running a command. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
+
+## What it is
+
+One command does the work, `auto tick`. It is called by a lifecycle hook when a coding-agent session ends, and once an hour by a scheduled entry (the fallback, for tools without hooks and for a hook that did not fire). A tick does, in order:
+
+| Step | Does | Runs when |
+| --- | --- | --- |
+| collect | Reads new sessions into the local layer, as the `collect` mode does | Always |
+| analyze | Starts the user's coding agent in the background with a fixed prompt (`modes/auto-analyze.md`) to write episodes for new sessions | `analyze` is on, at least 3 sessions are waiting (or one is a day old), and none of them was active in the last 30 minutes |
+| build | `episodes build`, `summary build` for the months touched, `share build` | An identity is set and something has been analyzed |
+| publish | The same publish as `share publish`, with standing consent | `share` is on |
+
+Ticks are at least 60 minutes apart, and only one runs at a time.
+
+## The safeguards
+
+Say these to the user before turning sharing on, in these terms. They are never skipped, and no flag turns them off:
+
+- **The privacy gate runs before every publish.** Any finding stops the publish.
+- **A readers list that changed stops the publish** until the user has reviewed and confirmed it.
+- **Sensitive episodes never leave the machine.** Only their count does.
+- **A stop is never silent.** It is recorded and shown as one line at the start of their next coding-agent session, and by `auto status`.
+
+What changes with automatic sharing is who decides, not what is checked: nobody reads the plaintext before each publish. The agent that analyzes decides what is sensitive, with "when unsure, sensitive". The user is trusting that judgment.
+
+## Turn it on
+
+1. Preconditions: `config show --json` has an identity. For sharing, `vault status --json` succeeds and `pin_matches` is true (otherwise the `readers` mode first).
+2. Explain, in plain words, everything in "What to tell the user" below. Then ask which of the three they want:
+
+   | Choice | Command |
+   | --- | --- |
+   | Full automatic: collect, analyze, share | `auto enable --share on --analyze on --json` |
+   | Collect and analyze only; they still approve each publish in the `share` mode | `auto enable --share off --analyze on --json` |
+   | Off | `auto disable --json` (or nothing, if it was never on) |
+
+3. Show a dry run first: the same command with `--dry-run`. Present `changes` (each file that would change, with the exact entries) and `schedule.entry`. Nothing is written.
+4. On a clear yes, run the command without `--dry-run`. `--share on` is the user's standing consent; never pass it on a vague answer, and never to "see what happens".
+5. Confirm with `auto status --json`.
+
+`--harness NAME` picks which coding agent does the background analysis (`claude`, `codex`, `gemini`, `copilot`, `qwen`, `opencode`). Without it the first one found on PATH is used. If `harness_used` is null, say that analysis will be skipped until one is installed; collecting still works.
+
+### What to tell the user
+
+- It collects after a session ends and once an hour. Raw sessions and prompt text stay on this machine.
+- It analyzes new sessions by running their coding agent in the background. That uses their model quota or tokens without them watching. Name the agent (`harness_used`).
+- With sharing on, it publishes on its own to the readers of the vault, after the same privacy gate. Name every reader in `readers`, by name and email.
+- Anything the gate or a readers change stops will wait, and is shown to them at their next session.
+- Sensitive sessions are held back by the agent's judgment, with "when unsure, sensitive". Nobody reviews each publish, so they are trusting that judgment.
+- Teammates with access to the vault can see that they publish, and when.
+- How to turn it off: `auto disable`. How to see what was sent: `share show`, `auto log`.
+- For each entry in `changes` with a `note`, say the note. Codex in particular runs a new hook only after the user has trusted it with `/hooks` inside Codex.
+- A change with `"action": "refused"` was not made (a config file that is not plain JSON, or a Codex `config.toml` that already defines hooks in a way that cannot be added to safely). Show the note: it has the exact text to add by hand. Do not edit the file yourself.
+
+## Show what it is doing
+
+```bash
+python3 scripts/agentscan.py auto status --json
+```
+
+| Key | Means |
+| --- | --- |
+| `enabled`, `analyze`, `share`, `consented_at` | What the user turned on, and when |
+| `harnesses` | One row per tool: `hooked`, `present` (a hook is possible and not installed), `present, no hook mechanism` (covered by the hourly entry only) or `absent` |
+| `schedule` | Whether the hourly entry is installed, and how (`launchd` or `cron`) |
+| `last_tick`, `last_collect`, `last_analysis`, `last_publish` | The last run of each step: `status` (`ok`, `skipped`, `failed`, `blocked`) and `reason` |
+| `tick_running` | A tick is running right now. Do not start the `analyze` mode until it is false |
+| `notices` | What needs the user. Empty when nothing does |
+| `waiting_for` | The next thing it is waiting for, in one sentence |
+
+`auto log --json` gives the last lines of the log. `auto log --publishes 5` also shows, for each of the last five automatic publishes, the episodes that were sent, in the same form as `share show`. Show that output to the user as it is; it is their own data.
+
+## Explain a notice
+
+`auto notice` prints at most one line. The hooks print it at session start; the router does too. Each kind:
+
+| `kind` | Means | What to do |
+| --- | --- | --- |
+| `enabled` | Shown once after turning it on | Nothing |
+| `readers` | The vault's readers list is not the one the user confirmed. Publishing is stopped | The `readers` mode, "Review a changed list". After `readers confirm` the next tick publishes, re-encrypting everything for the new list |
+| `gate` | The privacy gate found something. Publishing is stopped. `detail.rules` has rule names and counts | The `share` mode, step 3: run `validate --json`, fix the analysis text, rebuild. The next tick publishes |
+| `analysis` | The background analysis failed three times in a row | Show `last_analysis.reason`. Offer the `analyze` mode, which does the same work with the user present |
+| `conflict`, `publish` | A publish could not be written (the vault kept changing, the remote was unreachable, no reader covers the user) | Show `last_publish.reason`. It is retried on the next tick |
+
+A notice goes away when its cause does. Never clear one by turning the safeguard off, by running `readers confirm` without the user having seen the list, or by editing files under the data root.
+
+`auto run --json` runs a tick now, ignoring the 60 minutes between ticks. Use it after fixing what a notice was about, not as a way to publish something the user has not agreed to: it publishes only when `share` is on.
+
+## Turn it off
+
+`auto disable --json` removes every hook it installed and the hourly entry, and withdraws the consent. Say what `note` says: nothing more is collected, analyzed or published automatically, and what was already published stays in the vault. If the user wants the weekly collect back, that is the `schedule` mode.
+
+## Do not
+
+- Do not run `auto enable --share on` without the user having heard who the readers are and said yes to publishing without review.
+- Do not edit a coding agent's settings file, a crontab or a LaunchAgents folder by hand. The command writes its own entries, keeps a backup, and removes exactly what it wrote.
+- Do not change `auto` in `config.json` by hand to turn sharing on.
+- Do not read `auto.log` or the work order aloud beyond what the user asks for, and do not open thread files to "check" a run.

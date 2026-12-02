@@ -75,6 +75,11 @@ def analysis_episodes():
     return local("analysis", "episodes.jsonl")
 
 
+def analysis_dir():
+    """Folder the analyze mode writes into: the episodes file and the narratives."""
+    return local("analysis")
+
+
 def narrative_dir():
     """Folder of the narratives; its parent is the folder of the analysis file."""
     return local("analysis", "narrative")
@@ -107,6 +112,41 @@ def shared_dir(*parts):
 def publish_state_file():
     """What the last publish from this data root wrote (plaintext hashes, readers fingerprint)."""
     return local("publish-state.json")
+
+
+def published_dir(*parts):
+    """Plaintext copy of what the last publish sent, kept to show what changed since."""
+    return local("published", *parts)
+
+
+def auto_state_file():
+    """What the last automatic tick did, step by step. Counts, names and times only."""
+    return local("auto.json")
+
+
+def auto_log_file():
+    """Human-readable lines appended by every automatic tick."""
+    return local("auto.log")
+
+
+def auto_lock_file():
+    """Held exclusively while a tick runs, so only one does."""
+    return local("auto.lock")
+
+
+def auto_notice_file():
+    """Things automatic mode needs the person for, shown at their next session start."""
+    return local("auto-notice.json")
+
+
+def auto_work_file():
+    """The work order for one unattended analysis run: thread hashes and paths, never prompt text."""
+    return local("auto-analyze.json")
+
+
+def auto_publishes_file():
+    """One line per automatic publish: what was sent, for `auto log`."""
+    return local("auto-publishes.jsonl")
 
 
 def cache(*parts):

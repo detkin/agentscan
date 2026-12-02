@@ -6,13 +6,13 @@ It is a set of agent skills plus small Python scripts. You run it from inside th
 
 ## Privacy model
 
-**What leaves your laptop.** Nothing, until you run `share` and say yes. Collected sessions, prompt text and the full analysis stay under `~/.agentscan/` (or `AGENTSCAN_HOME`). When you share, the vault receives:
+**What leaves your laptop.** Nothing, until you run `share` and say yes, or until you turn on automatic sharing yourself (see "Set it up once"). Collected sessions, prompt text and the full analysis stay under `~/.agentscan/` (or `AGENTSCAN_HOME`). When you share, the vault receives:
 
 - episodes: a one-line objective and a short summary that the analysis wrote for a manager to read, plus counts (minutes, prompts, tool calls, tokens), the tool used, and the names of skills and MCP servers;
 - a monthly summary of those counts and your habits;
 - which tools were scanned over which dates, and the names of your installed skills, commands, agents and MCP servers.
 
-It never receives prompt text, file paths, or episodes marked sensitive. Project and ticket names are left out unless you and the vault both turn them on. Before every publish a validator checks the files for secrets, email addresses and paths, and you read the exact plaintext and the list of readers. A weekly schedule can collect for you; it cannot analyze or publish.
+It never receives prompt text, file paths, or episodes marked sensitive. Project and ticket names are left out unless you and the vault both turn them on. Before every publish a validator checks the files for secrets, email addresses and paths. You then read the exact plaintext and the list of readers and say yes, unless you have turned on automatic sharing: then the same validator still runs every time, and a finding or a change to the readers list stops the publish and waits for you.
 
 **Who can read it.** The people listed in the vault's `readers.json`, each with a scope: everyone, or named teams. Your files are encrypted with [age](https://age-encryption.org) to the readers whose scope covers you. The list is pinned on your machine; if it changes, the next publish stops and shows you the difference.
 
@@ -72,7 +72,25 @@ In the rest of this file, "run the `x` mode" means `/agentscan x` in the clone (
 
 4. **`me`**. Your private report: what you worked on, how, which habits show up, and what to try next. It stays on your machine.
 
-Optional: the `schedule` mode installs a weekly collect (launchd on macOS, cron on Linux). It only collects. The next time you open a session the agent mentions that new data is waiting, and analysis and sharing remain yours to start.
+## Set it up once
+
+Running those modes again every week gets old. The `setup` mode asks once whether agentscan should keep the data flowing by itself, and the `auto` mode changes the answer later. There are three choices: full automatic (collect, analyze, share), collect and analyze only (you still approve each publish), or off.
+
+```bash
+python3 scripts/agentscan.py auto enable --share off --analyze on --dry-run   # show every file it would touch
+python3 scripts/agentscan.py auto enable --share off --analyze on
+python3 scripts/agentscan.py auto status
+python3 scripts/agentscan.py auto disable
+```
+
+What turning it on does:
+
+- It adds a hook to each coding agent on the machine that has a documented user-level hook (Claude Code, Codex CLI, Gemini CLI, Cursor, GitHub Copilot CLI, Kiro, Qwen Code, Antigravity), so a tick starts when a session ends. It also turns the one scheduled entry (launchd or cron) into an hourly tick, which covers every other tool and any hook that did not fire. Existing settings are kept, a backup is made before the first change, and `auto disable` removes exactly what was added. [docs/HOOKS.md](docs/HOOKS.md) lists what was checked for each tool.
+- A tick collects. With `--analyze on` it then runs your coding agent in the background on new sessions, which uses your model quota without you watching. With `--share on` it publishes to the vault's readers without asking each time.
+- The privacy gate runs before every automatic publish. A gate finding or a changed readers list stops publishing until you have dealt with it, and you are told at the start of your next session. Sensitive episodes never leave. With `--share on` nobody reads the plaintext before it goes: the agent's judgment of what is sensitive ("when unsure, sensitive") is what you are trusting.
+- `auto log --publishes 5` shows what the last automatic publishes sent, and `share show` everything that is shared.
+
+Without automatic mode, the `schedule` mode can still install a weekly collect. That one only collects: the next time you open a session the agent mentions that new data is waiting, and analysis and sharing remain yours to start.
 
 ## A team
 
@@ -160,6 +178,7 @@ Early. Every mode in the router table is built, and the test suite passes, but a
 - Tested on Linux with Python 3.9 and 3.13.
 - The collector formats for Claude Code, Codex and Claude's desktop agent are the best understood. The formats for every other tool were written from a third-party parser's source and have not yet been run against real machines. If one of them gives empty or odd counts, please open an issue describing the shape of the store, never its contents.
 - macOS scheduling (launchd) is covered by tests with the operating-system calls stubbed. It has not been run on a real Mac.
+- Automatic mode is tested end to end with a stand-in for the coding agent and with fake home folders. The hook entries and the unattended command lines were written from each vendor's documentation (docs/HOOKS.md) and have not been run inside the real tools.
 - The git vault is tested against local bare repositories. It has not been run against a real GitHub remote, and the push-ruleset advice above is untested by this project.
 - Windows is unsupported: the git backend uses `fcntl` file locks, and scheduling covers launchd and cron only.
 - A hosted vault backend is planned, not built.

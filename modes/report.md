@@ -42,7 +42,7 @@ Write `report.md` from `templates/report.md`, keeping its section order:
 1. **Coverage.** First, before any finding: who is included, who is `missing`, who is `unreadable`, and every entry in `coverage.gaps` in plain words. A reader of the report must know what the numbers do not cover before reading them. People in `coverage.readers` are readers who publish nothing: name them once as readers if it helps ("Rae reads this vault and does not publish"), never as missing, and leave them out of every "N of M people published" count.
 2. **What the team worked on with AI.** From `usage.by_work_type`, `usage.by_week` and the episode objectives and summaries. Themes, not a list of episodes.
 3. **How work is distributed.** Across work types, activities, sources and teams, from `usage`.
-   Work-type labels are chosen by each person's own analysis. When `usage.by_work_type` has near-duplicate rows from different people ("Infrastructure", "Infra and ops"), say so next to the table and read them together; do not add the rows up yourself.
+   Work-type labels are chosen by each person's own analysis, unless the vault sets a shared list (`vault work-types --json`); then everyone uses those labels and "Other". When `usage.by_work_type` has near-duplicate rows from different people ("Infrastructure", "Infra and ops"), say so next to the table and read them together; do not add the rows up yourself. If that keeps happening, suggest the vault's owner set the shared list with `vault work-types --set "A,B,C"`.
 4. **Augmentations and their adoption.** From `augmentations`: "the review skill is used by 2 of 3 people". Counts by default.
 5. **Habits that go with effective use.** From `habits` and the per-person `narrative`. Describe the habit, what it looks like in practice, and how many people show it. Use `modes/compare.md` for this section when the user wants depth.
 6. **Per-person sections.** One per person in `people`, in the order given. What they worked on, how they work, what stands out as worth sharing. Description only.
@@ -77,15 +77,15 @@ Write `report.json` next to it:
 
 ## 4. Optional team version
 
-If the user wants a version the whole team can read, write `team.md` in the same folder: the same report with every per-person section removed and no names anywhere. Counts only ("2 of 3 people"). It is stored unencrypted, so anyone who can clone the vault can read it. `report save --team-md` refuses the file (exit 2) if it contains a roster name, part of a name, an email or a person's folder name, and prints the lines. Fix the lines; do not work around the check.
+If the user wants a version the whole team can read, write `team.md` in the same folder: the same report with every per-person section removed and no names anywhere. Counts only ("5 of 6 people"). It is stored unencrypted, so anyone who can clone the vault can read it. `report save --team-md` refuses the file (exit 2) if it contains a roster name, part of a name, an email or a person's folder name, and prints the lines. Fix the lines; do not work around the check.
+
+`report save --team-md` is also blocked (exit 2) when fewer than four people published data in the report's period (`coverage.published` in `report.json`). With so few, counts point at individuals even without a name. Tell the user why, and offer to save the report without the team version. `--allow-small-team` overrides the block; pass it only when the user says the people concerned accept being recognizable, and say that the override is recorded in the vault's audit log.
 
 The check finds names, not people who can be recognized without one. Before saving `team.md`, also remove:
 
 - any breakdown by team, source or work type where a row covers fewer than three people (`people` in the `usage` rows): on a small roster "the web team" or "the one person using datadog" is a person;
 - "1 of N" statements when N is under four, for the same reason. Say "in use" or "not yet widely used" instead;
 - recommendations that name who should do something.
-
-With fewer than four people published, say to the user that a team version cannot hide who is who, and ask whether they still want one.
 
 People who are not readers get it with `sync --json` and then `report show ID --json`: `report list --json` names the report under `team_md_only`, and `report show` returns `team_markdown` with `report` null.
 
@@ -98,7 +98,7 @@ People who are not readers get it with `sync --json` and then `report show ID --
 python3 scripts/agentscan.py report save --dir DIR --json            # add --team-md to store DIR/team.md in clear
 ```
 
-- Exit 2 is a block: `report.json` failed its schema, `team.md` names someone, or the vault's readers list is not the one the user confirmed. For the readers case go to `modes/readers.md`, "Review a changed list". Do not retry around a block.
+- Exit 2 is a block: `report.json` failed its schema, `team.md` names someone, too few people published for a team version, or the vault's readers list is not the one the user confirmed. For the readers case go to `modes/readers.md`, "Review a changed list". Do not retry around a block.
 - On success show `id` and `written`. Run `sync --json`, then `report list --json` to confirm the report is there. `report show ID --json` returns it.
 - Offer to record durable facts the user stated along the way (`memory add`, see `modes/ask.md`) and to check trends (`modes/trends.md`).
 

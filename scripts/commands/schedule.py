@@ -5,6 +5,9 @@ import schedule
 
 
 def _when(found):
+    if found and found.get("kind") == schedule.AUTO:
+        return "every hour at minute %s, running `auto tick` (automatic mode)" % (
+            "%02d" % found["minute"] if isinstance(found.get("minute"), int) else "?")
     if not found or found.get("weekday") is None:
         return "an entry this command could not parse"
     return "%s at %02d:00 local time, collecting the last %s days" % (
@@ -49,7 +52,7 @@ def status(args):
     else:
         lines.append("Last run: %s failed: %s" % (last["at"], last.get("error")))
     lines += _pending_lines(result["pending"])
-    lines.append(schedule.RULE)
+    lines.append(result["rule"])
     output.emit(args, result, lines)
     return 0
 

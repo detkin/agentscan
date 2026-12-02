@@ -121,7 +121,7 @@ class RouterTest(unittest.TestCase):
 
     def test_phase_6_modes_are_ready(self):
         status = dict((mode, state) for mode, _rel, state in routing_rows())
-        for mode in ("dashboard", "schedule", "update"):
+        for mode in ("dashboard", "schedule", "update", "auto"):
             self.assertEqual(status.get(mode), "ready", mode)
 
     def test_argument_hint_names_every_mode(self):
@@ -138,6 +138,67 @@ class RouterTest(unittest.TestCase):
         self.assertIn("once", section)
         self.assertIn("only collects", section)
 
+    def test_session_start_asks_automatic_mode_first(self):
+        section = read(SKILL).split("## Session start", 1)[1].split("\n## ", 1)[0]
+        self.assertLess(section.index("auto status --json"), section.index("schedule status --json"))
+        self.assertIn("python3 scripts/agentscan.py auto notice", section)
+        self.assertIn("at most one line", section)
+        self.assertIn("a stopped publish waits for the user", section)
+
+    def test_the_auto_mode_is_routed_and_says_what_is_never_skipped(self):
+        status = dict((mode, state) for mode, _rel, state in routing_rows())
+        self.assertEqual(status.get("auto"), "ready")
+        text = read(os.path.join(ROOT, "modes", "auto.md"))
+        for phrase in ("The privacy gate runs before every publish.", "A readers list that changed stops the publish",
+                       "Sensitive episodes never leave the machine.", "A stop is never silent.",
+                       "uses their model quota or tokens", "auto disable", "share show", "auto log",
+                       "--dry-run"):
+            self.assertIn(phrase, text)
+
+    def test_setup_asks_about_automatic_mode_and_says_all_of_it(self):
+        text = read(os.path.join(ROOT, "modes", "setup.md"))
+        section = text.split("## 6. Automatic mode: ask once", 1)[1].split("\n## ", 1)[0]
+        self.assertLess(text.index("## 5. Show who can read"), text.index("## 6. Automatic mode"))
+        for phrase in ("after a coding-agent session ends and once an hour", "running their coding agent in the "
+                       "background", "model quota or tokens without them watching", "publishes on its own",
+                       "List the readers by name", "after the same privacy gate", "shown to them at their next session",
+                       "when unsure, sensitive", "Nobody reviews each publish", "trusting that judgment",
+                       "Teammates can see that they publish, and when", "`auto disable`", "`share show`, `auto log`",
+                       "auto enable --share on --analyze on --json", "auto enable --share off --analyze on --json",
+                       "--dry-run"):
+            self.assertIn(phrase, section)
+
+    def test_the_unattended_prompt_is_marked_and_never_asks_or_shares(self):
+        from collect.core import AUTO_MARKER  # noqa: PLC0415
+        text = read(os.path.join(ROOT, "modes", "auto-analyze.md"))
+        self.assertTrue(text.startswith(AUTO_MARKER + " "))
+        for phrase in ("Never ask.", "mark it `sensitive`", "do not publish anything", "Write nowhere else",
+                       "not in the work order", "use exactly those labels, or `Other`", "modes/analyze.md"):
+            self.assertIn(phrase, text)
+        self.assertNotIn("share publish", text)
+
+    def test_hooks_document_says_what_was_verified_for_every_harness(self):
+        import headless  # noqa: PLC0415
+        import hooks  # noqa: PLC0415
+        text = read(os.path.join(ROOT, "docs", "HOOKS.md"))
+        self.assertIn("December 2, 2026", text)
+        for harness in hooks.HARNESSES:
+            self.assertIn("### %s" % harness.label, text.replace("GitHub Copilot CLI", harness.label)
+                          if harness.name == "copilot" else text, harness.name)
+            self.assertIn("scripts/hooks/%s.py" % harness.name, text)
+            self.assertIn(harness.doc_url.rstrip("/"), text, harness.name)
+            for event, _verb in harness.events:
+                self.assertIn("`%s`" % event, text, (harness.name, event))
+        self.assertEqual(len(re.findall(r"^### .*: (verified against docs|partly verified)", text, re.M)),
+                         len(hooks.HARNESSES))
+        for row in headless.describe():
+            self.assertIn("| `%s` | `%s " % (row["harness"], row["binary"]), text, row["harness"])
+            self.assertIn(row["docs"].rstrip("/"), text, row["harness"])
+        self.assertIn("--permission-mode dontAsk", text)
+        for flag in ("--dangerously-skip-permissions", "--yolo", "--force"):
+            self.assertNotIn(flag, " ".join(" ".join(row["command"]) for row in headless.describe()))
+        self.assertNotRegex(text, "[\u2014\U0001F300-\U0001FAFF]")
+
     def test_readme_is_honest_about_status(self):
         text = read(os.path.join(ROOT, "README.md"))
         for phrase in ("synthetic fixtures", "3.9 and 3.13", "third-party parser", "not been run on a real Mac",
@@ -147,6 +208,8 @@ class RouterTest(unittest.TestCase):
 
     def test_schedule_mode_states_the_rule(self):
         text = read(os.path.join(ROOT, "modes", "schedule.md"))
+        self.assertIn("hourly tick", text)                           # and says what it is under automatic mode
+        self.assertIn("fallback trigger", text)
         self.assertIn("The schedule only collects.", text)
         self.assertIn("next runs the `analyze` mode", text)
         self.assertIn("Publishing always needs their explicit yes.", text)
@@ -160,7 +223,13 @@ SPAN = re.compile(r"`([^`\n]+)`")
 FLAG = re.compile(r"^--[a-z][a-z0-9-]*")
 NUMBER_PLACEHOLDERS = ("N", "H", "X")
 # Flags of other programs that the documents mention inside code.
-FOREIGN_FLAGS = set(["--ff-only", "--stat"])
+FOREIGN_FLAGS = set(["--ff-only", "--stat",
+                     # flags of the coding agents' own command lines, quoted in docs/HOOKS.md
+                     "--permission-mode", "--no-session-persistence", "--add-dir", "--sandbox",
+                     "--allowed",       # `--allowedTools`: the pattern below reads lowercase letters only
+                     "--skip-git-repo-check", "--ephemeral", "--approval-mode", "--include-directories",
+                     "--no-ask-user", "--allow-tool", "--dangerously-skip-permissions", "--yolo", "--force",
+                     "--allow-all"])
 # Code spans that start with a command's name and are not a command: (document, span).
 NOT_COMMANDS = set([("modes/ask.md", "report ID")])      # a value for `memory add --source`
 
@@ -169,7 +238,7 @@ def documents():
     """Every document whose command lines must stay true: the README, the agent guide, the spec, the
     router skill and every mode file, references included."""
     paths = [os.path.join(ROOT, "README.md"), os.path.join(ROOT, "AGENTS.md"), os.path.join(ROOT, "docs", "SPEC.md"),
-             SKILL]
+             os.path.join(ROOT, "docs", "HOOKS.md"), os.path.join(ROOT, "DATA_CONTRACT.md"), SKILL]
     paths += sorted(glob.glob(os.path.join(ROOT, "modes", "**", "*.md"), recursive=True))
     return paths
 
@@ -251,8 +320,9 @@ class DocumentedCommandsTest(unittest.TestCase):
 
     def test_the_documents_are_the_ones_expected(self):
         names = [os.path.relpath(path, ROOT).replace(os.sep, "/") for path in documents()]
-        for expected in ("README.md", "AGENTS.md", "docs/SPEC.md", ".agents/skills/agentscan/SKILL.md",
-                         "modes/setup.md", "modes/_shared.md", "modes/references/patterns.md"):
+        for expected in ("README.md", "AGENTS.md", "docs/SPEC.md", "docs/HOOKS.md", "DATA_CONTRACT.md",
+                         ".agents/skills/agentscan/SKILL.md", "modes/setup.md", "modes/_shared.md", "modes/auto.md",
+                         "modes/auto-analyze.md", "modes/references/patterns.md"):
             self.assertIn(expected, names)
         for mode, rel, _status in routing_rows():
             self.assertIn(rel, names, mode)
@@ -274,8 +344,10 @@ class DocumentedCommandsTest(unittest.TestCase):
                 seen += 1
                 per_file[name] = per_file.get(name, 0) + 1
         self.assertEqual(problems, [])
-        self.assertGreaterEqual(seen, 45, per_file)
-        self.assertGreaterEqual(per_file.get("README.md", 0), 15)
+        self.assertGreaterEqual(seen, 52, per_file)
+        self.assertGreaterEqual(per_file.get("README.md", 0), 19)
+        self.assertGreaterEqual(per_file.get("modes/auto.md", 0), 1)
+        self.assertGreaterEqual(per_file.get(".agents/skills/agentscan/SKILL.md", 0), 2)
 
     def test_commands_named_in_code_spans_exist_with_those_flags(self):
         """Inline mentions and the spec's synopses (`vault init --type path|git --url URL [--org NAME]`): the
@@ -316,12 +388,18 @@ class DocumentedCommandsTest(unittest.TestCase):
         ok = ["vault init --type path\\|git --url URL [--org NAME]", "query people\\|coverage --person P",
               "report inputs (--since Nd \\| --period YYYY-MM) [--person P]... [--team T]", "sync", "stats",
               "trends set-status ID detected\\|notified\\|dismissed", "vault policy --share-projects on",
-              "schedule install [--weekday mon\\|sun] [--hour H] [--dry-run]", "report save --team-md", "--version"]
+              "schedule install [--weekday mon\\|sun] [--hour H] [--dry-run]", "report save --team-md", "--version",
+              "auto enable [--share on\\|off] [--analyze on\\|off] [--harness NAME] [--dry-run]",
+              "auto tick [--detach] [--trigger NAME] [--quiet]", "auto run", "auto notice --trigger NAME",
+              "auto log --publishes 5", "auto disable", "vault work-types [--set \"A,B,C\"]",
+              "share show --since-last-publish", "report save --team-md --allow-small-team"]
         for text in ok:
             self.assertIsNone(check_synopsis(self.parser, text), text)
         bad = {"vault destroy": "no sub-command", "vault init --kind path": "no flag --kind",
                "query rankings": "does not take", "sync --force": "no flag --force", "frobnicate": "not a command",
                "schedule install --share": "no flag --share", "share publish --yes --force": "no flag --force",
+               "auto enable --yes": "no flag --yes", "auto publish": "no sub-command",
+               "auto run --detach": "no flag --detach", "share publish --standing": "no flag --standing",
                "query people\\|scores": "does not take", "--verbose": "no top-level flag"}
         for text, why in bad.items():
             self.assertIn(why, check_synopsis(self.parser, text) or "", text)

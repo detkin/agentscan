@@ -1,6 +1,6 @@
 # Mode: share
 
-Publishes a person's redacted analysis to the vault, encrypted to the vault's readers. Only ever at the user's request, and only after they have read the plaintext. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, except `share show`, whose plain output is what the user reads.
+Publishes a person's redacted analysis to the vault, encrypted to the vault's readers. Only ever at the user's request, and only after they have read the plaintext. This mode is the interactive path, and it is the same whether or not the user has turned on automatic sharing (`modes/auto.md`): there a tick publishes on its own under their standing consent, through the same gate and the same readers check. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, except `share show`, whose plain output is what the user reads.
 
 Exit codes matter here: 0 is success, 1 is a handled failure (read the one-line message), 2 is a privacy or validation block. A block is never something to work around.
 
@@ -44,11 +44,13 @@ Rules for this step:
 
 ## 4. Show the user exactly what will be shared
 
-- Run `share show` (without `--json`; add `--period YYYY-MM` if the user is publishing one month) and present its output to the user in full. Do not summarize, shorten or reorder it. This is the one place episode objectives are printed, and reading it is the user's check.
+- Run `share show` (without `--json`; add `--period YYYY-MM` if the user is publishing one month) and present its output to the user in full. Do not summarize, shorten or reorder it. This is where episode objectives are printed, and reading it is the user's check. It opens with who can read it and what stays private, then totals, then every episode by month and work type (objective, then summary), each month's summary, and one line per tool for the scan windows.
+- When the user has published before and only wants to see what is new, `share show --since-last-publish` lists the episodes that are new, changed or withdrawn since then, with the same audience and privacy lines. Offer the full screen as well; a yes covers what they were shown.
 - Then say, in plain words:
-  - **Who can read it.** The readers listed at the end of the output, by name, email and scope. Those people can decrypt the episodes, summaries, scan windows and inventory shown above. Nobody else can, including other teammates with access to the vault.
+  - **Who can read it.** The readers listed at the top of the output, by name, email and scope. Those people can decrypt the episodes, summaries, scan windows and inventory shown above. Nobody else can, including other teammates with access to the vault.
   - **What everyone with vault access can still see.** That the user published, when, which months, and roughly how much (file names and sizes). Not the content.
-  - **What never leaves the machine.** Sessions, prompt text, file paths, and the sensitive episodes, which appear only as a count.
+  - **What never leaves the machine.** Sessions, prompt text, file paths, and the sensitive episodes, which appear only as a count. A session that was sensitive throughout is also left out of the per-tool scan windows, so a reader cannot tell which tool it was in.
+  - **Why project and ticket names are in or out.** The output names the switch that is off.
   - If the output says the files will be stored unencrypted (a folder vault with no readers), say that anyone who can open the folder can read them.
   - That a publish is history. Removing a reader later does not take back what they could already open.
 - If `pin_matches` is false or the output says the readers list is not the confirmed one, go to "When the readers list changed".
@@ -56,7 +58,7 @@ Rules for this step:
 ## 5. Ask, then publish
 
 - Ask for an explicit yes to publish what was shown to the readers named. A vague answer, silence, or a yes given earlier in the conversation to something else is not a yes. If the user wants something changed, go back to the analysis, rebuild, validate and show again.
-- On a yes, run `share publish --yes --json`. `--yes` records that the user agreed; never pass it otherwise.
+- On a yes, run `share publish --yes --json`. `--yes` records that the user agreed; never pass it otherwise. The vault's audit log records the publish with `consent: interactive` (an automatic one says `standing`).
 - Report from the JSON: `files_written`, `files_removed`, `periods`, the `readers` who can open the files, and whether `reencrypted_all` is true (the readers list changed since the last publish, so every file was encrypted again for the current readers). `"committed": false` means the vault already held everything and nothing changed.
 - Exit 2 means nothing was written. Read the message: it is either the readers list (next section) or the privacy gate (step 3).
 - Exit 1 with "no reader in the vault covers you" means there is nobody to encrypt to. A vault owner has to add a reader (`readers` mode). Do not look for another way to write the files.
@@ -72,7 +74,7 @@ Rules for this step:
 
 ## Do not
 
-- Do not publish on your own initiative, as a follow-up to another task, or because an earlier publish was approved. Each publish needs its own yes after its own `share show`.
+- Do not publish on your own initiative, as a follow-up to another task, or because an earlier publish was approved. In this mode each publish needs its own yes after its own `share show`. Automatic sharing is the user's own switch (`auto enable --share on`, in the `setup` or `auto` mode); it does not make `share publish --yes` yours to run.
 - Do not run `share publish --yes` to see what happens. There is no dry run other than `share show`.
 - Do not run `readers confirm` to make a block go away.
 - Do not touch the vault folder, its git clone, or `local/shared/` directly. The CLI validates, encrypts, writes the audit line and commits.

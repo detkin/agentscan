@@ -8,7 +8,8 @@ Run every command from `PROJECT_ROOT`. Read `modes/_shared.md` first.
 
 - `python3 scripts/agentscan.py config show --json` must show an identity email. If it does not, offer the `setup` mode and stop: `episodes build` refuses to run without one.
 - Threads must exist. If the `batches` step below reports 0 sessions, offer the `collect` mode and stop.
-- Tell the user, in two sentences, that you will read their redacted prompts on this machine to describe the work, and that the result stays under the local data root until they choose to share.
+- If automatic mode is on (`python3 scripts/agentscan.py auto status --json` has `enabled` true), look at `tick_running`. While it is true a background tick may be writing the same analysis file: wait and ask again until it is false before you write anything. Two writers at once can cost one of them its work.
+- Tell the user, in two sentences, that you will read their redacted prompts on this machine to describe the work, and that the result stays under the local data root until they choose to share. With automatic sharing on, say instead that the next tick publishes it.
 
 ## The files
 
@@ -125,11 +126,12 @@ A source that shows prompts but almost no `work` anywhere may not log its tool c
 
 `work_type` says why the work was done; `activity` says what kind of doing it was. A bug fix (`work_type`) can be mostly `debugging` or mostly `coding`.
 
+- **When the vault defines work types, use exactly those labels, plus "Other".** The `batches` output says so: `work_types` lists them and `work_types_from` is `vault`. Use each label character for character, put work that fits none under "Other", and add no label of your own. The rest of this list applies only when `work_types` is empty (`work_types_from` is `starter-list`). The vault's owner sets the list with `vault work-types --set "A,B,C"`; do not run that in this mode.
 - Choose 5 to 8 labels for the whole run and reuse them exactly, character for character. The summary groups by label, so "Bug fixing" and "Bug fixes" become two rows. The label for sensitive episodes does not count toward the 8; it never leaves the machine.
 - Use plain developer labels. Start from this list and use its wording exactly wherever it fits: "Feature work", "Bug fixing", "Incident response", "Refactoring", "Docs", "Tooling and automation", "Research and prototyping", "Reviews", "Infrastructure and operations", "Performance". Readers group the whole team by these labels, so a private variant of a listed label ("Infra", "Perf tuning", "Maintenance and performance") splits one row into several in every team report. Add a label of your own only for work none of these covers.
 - The label says why the work was done, not what was produced. A spec written for a feature is "Feature work"; a ticket write-up for an incident is "Incident response"; "Docs" is for documentation that is the goal itself (a runbook, a handbook page).
 - When resuming, read the labels already in the analysis file (the `work_type` values, nothing else) and keep using them.
-- Sensitive episodes can share one label such as "Personal".
+- Sensitive episodes can share one label such as "Personal", whether or not the vault defines work types: the label of a sensitive episode never leaves the machine.
 
 ## Step 3: build, and fix what it reports
 
@@ -182,6 +184,8 @@ Tell the user, from the command outputs only:
 - any source listed in `detail.thin_sources`, in plain words: that tool records little of what the agent did, so its numbers understate the work.
 
 Then offer `me` for the private report, and after it `share`, which shows exactly what would be published and to whom before anything leaves the machine. Do not start either without being asked.
+
+If `auto status --json` shows `enabled` true, say that new sessions are analyzed in the background from now on, and that this mode remains the way to do it with them present.
 
 Last, clear the scheduled-collect reminder if there is one:
 

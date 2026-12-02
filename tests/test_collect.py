@@ -446,3 +446,17 @@ class CollectCommandTest(FixtureHomeCase):
         self.assertEqual(out, "")
         self.assertIn("unknown source", err)
         self.assertEqual(len(err.strip().splitlines()), 1)
+
+
+class CoverageRecordingTest(FixtureHomeCase):
+    def test_a_collect_can_leave_the_scan_windows_alone(self):
+        """The automatic tick collects hourly and records a scan window once a day."""
+        first = self.collect(30)
+        lines = len(self.coverage())
+        self.assertEqual(first["coverage_lines"], lines)
+        again = collector.collect(30, None, record_coverage=False)
+        self.assertEqual(again["coverage_lines"], 0)
+        self.assertEqual(again["sessions"], first["sessions"])         # everything else is as usual
+        self.assertEqual(len(self.coverage()), lines)
+        self.collect(30)
+        self.assertEqual(len(self.coverage()), 2 * lines)

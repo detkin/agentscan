@@ -1,8 +1,13 @@
-"""A weekly local collect, scheduled with launchd (macOS) or the user's crontab (Linux).
+"""The one scheduled job, in launchd (macOS) or the user's crontab (Linux). It has two forms:
 
-The schedule only collects. It never analyzes (that needs an agent), and it never publishes
-(that needs the person to read the plaintext and say yes). After collecting it writes
-local/pending.json so the next interactive session can say there is new data.
+- the weekly collect (`schedule install`): it only collects. It never analyzes (that needs an
+  agent), and it never publishes (that needs the person to read the plaintext and say yes). After
+  collecting it writes local/pending.json so the next interactive session can say there is new data.
+- the hourly tick (`auto enable`): when the person has turned automatic mode on, the same entry
+  runs `auto tick` every hour instead. It is the fallback trigger for tools without a lifecycle
+  hook and for a hook that did not fire. What a tick may do is decided in scripts/auto.py.
+
+There is only ever one entry: installing one form replaces the other.
 
 Every touch of the operating system goes through the small functions in the "OS layer" section,
 so tests replace them and never reach a real crontab or launchd.
@@ -24,6 +29,10 @@ from errors import UserError
 LABEL = "io.agentscan.collect"
 PLIST_NAME = LABEL + ".plist"
 CRON_MARK = "# agentscan:weekly-collect (managed by `agentscan.py schedule`; edit with that command)"
+CRON_MARK_AUTO = "# agentscan:auto-tick (managed by `agentscan.py auto`; change it with that command)"
+WEEKLY = "weekly-collect"
+AUTO = "auto-tick"
+AUTO_MINUTE = 7   # minute of every hour the tick runs at; off the hour, when many other jobs fire
 WEEKDAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")  # index = cron and launchd weekday number
 WEEKDAY_NAMES = {"sun": "Sunday", "mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday",
                  "fri": "Friday", "sat": "Saturday"}
@@ -34,6 +43,8 @@ LAUNCHD = "launchd"
 CRON = "cron"
 RULE = ("The schedule only collects. Analysis happens when you next run the analyze mode, "
         "and nothing is published without your explicit yes.")
+AUTO_RULE = ("Automatic mode is on: this entry runs `auto tick` every hour. A tick collects, and analyzes and "
+             "publishes only as far as you turned those on with `auto enable`. See: agentscan.py auto status")
 
 
 # --- OS layer (tests replace these) ---
@@ -119,6 +130,15 @@ def command(days=DEFAULT_DAYS):
     return [interpreter(), cli_path(), "schedule", "run", "--days", str(days)]
 
 
+def auto_command():
+    """The argument list of the hourly tick."""
+    return [interpreter(), cli_path(), "auto", "tick", "--trigger", "schedule", "--quiet"]
+
+
+def auto_log_file():
+    return paths.auto_log_file()
+
+
 def by_hand(days=DEFAULT_DAYS):
     return " ".join(shlex.quote(part) for part in command(days))
 
@@ -159,6 +179,15 @@ def plist_document(weekday, hour, days, home=None):
     if home:
         doc["EnvironmentVariables"] = {"AGENTSCAN_HOME": home}
     return doc
+
+
+def auto_plist_text(home=None):
+    doc = {"Label": LABEL, "ProgramArguments": auto_command(), "StartCalendarInterval": {"Minute": AUTO_MINUTE},
+           "StandardOutPath": auto_log_file(), "StandardErrorPath": auto_log_file(), "RunAtLoad": False,
+           "ProcessType": "Background"}
+    if home:
+        doc["EnvironmentVariables"] = {"AGENTSCAN_HOME": home}
+    return plistlib.dumps(doc, sort_keys=True).decode("utf-8")
 
 
 def plist_text(weekday, hour, days, home=None):
@@ -202,7 +231,8 @@ def _launchd_status():
     when = doc.get("StartCalendarInterval") or {}
     argv = [str(a) for a in doc.get("ProgramArguments") or []]
     day = when.get("Weekday")
-    return {"weekday": WEEKDAYS[day % 7] if isinstance(day, int) else None, "hour": when.get("Hour"),
+    return {"kind": _kind_of(argv), "minute": when.get("Minute"),
+            "weekday": WEEKDAYS[day % 7] if isinstance(day, int) else None, "hour": when.get("Hour"),
             "days": _days_of(argv), "command": argv,
             "agentscan_home": (doc.get("EnvironmentVariables") or {}).get("AGENTSCAN_HOME"),
             "loaded": _launchd_loaded()}
@@ -236,8 +266,29 @@ def cron_line(weekday, hour, days, home=None):
                                             _cron_quote(log_file()), CRON_MARK)
 
 
+def auto_cron_line(home=None):
+    parts = []
+    if home:
+        parts.append("AGENTSCAN_HOME=" + _cron_quote(home))
+    parts += [_cron_quote(part) for part in auto_command()]
+    return "%d * * * * %s >> %s 2>&1 %s" % (AUTO_MINUTE, " ".join(parts), _cron_quote(auto_log_file()),
+                                           CRON_MARK_AUTO)
+
+
+def _mark_of(line):
+    for mark in (CRON_MARK, CRON_MARK_AUTO):
+        if line.rstrip().endswith(mark):
+            return mark
+    return None
+
+
 def _is_ours(line):
-    return line.rstrip().endswith(CRON_MARK)
+    return _mark_of(line) is not None
+
+
+def _kind_of(argv):
+    """Which of the two forms a command line is."""
+    return AUTO if "auto" in argv and "tick" in argv else WEEKLY
 
 
 def crontab_with(existing, line):
@@ -254,10 +305,12 @@ def _cron_status():
     if not mine:
         return None
     line = mine[-1]
-    body = line[:line.rindex(CRON_MARK)].strip()
-    match = re.match(r"^(\d+)\s+(\d+)\s+\S+\s+\S+\s+(\d+)\s+(.*)$", body)
+    mark = _mark_of(line)
+    body = line[:line.rindex(mark)].strip()
+    match = re.match(r"^(\d+)\s+(\d+|\*)\s+\S+\s+\S+\s+(\d+|\*)\s+(.*)$", body)
     if not match:
-        return {"weekday": None, "hour": None, "days": None, "command": [], "agentscan_home": None, "line": line}
+        return {"kind": AUTO if mark == CRON_MARK_AUTO else WEEKLY, "minute": None, "weekday": None, "hour": None,
+                "days": None, "command": [], "agentscan_home": None, "line": line}
     try:
         argv = shlex.split(match.group(4).split(" >> ")[0].replace("\\%", "%"))
     except ValueError:
@@ -265,7 +318,9 @@ def _cron_status():
     home = None
     if argv and argv[0].startswith("AGENTSCAN_HOME="):
         home = argv.pop(0)[len("AGENTSCAN_HOME="):]
-    return {"weekday": WEEKDAYS[int(match.group(3)) % 7], "hour": int(match.group(2)), "days": _days_of(argv),
+    return {"kind": AUTO if mark == CRON_MARK_AUTO else WEEKLY, "minute": int(match.group(1)),
+            "weekday": WEEKDAYS[int(match.group(3)) % 7] if match.group(3) != "*" else None,
+            "hour": int(match.group(2)) if match.group(2) != "*" else None, "days": _days_of(argv),
             "command": argv, "agentscan_home": home, "line": line}
 
 
@@ -278,11 +333,78 @@ def unsupported():
         "(set AGENTSCAN_HOME for it if you use a non-default data root)" % (platform_name(), by_hand()))
 
 
+def _automatic_mode_on():
+    import config  # noqa: PLC0415
+    try:
+        return bool(config.auto().get("enabled"))
+    except UserError:
+        return False
+
+
+def install_auto(dry_run=False):
+    """Make the scheduled entry the hourly `auto tick`, replacing a weekly collect if there is one.
+    Raises UserError where this command cannot schedule (another platform, no crontab)."""
+    kind = mechanism()
+    if kind is None:
+        raise UserError("the hourly fallback is built for macOS (launchd) and Linux (cron) only; this platform "
+                        "is `%s`. To add it by hand, have your system's scheduler run this once an hour: %s"
+                        % (platform_name(), " ".join(shlex.quote(part) for part in auto_command())))
+    home = paths.home() if os.environ.get("AGENTSCAN_HOME") else None
+    result = {"installed": not dry_run, "dry_run": bool(dry_run), "platform": platform_name(), "mechanism": kind,
+              "kind": AUTO, "minute": AUTO_MINUTE, "command": auto_command(), "agentscan_home": home,
+              "log": auto_log_file(), "rule": AUTO_RULE, "replaces_weekly_collect": False, "changed": False}
+    if kind == LAUNCHD:
+        entry = auto_plist_text(home)
+        before = _launchd_status()
+        result.update(target=plist_path(), entry=entry,
+                      replaces_weekly_collect=bool(before and before.get("kind") == WEEKLY))
+        current = None
+        if os.path.isfile(plist_path()):
+            with open(plist_path(), "r", encoding="utf-8", errors="replace") as handle:
+                current = handle.read()
+        result["changed"] = current != entry
+        if not dry_run and (result["changed"] or not _launchd_loaded()):
+            os.makedirs(os.path.dirname(auto_log_file()), exist_ok=True)
+            _launchd_install(entry)
+    else:
+        entry = auto_cron_line(home)
+        existing = read_crontab()
+        updated = crontab_with(existing, entry)
+        result.update(target="crontab", entry=entry, changed=updated != existing,
+                      replaces_weekly_collect=any(_mark_of(row) == CRON_MARK for row in existing.splitlines()))
+        if not dry_run and updated != existing:
+            os.makedirs(os.path.dirname(auto_log_file()), exist_ok=True)
+            write_crontab(updated)
+    return result
+
+
+def remove_auto():
+    """Remove the scheduled entry when it is the hourly tick. A weekly collect is left alone."""
+    kind = mechanism()
+    if kind is None:
+        return {"removed": False, "mechanism": None, "target": None}
+    if kind == LAUNCHD:
+        found = _launchd_status()
+        if not found or found.get("kind") != AUTO:
+            return {"removed": False, "mechanism": kind, "target": plist_path()}
+        return {"removed": _launchd_remove(), "mechanism": kind, "target": plist_path()}
+    existing = read_crontab()
+    kept = [row for row in existing.splitlines() if _mark_of(row) != CRON_MARK_AUTO]
+    removed = len(kept) != len(existing.splitlines())
+    if removed:
+        write_crontab("\n".join(kept) + "\n" if kept else "")
+    return {"removed": removed, "mechanism": kind, "target": "crontab"}
+
+
 def install(weekday=None, hour=None, days=None, dry_run=False):
     weekday, hour, days = check_options(weekday, hour, days)
     kind = mechanism()
     if kind is None:
         raise unsupported()
+    if _automatic_mode_on():
+        raise UserError("automatic mode is on, so the scheduled entry runs `auto tick` every hour, which also "
+                        "collects. There is one entry, and a weekly collect would replace it. To go back to the "
+                        "weekly collect, turn automatic mode off first: agentscan.py auto disable")
     # Only a data root the person chose is written into the entry; the value itself comes from
     # paths.home(), so it is absolute and has passed the not-inside-the-repository check.
     home = paths.home() if os.environ.get("AGENTSCAN_HOME") else None
@@ -347,8 +469,9 @@ def status():
     result = {"installed": found is not None, "supported": kind is not None, "platform": platform_name(),
               "mechanism": kind, "schedule": found,
               "target": plist_path() if kind == LAUNCHD else ("crontab" if kind == CRON else None),
-              "log": log_file(), "last_run": (_read_optional(state_file()) or {}).get("last_run"),
-              "pending": pending(), "rule": RULE}
+              "log": auto_log_file() if found and found.get("kind") == AUTO else log_file(),
+              "last_run": (_read_optional(state_file()) or {}).get("last_run"),
+              "pending": pending(), "rule": AUTO_RULE if found and found.get("kind") == AUTO else RULE}
     return result
 
 
@@ -372,19 +495,26 @@ def run(days=DEFAULT_DAYS, collect=None):
         last = {"at": at, "ok": False, "days": days, "error": "%s: %s" % (type(exc).__name__, exc)}
         jsonio.write_json(state_file(), {"schema_version": 1, "last_run": last})
         return last, False
+    last = record_pending(summary, days, at)
+    jsonio.write_json(state_file(), {"schema_version": 1, "last_run": last})
+    return dict(last, pending=pending_file()), True
+
+
+def record_pending(summary, days, at):
+    """Write local/pending.json from a collector summary: collected, not yet analyzed. Counts and names
+    only. Returns the run record (`last_run`)."""
     counts = dict((key, summary.get(key, 0)) for key in ("sessions", "human_sessions", "automated_sessions",
                                                          "prompts", "threads_written", "secrets_redacted"))
     sources = dict((name, row.get("sessions", 0)) for name, row in sorted((summary.get("sources") or {}).items()))
     notes = [str(note) for note in summary.get("notes") or []]
     last = dict(counts, at=at, ok=True, days=days, sources=sources, notes=notes)
-    jsonio.write_json(state_file(), {"schema_version": 1, "last_run": last})
     before = pending() or {}
     doc = dict(counts, schema_version=1, date=_today_local(), collected_at=at, days=days,
                captured_start=summary.get("captured_start"), captured_end=summary.get("captured_end"),
                sources=sources, notes=notes, first_collected_at=before.get("first_collected_at") or at,
                runs=int(before.get("runs") or 0) + 1)
     jsonio.write_json(pending_file(), doc)
-    return dict(last, pending=pending_file()), True
+    return last
 
 
 def ack():

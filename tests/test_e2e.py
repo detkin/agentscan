@@ -242,7 +242,10 @@ class SoloPathVaultTest(TempRootCase):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("Build a CSV export for a billing report", text)
         self.assertIn("stored unencrypted", text)
-        self.assertIn("Sensitive episodes held back (never shared, count only): 1", text)
+        self.assertIn("1 episode held back as sensitive", text)
+        # A screen a person reads, not a dump: two lines per episode, and twenty tools' scan windows in one.
+        self.assertLess(len(text.splitlines()), 2 * shared["episodes"] + 75)
+        self.assertEqual(len([line for line in text.splitlines() if "latest found" in line]), 1)
         for word in ("mortgage", SENSITIVE_OBJECTIVE):
             self.assertNotIn(word, text)
         shown = run(sam, "share", "show")
@@ -836,13 +839,18 @@ class TeamGitVaultTest(unittest.TestCase):
         with open(os.path.join(draft, "team.md"), "w", encoding="utf-8") as handle:
             handle.write("# Team report\n\nAnn Lee uses the export skill.\n")
         head = self.head()
-        code, out, err = cli(rae, "report", "save", "--dir", draft, "--team-md", "--json")
+        code, out, err = cli(rae, "report", "save", "--dir", draft, "--team-md", "--allow-small-team", "--json")
         self.assertEqual((code, out), (2, ""))
         self.assertIn("team.md names people", err)
         self.assertEqual(self.head(), head)
         with open(os.path.join(draft, "team.md"), "w", encoding="utf-8") as handle:
             handle.write("# Team report\n\n3 of 3 people use the export skill.\n")
-        with_team = run(rae, "report", "save", "--dir", draft, "--team-md")
+        # Three people published: too few for an unencrypted version to hide who is who, unless accepted.
+        code, out, err = cli(rae, "report", "save", "--dir", draft, "--team-md", "--json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("fewer than 4", err)
+        self.assertEqual(self.head(), head)
+        with_team = run(rae, "report", "save", "--dir", draft, "--team-md", "--allow-small-team")
         self.assertIn("reports/%s/team.md" % report_id, with_team["written"])
         self.assertIn(b"3 of 3 people", self.remote_tree()["reports/%s/team.md" % report_id])
         run(rae, "sync")

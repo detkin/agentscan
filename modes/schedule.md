@@ -1,16 +1,23 @@
 # Mode: schedule
 
-For everyone. Installs, shows or removes a weekly job that collects this machine's sessions into the local layer. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
+For everyone. Installs, shows or removes the one scheduled entry agentscan keeps on a machine. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
 
-## The rule
+The entry has two forms, and there is only ever one of them:
 
-State this to the user before installing anything, in these terms:
+- **The weekly collect** (this mode). A job that collects this machine's sessions into the local layer once a week.
+- **The hourly tick** (automatic mode, `modes/auto.md`). When the user has turned automatic mode on, the same entry runs `auto tick` every hour instead. It is the fallback trigger: the coding agents' own lifecycle hooks start a tick when a session ends, and the hourly entry covers tools that have no hooks and a hook that did not fire. `auto enable` installs it and `auto disable` removes it; this mode does neither.
+
+If `schedule status --json` shows `schedule.kind` as `auto-tick`, automatic mode owns the entry. `schedule install` is refused then (exit 1). To go back to the weekly collect the user turns automatic mode off first, in the `auto` mode.
+
+## The rule for the weekly collect
+
+State this to the user before installing the weekly collect, in these terms:
 
 - **The schedule only collects.** It reads the session logs on this machine, redacts them and writes them under the data root, exactly as the `collect` mode does. Nothing leaves the laptop.
 - **Analysis happens when the user next runs the `analyze` mode.** The scheduled job starts no agent and calls no model.
 - **Publishing always needs their explicit yes.** The job cannot publish. Sharing still goes through `share`, where the user reads the plaintext and the list of readers first.
 
-Never offer to schedule `analyze`, `share`, `sync` or `report`, and do not build a wrapper that does. If the user asks for hands-off publishing, explain that the tool does not do it and why.
+Do not build a wrapper that schedules `analyze`, `share`, `sync` or `report`. If the user asks for hands-off analysis or publishing, that is automatic mode: go to `modes/auto.md`, which explains what it means and records their consent. Never get the same effect another way.
 
 ## Show
 
@@ -21,7 +28,7 @@ python3 scripts/agentscan.py schedule status --json
 | Key | Means |
 | --- | --- |
 | `supported`, `mechanism` | `launchd` on macOS, `cron` on Linux. Elsewhere `supported` is false. |
-| `installed`, `schedule` | Whether a job exists, and its `weekday`, `hour` (local time), `days` and `command`. On macOS `schedule.loaded` says whether launchd has it loaded. |
+| `installed`, `schedule` | Whether a job exists, and its `kind` (`weekly-collect` or `auto-tick`), `weekday`, `hour` (local time), `days` and `command`. For the hourly tick `weekday`, `hour` and `days` are null and `minute` is the minute of each hour it runs at. On macOS `schedule.loaded` says whether launchd has it loaded. |
 | `last_run` | When the job last ran, whether it worked (`ok`), session counts, or `error`. |
 | `pending` | Counts from the latest scheduled collect that the user has not dealt with yet, or null. |
 | `log` | Where the job's output goes. |
@@ -49,7 +56,7 @@ What to tell the user:
 
 ## Remove
 
-`schedule remove --json`. `removed: false` means there was nothing to remove. Collected data, the log and any pending note stay.
+`schedule remove --json`. `removed: false` means there was nothing to remove. Collected data, the log and any pending note stay. If the entry is the hourly tick, use `auto disable` instead: it also removes the hooks and withdraws the consent.
 
 ## Pending data
 

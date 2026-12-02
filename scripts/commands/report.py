@@ -22,7 +22,7 @@ def inputs(args):
 
 
 def save(args):
-    result = report.save(args.dir, team_md=args.team_md)
+    result = report.save(args.dir, team_md=args.team_md, allow_small_team=args.allow_small_team)
     lines = ["Saved report %s (%s)" % (result["id"], "replaced" if result["replaced"] else "new")]
     lines += ["  " + rel for rel in result["written"]]
     lines.append("Run `agentscan.py sync` to see it in `report list`.")
@@ -67,6 +67,9 @@ def register(sub):
     p_save.add_argument("--dir", required=True)
     p_save.add_argument("--team-md", dest="team_md", action="store_true",
                         help="also store DIR/team.md unencrypted (must not name anyone)")
+    p_save.add_argument("--allow-small-team", dest="allow_small_team", action="store_true",
+                        help="store team.md even though fewer than %d people published in the period "
+                             "(they can then be told apart)" % report.SMALL_TEAM)
     output.add_json_flag(p_save)
     p_save.set_defaults(func=save)
     p_list = inner.add_parser("list", help="reports in the reader cache")

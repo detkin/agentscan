@@ -215,6 +215,7 @@ def status(args):
                      if paths.person_slug(r["email"]) not in have)
     result = {"vault": {"type": vault.kind, "url": cfg["vault"]["url"], "root": vault.root},
               "org": manifest["org"], "policy": manifest["policy"], "roster": manifest["roster"],
+              "work_types": list(manifest["policy"].get("work_types") or []),
               "readers": _readers_view(doc), "readers_fingerprint": readers.fingerprint(doc),
               "pinned_readers": cfg.get("pinned_readers") or "", "pin_matches": readers.pin_matches(doc, cfg),
               "published": published, "not_published": missing}
@@ -231,6 +232,78 @@ def status(args):
               for p in published] or ["  (nobody yet)"]
     if missing:
         lines.append("Not published yet: %s" % ", ".join(missing))
+    lines.append("Shared work types: %s" % (", ".join(result["work_types"]) or "(none set; each analysis starts "
+                                                                                "from the starter list)"))
+    output.emit(args, result, lines)
+    return 0
+
+
+MAX_WORK_TYPES = 20
+OTHER = "Other"
+
+
+def parse_work_types(text):
+    """`A, B,C` -> ["A", "B", "C"]. "Other" is always allowed beside the list and is not stored."""
+    labels, seen = [], set()
+    for part in (text or "").split(","):
+        label = " ".join(part.split())
+        if not label or label.lower() == OTHER.lower():
+            continue
+        if len(label) > 60:
+            raise UserError("a work type is at most 60 characters: %s..." % label[:20])
+        if label.lower() in seen:
+            raise UserError("work type listed twice: %s" % label)
+        seen.add(label.lower())
+        labels.append(label)
+    if len(labels) > MAX_WORK_TYPES:
+        raise UserError("at most %d work types" % MAX_WORK_TYPES)
+    return labels
+
+
+def work_types(args):
+    """Show the vault's shared work-type labels, or set them. Analysis uses exactly these plus "Other"
+    when the list is set, so every person's episodes group under the same names for a reader."""
+    cfg = config.load()
+    wanted = parse_work_types(args.set) if args.set is not None else None
+    vault = open_vault(cfg)
+    state = {}
+
+    def step():
+        vault.sync()
+        manifest = load_manifest(vault)
+        if manifest is None:
+            raise UserError("the configured vault is not initialized; run: agentscan.py vault init")
+        changed = []
+        current = list(manifest["policy"].get("work_types") or [])
+        if wanted is not None and wanted != current:
+            if wanted:
+                manifest["policy"]["work_types"] = wanted
+            else:
+                manifest["policy"].pop("work_types", None)
+            changed.append(_save_manifest(vault, manifest))
+            changed.append(audit.append(vault, "vault.work_types", manifest["org"], {"work_types": len(wanted)}))
+            vault.commit("chore: vault work types (%d)" % len(wanted), changed)
+        state.update(manifest=manifest, changed=changed)
+
+    if wanted is None:
+        vault.sync()
+        state.update(manifest=load_manifest(vault), changed=[])
+        if state["manifest"] is None:
+            raise UserError("the configured vault is not initialized; run: agentscan.py vault init")
+    else:
+        config.identity(cfg)      # a change is recorded against a person
+        _twice(vault, step)
+    manifest = state["manifest"]
+    labels = list(manifest["policy"].get("work_types") or [])
+    result = {"org": manifest["org"], "work_types": labels, "other": OTHER, "changed": bool(state["changed"]),
+              "written": state["changed"]}
+    if labels:
+        lines = ["Shared work types for %s%s:" % (manifest["org"], " (changed)" if state["changed"] else "")]
+        lines += ["  " + label for label in labels]
+        lines.append('Analysis uses exactly these labels, plus "%s" for work that fits none.' % OTHER)
+    else:
+        lines = ["%s defines no shared work types%s. Each person's analysis starts from the starter list in "
+                 "modes/analyze.md." % (manifest["org"], " (cleared)" if state["changed"] else "")]
     output.emit(args, result, lines)
     return 0
 
@@ -311,5 +384,10 @@ def register(sub):
                                "turn on their own `config set --share-projects on`")
     output.add_json_flag(p_policy)
     p_policy.set_defaults(func=policy)
+    p_types = inner.add_parser("work-types", help="show or set the work-type labels everyone in the vault uses")
+    p_types.add_argument("--set", metavar="A,B,C",
+                         help='comma-separated labels; "" clears the list. "Other" is always allowed beside them')
+    output.add_json_flag(p_types)
+    p_types.set_defaults(func=work_types)
     output.add_json_flag(parser)
     parser.set_defaults(func=status)

@@ -41,14 +41,22 @@ scripts/
                         run.py (threads, coverage, inventory), batches.py (analysis input).
   episodes.py  summary.py  stats.py       Phase 3: numbers for episodes, the period summary, the private report.
   share.py  validate.py                   Phase 4: the shareable copy and the privacy gate.
+  publish.py  shareview.py                The one publish function (it takes the kind of consent), and what
+                                          `share show` prints, including what changed since the last publish.
   reader.py  query.py  report.py  memory.py  trends.py    Phase 5: the reader cache and everything read from it.
-  schedule.py  dashboard.py               Phase 6: the weekly collect and the reader's static dashboard.
-                                          (`update` lives in commands/update.py.)
+  schedule.py  dashboard.py               Phase 6: the scheduled entry (weekly collect, or the hourly tick) and
+                                          the reader's static dashboard. (`update` lives in commands/update.py.)
+  auto.py  headless.py                    Phase 7: the automatic tick, its state, log and notices; the adapters
+                                          that run a coding agent unattended.
+  hooks/                                  One module per harness with a user-level lifecycle hook, behind the
+                                          small interface in hooks/base.py (present, install, remove, status).
   commands/             One file per CLI command group.
 schemas/*.json          One JSON Schema per record kind.
 tests/test_*.py         unittest. Run: python3 -m unittest discover -s tests -t . -v   (or: make test)
 tests/test_e2e.py       The whole pipeline through the CLI, as several simulated users.
 tests/test_layers.py    The data contract as tests (see DATA_CONTRACT.md, Enforcement).
+tests/test_auto.py      Automatic mode against a git vault, with a stub coding agent on PATH and fake HOMEs.
+tests/test_hooks.py     Every harness hook module: install, status, remove, in a fake HOME.
 tests/fixtures/         Generators for synthetic data. Never real data.
 templates/              dashboard.html (the page `dashboard build` fills) and report.md (the report mode's outline).
 .agents/skills/agentscan/SKILL.md     The router skill.
@@ -76,7 +84,9 @@ Which commands return what beyond 0 and 1-for-a-handled-failure:
 | --- | --- | --- |
 | `validate` | Nothing under `local/shared/`. | Findings. The findings document is still printed to stdout. |
 | `share publish` | No `--yes`; nothing built; no reader covers the person (git vault, or a path vault that has readers). | The readers list is not the pinned one; the privacy gate has findings. |
-| `report save` | `report.json` or `report.md` missing or not JSON; not a folder. | `report.json` fails its schema or has no usable `period_end`; `report.md` is empty; `team.md` names a person; readers list not the pinned one. |
+| `report save` | `report.json` or `report.md` missing or not JSON; not a folder. | `report.json` fails its schema or has no usable `period_end`; `report.md` is empty; `team.md` names a person; `--team-md` with fewer than four people published in the period and no `--allow-small-team`; readers list not the pinned one. |
+| `auto enable` | `--share on` without an identity, a vault, a confirmed readers list or a reader who covers the person; an unknown `--harness`. | Never. |
+| `auto tick`, `auto run`, `auto notice` | Never for something a step can record: a failed or blocked step is in the result document, the state file and the log, and the exit code is 0. | Never. A stopped publish is a notice, not an exit code, because nobody is there to read one. |
 | `memory add`, `memory forget` | Unknown id; missing subject; the reader key cannot open the facts file. | The fact fails its schema (an empty fact); readers list not the pinned one. |
 | `trends add`, `trends set-status` | Unknown id; `--data` is not a JSON object; the key cannot open the file. | The trend fails its schema (confidence outside 0..1, a bad date); readers list not the pinned one. |
 | `episodes build` | The analysis file has problems. Nothing is written; with `--json` the document listing `problems` is still printed. | Never. |
@@ -85,7 +95,7 @@ Which commands return what beyond 0 and 1-for-a-handled-failure:
 | `schedule run` | The collect raised. The failure is recorded in `local/schedule.json` and the document is still printed. | Never. |
 | everything else | Handled failures only. | Never. |
 
-A group command with no sub-command (`episodes`, `summary`, `share`, `dashboard`) prints its help and exits 0. `config`, `vault`, `readers`, `report`, `memory`, `trends`, `schedule` and `update` with no sub-command run their read-only default (`show`, `status`, `list`, `list`, `list`, `list`, `status`, `check`).
+A group command with no sub-command (`episodes`, `summary`, `share`, `dashboard`) prints its help and exits 0. `config`, `vault`, `readers`, `report`, `memory`, `trends`, `schedule`, `auto` and `update` with no sub-command run their read-only default (`show`, `status`, `list`, `list`, `list`, `list`, `status`, `status`, `check`).
 
 ### Commands
 
@@ -97,18 +107,19 @@ Everyone:
 | `config set [--email E] [--name N] [--role R] [--team T ...] [--share-projects on\|off]` | Identity and preferences. `--team` replaces the list and may be repeated or comma-separated. The email cannot change once a vault is configured. |
 | `vault init --type path\|git --url URL [--org NAME]` | Create the manifest and readers file if absent (`--org` required then), add self to the roster, record the vault in config. For git also write `.github/CODEOWNERS` and `.gitattributes`. Pins the readers list only when it is empty; with existing readers the pin is cleared and the user confirms through `readers confirm`. |
 | `vault join --type path\|git --url URL` | Record an existing vault in config, add self to the roster, pin the current readers list. Output includes `readers_who_can_read_you`. |
-| `vault status` | `policy`, roster, readers, `published` (person, last_published, periods), `not_published` (every roster member with no status file, readers included), `pin_matches`. |
+| `vault status` | `policy`, `work_types` (the vault's shared labels, [] when none), roster, readers, `published` (person, last_published, periods), `not_published` (every roster member with no status file, readers included), `pin_matches`. |
+| `vault work-types [--set "A,B,C"]` | With no flag, show the work-type labels the vault asks everyone to use. With `--set`, replace the list (`policy.work_types` in the manifest), audit, commit; `--set ""` clears it; setting what is already there writes nothing. At most 20 labels of at most 60 characters, no repeats; "Other" is always allowed beside them and is not stored. Output: `org`, `work_types`, `other`, `changed`, `written`. A change needs an identity. |
 | `vault policy [--share-projects on\|off]` | With no flag, show the vault's policy. With the flag, set `policy.share_projects` in the manifest, audit, commit; setting it to what it already is writes nothing. Output: `org`, `policy`, `changed`, `written`, `your_share_projects` (this person's own `share.projects`), `projects_shared` (true only when both are on). A change needs an identity. |
 | `doctor` | Checks `python`, `config`, `binary:age`, `binary:age-keygen`, `binary:git`, `identity`, `reader-key`, `vault`, `readers-pin`, `layers`; each `ok`, `warn` or `fail`. |
 | `collect [--days N] [--sources a,b] [--list-sources]` | Run the collector into `local/` (default 30 days, all sources). `--list-sources` prints the source ids and whether each store is on this machine. |
-| `batches [--since Nd]` | (Re)write `local/batches/NNN.json` from the human threads, optionally only those active in the last N days. |
+| `batches [--since Nd]` | (Re)write `local/batches/NNN.json` from the human threads, optionally only those active in the last N days. Output also carries `work_types` (the vault's shared labels, read from the copy of the vault on this machine) and `work_types_from` (`vault` or `starter-list`). |
 | `episodes build [--since Nd]` | Check `local/analysis/episodes.jsonl` and merge it with the threads into `local/episodes.jsonl`. Reports `unanalyzed` and `partial` sessions; `--since` limits those two lists to recently active threads (match `batches --since`). |
 | `summary build --period YYYY-MM` | Write `local/summaries/{period}.json`. |
 | `stats --period YYYY-MM` | Print `{period, person, summary, detail}`: the numbers the `me` report uses. Writes nothing. |
 | `share build [--period YYYY-MM]` | Write the shareable plaintext to `local/shared/`. Output: `files`, `removed`, `episodes`, `sensitive_held_back`, `projects_shared`, `periods`, `summary_periods`, `episode_months`. |
 | `validate` | Schema and privacy gate over `local/shared/`. Output: `ok`, `files_checked`, `findings`. |
-| `share show [--period YYYY-MM]` | Print exactly what would be shared (the one place objectives are printed) and which readers can open it. |
-| `share publish --yes` | Check the pin, run the gate, encrypt, write to the vault, commit, audit. Output: `written`, `removed`, `files_written`, `files_removed`, `reencrypted_all`, `encrypted`, `committed`, `periods`, `last_published`, `readers`. |
+| `share show [--period YYYY-MM] [--since-last-publish]` | The consent screen: what would be shared and which readers can open it. See "What `share show` prints" below. `--since-last-publish` prints only what changed since the last publish and adds `changes` to the JSON. |
+| `share publish --yes` | Check the pin, run the gate, encrypt, write to the vault, commit, audit. Output: `written`, `removed`, `files_written`, `files_removed`, `reencrypted_all`, `encrypted`, `committed`, `periods`, `last_published`, `readers`, `consent` (`interactive`). |
 | `readers keygen` | Create `keys/reader.key` if absent, print the public key. Never overwrites. |
 | `readers add --name N --email E --key age1... --scope all\|team1,team2` | Add or replace (by email) a reader in `readers.json`; audit, commit. |
 | `readers remove --email E` | Remove a reader; audit, commit. |
@@ -122,7 +133,7 @@ Readers (all of these read `cache/reader/`, so `sync` comes first; `memory` and 
 | `sync` | Pull the vault, rebuild `cache/reader/` from what the key opens. Output: `counts` (`published`, `unreadable`, `missing`, `readers`), `people` (state `published`, `unreadable`, `missing` or `reader`), `shared`, `reader_key`, and a `note` when there is no key. |
 | `query people\|coverage\|episodes\|usage\|summaries\|augmentations\|habits` | JSON over the cache. `people` carries each person's `state` and `counts`; every other result carries `scope` (`published`, `unreadable`, `missing`, `readers`: lists of person slugs) and `filters`. |
 | `report inputs (--since Nd \| --period YYYY-MM) [--person P]... [--team T] [--recent N] [--top N]` | One document with every number the report mode uses: `period`, `coverage` (`published`, `missing`, `unreadable`, `readers`, `people`, `gaps`), `totals`, `usage`, `people`, `augmentations`, `habits`, `token_data`, `private`. |
-| `report save --dir DIR [--team-md]` | Validate `DIR/report.json`, fill `id`, `generated_at`, `generated_by`, encrypt it and `DIR/report.md`, store them, audit, commit. `--team-md` also stores `DIR/team.md` unencrypted and refuses it when it names a person. |
+| `report save --dir DIR [--team-md] [--allow-small-team]` | Validate `DIR/report.json`, fill `id`, `generated_at`, `generated_by`, encrypt it and `DIR/report.md`, store them, audit, commit. `--team-md` also stores `DIR/team.md` unencrypted. It refuses the file when it names a person, and is blocked when fewer than four people published data in the report's period (`coverage.published`), because counts over so few people identify them; `--allow-small-team` accepts that and is recorded in the audit line. Output includes `small_team_accepted`. |
 | `report list` / `report show ID` | Reports in the cache; one report as `{report, markdown, team_markdown}`. `report list` also gives `team_md_only`: reports this key cannot open whose unencrypted `team.md` was cached; `report show` returns those with `report` null and `markdown` empty. |
 | `memory add --subject-type org\|team\|person [--subject S] --fact TEXT [--source S]` | Append a fact (default source `chat`). |
 | `memory list [--subject-type T] [--subject S] [--all]` / `memory forget ID` | Current facts (`--all` includes forgotten ones); mark one forgotten. |
@@ -156,7 +167,23 @@ Scheduling, the dashboard and updating (see `modes/schedule.md`, `modes/dashboar
 | `update check` | Describe the tool's own checkout and compare it with `origin` after a fetch: `version`, `repo`, `branch`, `commit`, `clean`, `changed_files`, `untracked`, `remote`, `upstream`, `fetched`, `fetch_error`, `state`, `explain`, `behind`, `ahead`, `incoming`, `can_apply`. Offline or no remote is a state, not a failure. |
 | `update apply` | `git pull --ff-only` when the tree is clean and origin is ahead, then run `doctor`. It never merges, rebases or discards local changes: uncommitted changes, a diverged or detached checkout, no remote and an unreachable origin are handled failures. Already up to date still runs `doctor`. Output: `updated`, `repo`, `branch`, `from`, `to`, `commits`, `version_before`, `version_after`, `doctor`. |
 
-Every scheduling output carries `rule`: the schedule only collects, analysis happens when the person next runs the analyze mode, and nothing is published without their explicit yes. Scheduled sharing and scheduled reports do not exist (see `docs/PLAN.md`).
+Every scheduling output carries `rule`. For the weekly collect: the schedule only collects, analysis happens when the person next runs the analyze mode, and nothing is published without their explicit yes. For the hourly tick it says that automatic mode owns the entry. Scheduled reports do not exist (see `docs/PLAN.md`).
+
+There is one scheduled entry and it has two forms: the weekly collect (`schedule install`, `schedule.kind` = `weekly-collect`) and the hourly tick (`auto enable`, `auto-tick`: `auto tick --trigger schedule --quiet` at minute 7 of every hour, output appended to `local/auto.log`). Both use the same LaunchAgent label, and in a crontab each has its own marker comment and installing one replaces the other. `schedule install` is a handled failure while automatic mode is on. `schedule status` gives `schedule.kind` and, for the hourly tick, `schedule.minute` with `weekday`, `hour` and `days` null.
+
+Automatic mode (see `modes/auto.md`, and "Automatic mode" below for what a tick does):
+
+| Command | Does |
+| --- | --- |
+| `auto enable [--share on\|off] [--analyze on\|off] [--harness NAME] [--dry-run]` | Install a hook in every coding agent present that has one (see `docs/HOOKS.md`), make the scheduled entry the hourly tick, and record the choices and the time in config `auto`. Defaults: `--analyze on`, `--share off`; a flag left out keeps its value when automatic mode is already on. `--share on` is the standing consent to publish; it needs an identity, a vault, a readers list that matches the pin and a reader who covers the person. `--harness` names the adapter for the unattended analysis (`claude`, `codex`, `gemini`, `copilot`, `qwen`, `opencode`); without it the first one on PATH is used. `--dry-run` writes nothing. Output: `enabled`, `dry_run`, `share`, `analyze`, `harness`, `harness_used`, `harness_note`, `readers`, `changes` (per file: `harness`, `path`, `action` = `create`, `update`, `unchanged` or `refused`, `entries` = `[{event, command}]`, `backup`, `note`), `schedule` (as `schedule install`, with `kind`, `minute`, `changed`, `replaces_weekly_collect`, or `error`), `explain`, `consented_at`. |
+| `auto disable` | Remove our entries from every coding agent's config, remove the hourly entry (a weekly collect is left alone), set `auto.enabled`, `auto.share` and `auto.analyze` to false and clear `consented_at` and every notice. Output: `enabled`, `was_enabled`, `changes`, `schedule`, `note`. Nothing in the vault changes. |
+| `auto status` | Output: `enabled`, `share`, `analyze`, `consented_at`, `harness`, `harness_used`, `harness_note`, `settings`, `harnesses` (one row per tool the collector reads: `harness`, `label`, `state` = `hooked`, `present`, `present, no hook mechanism` or `absent`, `path`, `events`, `note`), `schedule` (`installed`, `mechanism`, `kind`), `tick_running` (another process holds the tick lock), `last_tick`, `last_collect`, `last_analysis`, `last_build`, `last_publish`, `last_published`, `analysis_waiting`, `notices`, `waiting_for`, `log`. No network. |
+| `auto tick [--detach] [--trigger NAME] [--quiet]` | Do whatever is due, at most once per `min_interval_minutes`. `--detach` starts the tick as a detached background process (new session, output to `local/auto.log`) and returns at once; hooks always use it. `--trigger` is recorded (`claude`, `codex`, ..., `schedule`, `manual`) and decides what a hook prints (`{}` for the harnesses whose hooks must print JSON, nothing otherwise). Output: `ran`, and when it did: `trigger`, `at`, `steps` (`collect`, `analyze`, `build`, `publish`, each with `status` = `ok`, `skipped`, `failed` or `blocked`, and `reason`), `notices`; when it did not: `reason`. |
+| `auto run [--trigger NAME] [--quiet]` | A tick now, ignoring the minimum interval. Everything else is as `auto tick`. |
+| `auto notice [--trigger NAME]` | Print at most one short line when automatic mode needs the person, or the one-time note that it was turned on; otherwise nothing. Session-start hooks run it. With a harness as trigger the line is wrapped the way that harness shows a message to the user (`{"systemMessage": ...}` for Claude Code, Codex, Gemini CLI and Qwen Code; `{"additionalContext": ...}` for Copilot CLI; `{}` for Cursor and Antigravity, which have no documented way to show one). |
+| `auto log [--lines N] [--publishes N]` | The last N lines of `local/auto.log` (default 40). `--publishes N` adds what each of the last N automatic publishes sent, in the form of `share show`. Output: `log`, `lines`, `publishes`. |
+
+`auto notice` and `auto tick --detach` are answered before the other command modules are imported when there is nothing to do, so a hook costs one Python start.
 
 The dashboard page makes no network request: styles, script and data are inline, a Content-Security-Policy meta tag forbids everything else, and the embedded JSON has `<`, `>`, `&`, U+2028 and U+2029 escaped. People are listed by person slug everywhere. The file holds decrypted episode text, so it is as sensitive as the reader cache; it sits inside that cache by default so the next `sync`, which rebuilds the cache, removes it.
 
@@ -179,6 +206,14 @@ local/reports/                        the person's private reports (Markdown), a
 local/shared/                         plaintext mirror of what is or will be in the vault under people/{person}/
 local/publish-state.json              what the last publish wrote: {version, vault, person, readers_fingerprint,
                                       last_published, files: {rel: sha256 of the plaintext}}
+local/published/                      plaintext copy of what the last publish sent (same layout as local/shared/, no status.json)
+local/auto.json                       automatic mode's state (see below)
+local/auto.log                        one line per step of every tick; counts, names and times
+local/auto.lock                       held (fcntl) while a tick runs
+local/auto-notice.json                {schema_version, notices: [{kind, since, message, detail, once}]}; absent when empty
+local/auto-analyze.json               the work order of the last unattended analysis: thread hashes and paths
+local/auto-publishes.jsonl            one line per automatic publish: {at, consent, files_written, files_removed,
+                                      reencrypted_all, periods, readers, changes}
 local/schedule.log                    stdout and stderr of every scheduled run (the launchd or cron entry appends to it)
 local/schedule.json                   {schema_version, last_run}: the last `schedule run`, whether it succeeded or failed
 local/pending.json                    written by `schedule run`, deleted by `schedule ack`: collected, not yet analyzed
@@ -194,6 +229,8 @@ cache/reader.building-{pid}/          where a sync builds the next cache before 
 
 `local/schedule.json`'s `last_run` is `{at, ok, days}` plus, on success, `sessions`, `human_sessions`, `automated_sessions`, `prompts`, `threads_written`, `secrets_redacted`, `sources` (source id to session count) and `notes`; on failure, `error`. `local/pending.json` holds the same counts with `schema_version`, `date` (local date of the latest run), `collected_at`, `days`, `captured_start`, `captured_end`, `sources`, `notes`, `first_collected_at` and `runs` (scheduled runs since the last `ack`). Neither file holds prompt text.
 
+`local/auto.json`: `{schema_version, last_tick: {at, trigger, finished, steps: {collect, analyze, build, publish: status}}, collect: {last_ok, last_coverage, last}, analysis: {last_ok, last, failures, retry_after, threads}, build: {last_ok, last}, publish: {last_ok, last, failures}, hooks: {created: [paths of config files an install created]}}`. Each `last` is that step's record from the latest tick: `at`, `status`, `reason` and counts. Notice kinds: `enabled` (shown once), `readers`, `gate` (`detail.rules` = rule name to count), `analysis`, `conflict`, `publish`. None of these files holds prompt text, the text a gate rule matched, or a reader's key. `local/auto-publishes.jsonl` does hold episode objectives and summaries: it is the person's own record of what was sent.
+
 `cache/reader/index.json`: `{schema_version, synced_at, vault: {type, url}, org, reader_key, readers_fingerprint, counts: {published, unreadable, missing, readers}, people: [{person, name, email, role, teams, state, periods, last_published, files}], shared: {reports, reports_unreadable, facts: "ok"|"absent"|"unreadable", trends, trends_unreadable}, note?}`.
 
 `config.json`:
@@ -204,8 +241,13 @@ cache/reader.building-{pid}/          where a sync builds the next cache before 
  "vault": {"type": "path", "url": "/abs/path"},
  "pinned_readers": "<sha256 or empty>",
  "share": {"projects": false},
+ "auto": {"enabled": false, "share": false, "analyze": false, "consented_at": "", "harness": "",
+          "min_interval_minutes": 60, "analyze_min_new_sessions": 3, "analyze_max_age_hours": 24,
+          "analyze_max_sessions": 25, "analyze_timeout_minutes": 20},
  "salt": "<32 hex, generated once>"}
 ```
+
+`auto` is written by `auto enable` and `auto disable` only. `share` true is the standing consent to publish; `consented_at` is when it (or the choice not to share) was last recorded. `harness` is the adapter the person chose for unattended analysis, "" for the first one found. The five numbers are defaults a person may change by hand: minutes between ticks, how many sessions must be waiting before an analysis starts, the age at which one waiting session is enough, the most sessions one run analyzes, and the hard timeout of a run.
 
 `person` everywhere is the slug of the identity email: lowercase, every character outside `[a-z0-9]` replaced by `-`, runs collapsed, trimmed (`Ann.Lee@x.com` -> `ann-lee-x-com`).
 
@@ -230,9 +272,11 @@ Every record has `"schema_version": 1`. Schemas live in `schemas/{name}.json` an
  "automated": false, "first_prompt_fingerprint": "<sha256>"}
 ```
 
-Work kinds: `edit:code|docs|config|data|other`, `bash`, `bash:test|build|commit|pr`, `read`, `skill`, `mcp`, `subagent`, `plan`, `todo`, `other`; a `sub:` prefix means a sub-agent did it. A thread is `automated` when its first prompt appears five or more times across the collected threads; automated threads are kept, counted in coverage and left out of batches and analysis.
+Work kinds: `edit:code|docs|config|data|other`, `bash`, `bash:test|build|commit|pr`, `read`, `skill`, `mcp`, `subagent`, `plan`, `todo`, `other`; a `sub:` prefix means a sub-agent did it. A thread is `automated` when its first prompt appears five or more times across the collected threads, or when its first prompt starts with `[agentscan:auto]`, the marker line of the prompt agentscan's own unattended analysis uses (`modes/auto-analyze.md`). Automated threads are kept, counted in coverage and left out of batches and analysis.
 
 **Coverage** (`coverage`): `{schema_version, person, source, captured_start, captured_end, sessions, automated_sessions, scanned_at}`. `source` is a thread source name (one collector source id can write several: `copilot` writes `copilot-cli`, `copilot-vscode`, `copilot-chat`).
+
+In the shared copy, `sessions` leaves out every session whose episodes are all sensitive: `share build` subtracts each such session from every window of its source that its time span (first episode `started` to last `ended`) touches, never going below `automated_sessions`. A count that included it would tell a reader which tool the held-back session was in. A session with at least one `ok` episode is visible and stays counted. The local `coverage.jsonl` keeps the collector's counts. An automatic tick records a scan window once a day, not once per tick (`collector.collect(..., record_coverage=False)` in between), so the file does not grow by a line per tool per hour.
 
 `collect` may run before an identity is set. The local `coverage.jsonl` and `inventory.json` then carry `"person": ""`; `share build` overwrites `person` with the configured slug in every coverage line, the inventory, every episode and every summary, so nothing shared depends on when the identity was set.
 
@@ -305,7 +349,7 @@ The local file `local/episodes.jsonl` holds the same shape for every episode inc
 
 **Status** (`status`, clear): `{schema_version, person, last_published, periods: ["2026-11"]}`. `periods` is every month that has shared episodes or a shared summary. A month with episodes and no summary yet is listed (the reader derives the same list from file names when a status file is absent); a month that only a scan window touches is not. Before the first publish the local copy carries `last_published: "1970-01-01T00:00:00Z"`.
 
-**Manifest** (`manifest`, `agentscan.json`, clear): `{schema_version, org, created, roster: [{email, name, role, teams: []}], policy: {share_projects: false}}`. `vault init` and `vault join` add the acting person to the roster, readers included. A roster member with nothing in the vault is `missing` to a reader, unless their email is in `readers.json`: then their state is `reader` (see Reader cache). `vault policy` is the only command that changes `policy`. The manifest cannot be protected the way `readers.json` can, because everyone who joins writes their roster entry to it: anyone who can push can change the policy. Each change is in the audit log, and each person's own `share.projects` stays the second switch.
+**Manifest** (`manifest`, `agentscan.json`, clear): `{schema_version, org, created, roster: [{email, name, role, teams: []}], policy: {share_projects: false, work_types?: ["Feature work", ...]}}`. `policy.work_types` is optional (a vault made before it existed has none) and lives under `policy` because every top-level key of a schema is required. When it is set, the analyze mode uses exactly those labels plus "Other"; `vault work-types` is the only command that changes it. `vault init` and `vault join` add the acting person to the roster, readers included. A roster member with nothing in the vault is `missing` to a reader, unless their email is in `readers.json`: then their state is `reader` (see Reader cache). `vault policy` is the only command that changes `policy`. The manifest cannot be protected the way `readers.json` can, because everyone who joins writes their roster entry to it: anyone who can push can change the policy. Each change is in the audit log, and each person's own `share.projects` stays the second switch.
 
 **Readers** (`readers`, `readers.json`, clear): `{schema_version, readers: [{name, email, key: "age1...", scope: "all" | ["team"]}]}`. Fingerprint = sha256 of `canonical_json(readers.json)`.
 
@@ -321,9 +365,10 @@ The local file `local/episodes.jsonl` holds the same shape for every episode inc
 | --- | --- | --- | --- |
 | `vault.init`, `vault.join` | `vault init`, `vault join` | org | `person` |
 | `vault.policy` | `vault policy --share-projects` (only when the value changed) | org | `share_projects` (the new value) |
+| `vault.work_types` | `vault work-types --set` (only when the list changed) | org | `work_types` (how many labels) |
 | `readers.add`, `readers.remove` | `readers add`, `readers remove` | reader email | `readers` (count) |
-| `share.publish` | `share publish` | person | `files`, `periods` |
-| `report.save` | `report save` | report id | `people` (count), `team_md` |
+| `share.publish` | `share publish`, and an automatic tick | person | `files`, `periods`, `consent` (`interactive` for `share publish --yes`, `standing` for a tick) |
+| `report.save` | `report save` | report id | `people` (count), `team_md`, and `small_team_accepted: true` when `--allow-small-team` was needed |
 | `memory.add`, `memory.forget` | `memory add`, `memory forget` | fact id | `subject_type`, `lines` |
 | `trend.add` | `trends add` | trend id | `category`, `confidence` |
 | `trend.status` | `trends set-status` | trend id | `category`, `status` |
@@ -373,8 +418,31 @@ The git backend shells out to `git`, keeps its clone in `cache/vault-{sha256(url
 - Clear files exist in exactly one case: a `path` vault whose readers list is empty. Files are then written unencrypted without the `.age` suffix (single-person local use). The same rule applies to reports, facts and trends. Writing one form of a file removes the other.
 - Recipients for reports, facts and trends: every reader with scope `all`, plus the author's own reader key. A team-scoped reader therefore cannot open facts or trends others wrote, and cannot rewrite them: the command stops with exit 1.
 - A publish rewrites whole files from `local/shared/`. It never appends to ciphertext. `memory` and `trends` likewise read, append a line and re-encrypt the whole file.
-- Before any write that encrypts (`share publish`, `report save`, `memory`, `trends`): compute the readers fingerprint; if it differs from `config.pinned_readers`, exit 2 and print the confirmed and the current reader lists. `readers confirm` updates the pin. No readers and nothing pinned counts as a match.
+- Before any write that encrypts (`share publish`, an automatic tick's publish, `report save`, `memory`, `trends`): compute the readers fingerprint; if it differs from `config.pinned_readers`, exit 2 and print the confirmed and the current reader lists. `readers confirm` updates the pin. No readers and nothing pinned counts as a match.
 - When the fingerprint changed since the last publish, the next publish re-encrypts every file in `local/shared/`, not only what changed (`reencrypted_all`).
+
+## Publishing and consent
+
+`scripts/publish.py` holds the one function that writes a person's files to a vault, `publish(consent)`. `consent` is `interactive` (`share publish --yes`: the person read `share show` and said yes) or `standing` (an automatic tick). `standing` raises `ConsentRefused` (a `Blocked`) unless config has `auto.enabled` and `auto.share` both true. After that the two are the same code: sync, readers pin (`ReadersChanged`), privacy gate (`GateFindings`, carrying the findings), recipients, write what changed, status, audit line with `consent`, commit, then the local state and a plaintext copy of what was sent under `local/published/`.
+
+### What `share show` prints
+
+For a person, in this order: who can read it (each reader with what they read, and what everyone with vault access can see); what stays on the machine (the count of sensitive episodes held back, and for project and ticket names which of the two switches is off); totals; the episodes grouped by month and then by work type, two lines each (objective with date, activity, tool and compact numbers, then the summary); each month's summary including the narrative text; the scan windows as one line per tool with the range of dates; the inventory names. The JSON document keeps every key it had (`person`, `period`, `episodes`, `coverage`, `summaries`, `inventory`, `sensitive_held_back`, `projects_shared`, `readers`, `pin_matches`, `vault`, `files`) and adds `projects` (`shared`, `your_setting`, `vault_policy`), `totals` and `automatic_sharing`.
+
+`--since-last-publish` compares `local/shared/` with `local/published/` and adds `changes`: `last_published`, `never_published`, `nothing`, `files`, `episodes` (`new` and `changed` as brief episode records, `removed` as ids), `summaries` (periods), `scan_windows` (counts), `inventory_changed`, `compared_by_hash_only` (files published before the copy existed: when one differs, its records all count as new).
+
+## Automatic mode
+
+`auto tick` (`scripts/auto.py`). Returns at once when `auto.enabled` is false, when it runs inside its own unattended analysis (`AGENTSCAN_AUTO_CHILD` is set), when another tick holds `local/auto.lock`, or when the last tick started less than `min_interval_minutes` ago. Otherwise, in order, each step recording its outcome in `local/auto.json` and a line in `local/auto.log`:
+
+1. **collect.** Every source, over a window that reaches back to the last successful collect plus a day (at least 2 days, at most 30; 30 the first time). When `auto.analyze` is off it also writes `local/pending.json`, so the session-start reminder still works.
+2. **analyze**, when `auto.analyze` is on. Skipped (status `skipped`, with the reason) when: no identity; the last attempt failed and its retry time has not come; the analysis file already has problems; no human session is unanalyzed or partly analyzed; one of those was active in the last 30 minutes; fewer than `analyze_min_new_sessions` are waiting and none is older than `analyze_max_age_hours`; or no adapter's CLI is on PATH. Otherwise it writes batches for the oldest `analyze_max_sessions` waiting sessions only and a work order (`local/auto-analyze.json`), then runs the harness (`scripts/headless.py`) with cwd at the repository, `AGENTSCAN_HOME` and `AGENTSCAN_AUTO_CHILD=1` in its environment, its output discarded, and a hard timeout after which the whole process group is killed. Afterwards the tick, not the agent, decides: episode lines with problems are discarded and the file restored; so is any run that changed a session outside the work order; a malformed narrative file is put back as it was. Success is at least one session of the work order fully analyzed. A failure counts (`failures`), sets `retry_after` (60 minutes, doubled each time, at most a day) and from the third in a row leaves an `analysis` notice.
+3. **build.** `episodes build`, `summary build` for the months of the sessions just analyzed and for any month without a summary, `share build`.
+4. **publish**, when `auto.share` is on and step 3 succeeded: `publish("standing")`. `ReadersChanged` and `GateFindings` end the step as `blocked` and leave a `readers` or `gate` notice; the gate notice carries rule names and counts only. A second vault conflict leaves a `conflict` notice at once, any other handled failure a `publish` notice from the third in a row. A publish that committed is appended to `local/auto-publishes.jsonl` and clears those notices.
+
+The unattended agent's prompt is the fixed text of `modes/auto-analyze.md` plus the path of the work order. Its first line is the marker that makes the collector set the agent's own session aside.
+
+Hooks (`scripts/hooks/`). `auto enable` installs, for each harness whose config folder exists, an entry that runs `auto notice --trigger NAME` at session start and `auto tick --detach --trigger NAME` at session end (or the closest event). The command line is `[AGENTSCAN_HOME=...] <this interpreter> <absolute path>/scripts/agentscan.py auto ...`; the data root is written in only when `AGENTSCAN_HOME` was set. JSON config is parsed and rewritten with every other key kept in order; a file that is not plain JSON, or has something else where the entries go, is refused with the text to add by hand. Our entries are recognized by their command line, so nothing depends on an extra key, and removal takes out exactly those. A timestamped copy (`<file>.agentscan-backup-<time>`) is made before the first change to an existing file. Codex's `config.toml` is edited only as text and only by one block between two marker comments. `docs/HOOKS.md` has the per-harness detail and what was verified.
 
 ## Reader cache (`sync`)
 

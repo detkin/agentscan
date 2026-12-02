@@ -40,7 +40,28 @@ def build_parser():
     return parser
 
 
+def _hook_fast_path(argv):
+    """`auto notice` and `auto tick --detach` are what lifecycle hooks run, at every session start and
+    end of every coding agent. When there is nothing to do they answer here, before the other command
+    modules are even imported. Returns an exit code, or None to carry on with the full parser."""
+    if len(argv) < 2 or argv[0] != "auto" or argv[1] not in ("notice", "tick"):
+        return None
+    if argv[1] == "tick" and "--detach" not in argv:
+        return None
+    if any(flag in argv for flag in ("-h", "--help", "--json")):
+        return None
+    try:
+        from commands import auto as command  # noqa: PLC0415
+        return command.fast(argv[1], argv[2:])
+    except (UserError, Blocked):
+        return None
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    done = _hook_fast_path(argv)
+    if done is not None:
+        return done
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):

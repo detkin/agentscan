@@ -103,6 +103,12 @@ def manifest_policy(cfg, sync=False):
     return policy if isinstance(policy, dict) else {}
 
 
+def manifest_work_types(cfg, sync=False):
+    """The work-type labels the vault asks everyone to use, [] when it defines none (or there is no vault)."""
+    labels = manifest_policy(cfg, sync).get("work_types")
+    return [str(label) for label in labels] if isinstance(labels, list) else []
+
+
 def projects_shared(cfg, sync=False):
     """True only when the person turned project sharing on AND the vault's policy allows it."""
     if (cfg.get("share") or {}).get("projects") is not True:
@@ -143,13 +149,49 @@ def _episodes_by_month(person, keep_projects):
     return by_month, held
 
 
-def _coverage_by_month(person):
+def _hidden_sessions():
+    """[(source, started, ended)] of every session whose episodes are all sensitive.
+
+    Such a session must not show up anywhere in what is shared, the scan windows included: a
+    per-tool session count that is one higher than the sessions a reader can see would say which
+    tool the held-back session was in."""
+    threads = {}
+    for episode in jsonio.read_jsonl(paths.episodes_file()):
+        if not isinstance(episode, dict):
+            continue
+        row = threads.setdefault(str(episode.get("thread")), {"source": str(episode.get("source")), "ok": False,
+                                                              "started": "", "ended": ""})
+        if episode.get("sensitivity") == OK:
+            row["ok"] = True
+        started, ended = str(episode.get("started") or ""), str(episode.get("ended") or "")
+        row["started"] = min(row["started"] or started, started)
+        row["ended"] = max(row["ended"], ended)
+    return [(row["source"], row["started"], row["ended"]) for row in threads.values() if not row["ok"]]
+
+
+def _visible_sessions(row, hidden):
+    """A scan window's session count without the sessions that are sensitive throughout.
+
+    A hidden session is taken out of every window of its tool that its own time span touches. That can
+    take it out of a window it was not counted in (the count then understates), never the reverse."""
+    total, automated = row.get("sessions"), row.get("automated_sessions")
+    if not isinstance(total, int) or isinstance(total, bool):
+        return total
+    start, end = str(row.get("captured_start")), str(row.get("captured_end"))
+    gone = sum(1 for source, started, ended in hidden
+               if source == str(row.get("source")) and started <= end and ended >= start)
+    floor = automated if isinstance(automated, int) and not isinstance(automated, bool) else 0
+    return max(total - gone, floor, 0) if gone else total
+
+
+def _coverage_by_month(person, hidden=()):
     """{month: [coverage lines]}; one line per (source, window), the most recently scanned one."""
     latest = {}
     for number, line in enumerate(jsonio.read_jsonl(paths.coverage_file()), 1):
         month = _month(line, "captured_end", "local/coverage.jsonl", number)
         row = dict(line)
         row["person"] = person
+        row["sessions"] = _visible_sessions(row, hidden)
         key = (month, str(row.get("source")), str(row.get("captured_start")), str(row.get("captured_end")))
         if key not in latest or str(row.get("scanned_at")) >= str(latest[key].get("scanned_at")):
             latest[key] = row
@@ -261,7 +303,7 @@ def build(period=None):
             raise UserError("--period takes a month as YYYY-MM, got: %s" % period)
     keep_projects = projects_shared(cfg, sync=True)
     episodes, held = _episodes_by_month(person, keep_projects)
-    coverage = _coverage_by_month(person)
+    coverage = _coverage_by_month(person, _hidden_sessions())
     summary_periods = _local_summary_periods()
     files, removed = {}, []
 

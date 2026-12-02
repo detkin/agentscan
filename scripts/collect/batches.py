@@ -80,10 +80,13 @@ def pack(items):
     return batches
 
 
-def write_batches(since=None):
+def write_batches(since=None, only=None):
     """(Re)write local/batches/NNN.json from the human threads active at or after `since`
-    (an aware datetime; None means every thread). Returns counts, no prompt text."""
+    (an aware datetime; None means every thread). `only`, a collection of thread hashes, limits
+    the batches to those threads. Returns counts, no prompt text."""
     threads = load_threads(since=since, include_automated=False)
+    if only is not None:
+        threads = [t for t in threads if t.get("thread") in only]
     items = [w for t in threads for w in windows(t)]
     batches = pack(items)
     bdir = paths.batches_dir()

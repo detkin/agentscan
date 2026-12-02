@@ -118,7 +118,8 @@ class SharePublishGitTest(support.ShareCase):
         for needle in (b"CSV export", b"Private matter", b"billing-api", b"native-session"):
             self.assertNotIn(needle, everything)
         events = [json.loads(line) for line in self.blob(self.audit_file()).decode("utf-8").splitlines()]
-        self.assertEqual(events[-1]["data"], {"files": 7, "periods": ["2026-10", "2026-11"]})
+        self.assertEqual(events[-1]["data"], {"files": 7, "periods": ["2026-10", "2026-11"],
+                                              "consent": "interactive"})
         self.assertEqual((events[-1]["event"], events[-1]["actor"], events[-1]["target"]),
                          ("share.publish", "bo.kim@example.com", BO))
         published = self.run_json("vault", "status", home=self.home_r)["published"]
