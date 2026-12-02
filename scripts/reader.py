@@ -22,7 +22,11 @@ from vault import layout, open_vault
 PUBLISHED = "published"
 UNREADABLE = "unreadable"
 MISSING = "missing"
-STATES = (PUBLISHED, UNREADABLE, MISSING)
+READER = "reader"
+STATES = (PUBLISHED, UNREADABLE, MISSING, READER)
+# The key each state is listed and counted under in `counts`, `scope` and report coverage.
+READERS = "readers"
+LIST_KEYS = ((PUBLISHED, PUBLISHED), (UNREADABLE, UNREADABLE), (MISSING, MISSING), (READER, READERS))
 
 INDEX = "index.json"
 NEEDS_KEY = ("no reader key on this machine: only unencrypted files were read. "
@@ -92,7 +96,13 @@ def _months_of(rels):
     return sorted(months)
 
 
-def _sync_person(vault, person, entry, key, root):
+def by_state(people):
+    """{list key: [person]} for people records, one list per state, each in the order given.
+    A state is listed under its own name, except `reader`, which is listed under `readers`."""
+    return dict((key, [p["person"] for p in people if p.get("state") == state]) for state, key in LIST_KEYS)
+
+
+def _sync_person(vault, person, entry, key, root, reader_slugs=()):
     record = {"person": person, "name": entry.get("name") or "", "email": entry.get("email") or "",
               "role": entry.get("role") or "", "teams": sorted(entry.get("teams") or []),
               "state": MISSING, "periods": [], "last_published": None, "files": 0}
@@ -108,6 +118,10 @@ def _sync_person(vault, person, entry, key, root):
         status, status_raw = None, None
     rels = _person_files(vault, person)
     if status is None and not rels:
+        # Nothing in the vault. Someone listed in readers.json is here to read, not to publish:
+        # they are a `reader`, not a publisher who is missing.
+        if person in reader_slugs:
+            record["state"] = READER
         return record
     if status is not None:
         record["last_published"] = status.get("last_published")
@@ -199,6 +213,9 @@ def sync():
     if key and not shutil.which("age"):
         raise UserError("the `age` binary is not installed; see https://github.com/FiloSottile/age")
     roster = roster_by_person(manifest)
+    readers_doc = readers.load(vault)
+    reader_slugs = set(paths.person_slug(r.get("email")) for r in readers_doc.get("readers") or [])
+    reader_slugs.discard("")
     persons = set(roster)
     persons.update(name for name in vault.list(layout.PEOPLE_DIR) if _SLUG.match(name))
 
@@ -211,14 +228,14 @@ def sync():
     except OSError:
         pass
     try:
-        people = [_sync_person(vault, person, roster.get(person) or {}, key, building)
+        people = [_sync_person(vault, person, roster.get(person) or {}, key, building, reader_slugs)
                   for person in sorted(persons)]
         shared = _sync_shared(vault, key, building)
-        counts = dict((state, sum(1 for p in people if p["state"] == state)) for state in STATES)
+        counts = dict((name, len(listed)) for name, listed in by_state(people).items())
         index = {"schema_version": 1, "synced_at": jsonio.now_iso(),
                  "vault": {"type": vault.kind, "url": (cfg.get("vault") or {}).get("url")},
                  "org": manifest.get("org"), "reader_key": bool(key),
-                 "readers_fingerprint": readers.fingerprint(readers.load(vault)),
+                 "readers_fingerprint": readers.fingerprint(readers_doc),
                  "counts": counts, "people": people, "shared": shared}
         if not key:
             index["note"] = NEEDS_KEY

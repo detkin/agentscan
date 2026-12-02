@@ -203,7 +203,7 @@ def check_file(rel, sharing_on, sensitive, known=None):
     except UnicodeDecodeError:
         add(1, SCHEMA, "not UTF-8 text")
         return findings
-    lines = text.splitlines()
+    lines = text.split("\n")  # not splitlines(): see jsonio.loads_jsonl
     if rel.endswith(".jsonl"):
         records = []
         for number, line in enumerate(lines, 1):

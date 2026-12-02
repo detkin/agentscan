@@ -7,6 +7,7 @@ from tests.helpers import TempHomeCase
 from tests.vault_support import EXAMPLES, as_home, bare_repo, needs_age, needs_git, remote_files, remote_git
 
 import agentscan
+import audit
 import config
 import agecrypt
 import jsonio
@@ -149,6 +150,61 @@ class PathVaultCliTest(CliCase):
         self.assertEqual(status["published"][0]["periods"], ["2026-11"])
         self.assertEqual(status["not_published"], [])
         self.assertTrue(self.run_json("doctor")["ok"])
+
+    def test_policy_show_and_set(self):
+        url = os.path.join(self.tmp, "vault")
+        self.set_identity(None, "ann.lee@example.com", "Ann Lee", "platform")
+        code, _, err = self.cli("vault", "policy")
+        self.assertEqual(code, 1)                                   # no vault configured yet
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.run_json("vault", "init", "--type", "path", "--url", url, "--org", "Example Org")
+        manifest_path = os.path.join(url, "agentscan.json")
+        before = jsonio.read_json(manifest_path)
+        month = jsonio.now_iso()[:7]
+
+        shown = self.run_json("vault", "policy")
+        self.assertEqual(shown, {"org": "Example Org", "policy": {"share_projects": False}, "changed": False,
+                                 "written": [], "your_share_projects": False, "projects_shared": False})
+        self.assertEqual(jsonio.read_json(manifest_path), before)
+        self.assertEqual(self.run_json("vault", "policy", "--share-projects", "off")["changed"], False)
+        self.assertEqual([e["event"] for e in audit.read(open_vault(config.load()), month)], ["vault.init"])
+
+        turned_on = self.run_json("vault", "policy", "--share-projects", "on")
+        self.assertEqual((turned_on["policy"], turned_on["changed"], turned_on["projects_shared"]),
+                         ({"share_projects": True}, True, False))
+        self.assertEqual(turned_on["written"], ["agentscan.json", layout.audit(month)])
+        after = schema.check(jsonio.read_json(manifest_path), "manifest")
+        self.assertEqual(after, dict(before, policy={"share_projects": True}))      # nothing else changed
+        events = audit.read(open_vault(config.load()), month)
+        for event in events:
+            schema.check(event, "audit")
+        self.assertEqual([(e["event"], e["target"], e["actor"], e["data"]) for e in events[1:]],
+                         [("vault.policy", "Example Org", "ann.lee@example.com", {"share_projects": True})])
+        self.assertEqual(self.run_json("vault", "status")["policy"], {"share_projects": True})
+
+        # Setting it to what it already is writes nothing and adds no audit line.
+        again = self.run_json("vault", "policy", "--share-projects", "ON")
+        self.assertEqual((again["changed"], again["written"]), (False, []))
+        self.assertEqual(len(audit.read(open_vault(config.load()), month)), 2)
+
+        # The person's own switch is the other half.
+        self.run_json("config", "set", "--share-projects", "on")
+        both = self.run_json("vault", "policy")
+        self.assertEqual((both["your_share_projects"], both["projects_shared"]), (True, True))
+        code, out, _ = self.cli("vault", "policy")
+        self.assertEqual(code, 0)
+        self.assertIn("share project and ticket names: on", out)
+        self.assertIn("both must be on", out)
+        turned_off = self.run_json("vault", "policy", "--share-projects", "off")
+        self.assertEqual((turned_off["policy"], turned_off["changed"], turned_off["projects_shared"]),
+                         ({"share_projects": False}, True, False))
+        self.assertEqual([e["data"] for e in audit.read(open_vault(config.load()), month)[1:]],
+                         [{"share_projects": True}, {"share_projects": False}])
+
+        code, out, err = self.cli("vault", "policy", "--share-projects", "maybe", "--json")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("on or off", err)
+        self.assertEqual(jsonio.read_json(manifest_path)["policy"], {"share_projects": False})
 
     def test_join_needs_an_initialized_vault(self):
         self.set_identity(None, "ann.lee@example.com", "Ann Lee")
@@ -364,6 +420,32 @@ class GitVaultCliTest(CliCase):
         roster = self.run_json("vault", "status", home=self.home_r)["roster"]
         self.assertEqual([r["email"] for r in roster],
                          ["bo.kim@example.com", "cy.ng@example.com", "rae@example.com"])
+
+    def test_policy_change_is_one_commit_that_a_colleague_then_sees(self):
+        self.setup_reader_and_vault()
+        self.set_identity(self.home_b, "bo.kim@example.com", "Bo Kim", "platform")
+        self.run_json("vault", "join", *self.git_args(), home=self.home_b)
+        self.assertEqual(self.run_json("vault", "policy", home=self.home_b)["policy"], {"share_projects": False})
+        head = remote_git(self.remote, "rev-parse", "main").strip()
+        self.run_json("vault", "policy", home=self.home_r)                      # showing it commits nothing
+        self.assertEqual(remote_git(self.remote, "rev-parse", "main").strip(), head)
+
+        # Bo's clone is one commit behind when the owner changes the policy; his next read sees it.
+        changed = self.run_json("vault", "policy", "--share-projects", "on", home=self.home_r)
+        self.assertTrue(changed["changed"])
+        self.assertEqual(remote_git(self.remote, "rev-parse", "main~1").strip(), head)
+        names = remote_git(self.remote, "show", "--format=%s", "--name-only", "main").split()
+        self.assertEqual(remote_git(self.remote, "log", "-1", "--format=%s", "main").strip(),
+                         "chore: vault policy share_projects on")
+        self.assertEqual(sorted(n for n in names if "/" in n or n.endswith(".json")),
+                         [".agentscan/audit/%s.jsonl" % jsonio.now_iso()[:7], "agentscan.json"])
+        manifest = json.loads(remote_git(self.remote, "show", "main:agentscan.json"))
+        self.assertEqual(manifest["policy"], {"share_projects": True})
+        self.assertEqual(len(manifest["roster"]), 2)
+        seen = self.run_json("vault", "policy", home=self.home_b)
+        self.assertEqual((seen["policy"], seen["projects_shared"]), ({"share_projects": True}, False))
+        self.run_json("config", "set", "--share-projects", "on", home=self.home_b)
+        self.assertTrue(self.run_json("vault", "policy", home=self.home_b)["projects_shared"])
 
 
 if __name__ == "__main__":

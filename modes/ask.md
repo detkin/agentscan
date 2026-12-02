@@ -30,12 +30,12 @@ Useful details:
 
 - `query usage` returns `totals` and `groups`, each with episodes, sessions, tool_calls, tokens, active_minutes and people. `--by team` counts a person on two teams in both.
 - `query episodes` returns the most recent 200 by default, newest first, with `total` and `truncated`. Narrow with filters before raising `--limit`. `--fields objective,summary,started,person` keeps the output small.
-- Every query returns `scope`: `published` (who the numbers cover), `unreadable` and `missing`.
+- Every query returns `scope`: `published` (who the numbers cover), `unreadable`, `missing`, and `readers` (people in the readers list who publish nothing). `query people` gives each person's `state`: `published`, `unreadable`, `missing` or `reader`.
 
 ## Answer
 
 - Lead with the answer, then the numbers behind it, each with its period and filter ("7 episodes in November across 3 people, from `query usage --period 2026-11`").
-- Say what the numbers do not cover: anyone in `scope.unreadable` or `scope.missing`, sources without token data, a short window.
+- Say what the numbers do not cover: anyone in `scope.unreadable` or `scope.missing`, sources without token data, a short window. `scope.readers` is not a gap: those people read and do not publish, so do not list them as missing or count them among the people expected to publish.
 - Thin data: when an answer rests on a handful of episodes or one person, say so and do not generalize.
 - Describe, do not grade. If the question asks for a ranking of people ("who is the best", "who uses it least"), say that agentscan does not rank people, and offer what it can do: per-person description, adoption counts, or practices worth spreading (`modes/compare.md`).
 - Per-person numbers are fine as description. List people in the order the output gives.
@@ -47,9 +47,10 @@ Useful details:
 - When the user states something durable ("the platform team ships on Thursdays", "Ann moved to the web team in November") or corrects your reading, offer to remember it. On a yes:
 
 ```bash
-python3 scripts/agentscan.py memory add --subject-type org|team|person --subject S --fact "TEXT" --source chat --json
+python3 scripts/agentscan.py memory add --subject-type team --subject S --fact "TEXT" --source chat --json
 ```
 
+  - `--subject-type` is `org`, `team` or `person`.
   - `--subject` is the team name, or the person's email or folder name; leave it out for `org`.
   - Write the fact as one plain sentence. No prompt text, no secrets, nothing sensitive about a person (health, money, job search, performance judgments). If unsure, do not store it.
   - `--source` says where it came from: `chat`, or `report ID`.

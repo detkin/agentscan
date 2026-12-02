@@ -13,6 +13,7 @@
    "enum": [
     "vault.init",
     "vault.join",
+    "vault.policy",
     "readers.add",
     "readers.remove",
     "share.publish",

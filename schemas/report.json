@@ -19,6 +19,13 @@
      },
      "type": "array"
     },
+    "readers": {
+     "items": {
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+     },
+     "type": "array"
+    },
     "unreadable": {
      "items": {
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",

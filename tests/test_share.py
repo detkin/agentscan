@@ -85,6 +85,42 @@ def tree(root):
     return found
 
 
+SEPARATORS = "a\u2028b\u2029c\x0cd\x85e\x1cf\x1dg\x1eh\x0bi\rj\nk"
+
+
+class JsonlSeparatorsTest(TempHomeCase):
+    """A JSONL record is one "\\n"-terminated line, whatever other separators its strings hold."""
+
+    ROWS = [{"id": 1, "text": SEPARATORS, SEPARATORS: ["\u2028", "\u2029", "\x0c", "\x85"]},
+            {"id": 2, "text": "plain"}]
+
+    def test_dumps_and_loads_round_trip(self):
+        text = jsonio.dumps_jsonl(self.ROWS)
+        # The premise: these three are written raw, and splitlines() would cut the record at each.
+        for raw in ("\u2028", "\u2029", "\x85"):
+            self.assertIn(raw, text)
+        for escaped in ("\x0c", "\r", "\x1c"):
+            self.assertNotIn(escaped, text)
+        self.assertEqual(text.count("\n"), 2)
+        self.assertGreater(len(text.splitlines()), 2)
+        self.assertEqual(jsonio.loads_jsonl(text), self.ROWS)
+        self.assertEqual(jsonio.loads_jsonl(text.replace("\n", "\r\n") + "\n  \n"), self.ROWS)
+        self.assertEqual(jsonio.loads_jsonl(""), [])
+
+    def test_write_read_and_append_round_trip(self):
+        path = os.path.join(self.tmp, "nested", "rows.jsonl")
+        jsonio.write_jsonl(path, self.ROWS)
+        self.assertEqual(jsonio.read_jsonl(path), self.ROWS)
+        extra = {"id": 3, "text": "x\u2028y\u2029z\x0c\x85"}
+        jsonio.append_jsonl(path, extra)
+        self.assertEqual(jsonio.read_jsonl(path), self.ROWS + [extra])
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read().count(b"\n"), 3)
+        fresh = os.path.join(self.tmp, "fresh", "rows.jsonl")
+        jsonio.append_jsonl(fresh, extra)
+        self.assertEqual(jsonio.read_jsonl(fresh), [extra])
+
+
 class ShareCase(TempHomeCase):
     def run_json(self, *argv, **kwargs):
         code, out, err = self.cli(*(argv + ("--json",)), **kwargs)
@@ -443,6 +479,68 @@ class SharePublishPathTest(ShareCase):
             with self.assertRaises(agecrypt.CryptError):
                 agecrypt.decrypt(vault_tree[name], other_key)
         self.assertFalse(self.run_json("share", "publish", "--yes")["committed"])
+
+    def test_project_names_reach_the_vault_only_when_both_switches_are_on(self):
+        # Through the commands only: the vault's policy (`vault policy`) and the person's own switch
+        # (`config set`). Each combination is built, checked by the gate, published and read from the vault.
+        def published_projects():
+            self.run_json("share", "build")
+            self.assertEqual(self.run_json("validate")["findings"], [])
+            self.run_json("share", "publish", "--yes")
+            names = set()
+            folder = os.path.join(self.vault_dir, "people", PERSON, "episodes")
+            for name in sorted(os.listdir(folder)):
+                names |= set((row["project"], row["ticket"]) for row in jsonio.read_jsonl(os.path.join(folder, name)))
+            raw = b"".join(tree(os.path.join(self.vault_dir, "people")).values())
+            self.assertEqual(b"billing-api" in raw, names != {("", "")})
+            self.assertEqual(b"ENG-12" in raw, names != {("", "")})
+            return names
+
+        self.assertEqual(published_projects(), {("", "")})                          # both off
+        self.run_json("vault", "policy", "--share-projects", "on")
+        self.assertFalse(self.run_json("share", "build")["projects_shared"])
+        self.assertEqual(published_projects(), {("", "")})                          # policy on, person off
+        self.run_json("vault", "policy", "--share-projects", "off")
+        self.run_json("config", "set", "--share-projects", "on")
+        self.assertEqual(published_projects(), {("", "")})                          # person on, policy off
+        self.run_json("vault", "policy", "--share-projects", "on")
+        self.assertTrue(self.run_json("share", "build")["projects_shared"])
+        self.assertEqual(published_projects(), {("billing-api", "ENG-12")})         # both on
+        # Turning either one off takes the names out of the vault again at the next publish.
+        self.run_json("vault", "policy", "--share-projects", "off")
+        self.assertEqual(published_projects(), {("", "")})
+        self.run_json("vault", "policy", "--share-projects", "on")
+        self.assertEqual(published_projects(), {("billing-api", "ENG-12")})
+        self.run_json("config", "set", "--share-projects", "off")
+        self.assertEqual(published_projects(), {("", "")})
+
+    @needs_age
+    def test_line_separators_inside_a_string_survive_publish_sync_and_query(self):
+        # U+2028, U+2029 and U+0085 are written raw by json.dumps(ensure_ascii=False) and are line
+        # boundaries to str.splitlines(); form feed is escaped on the way out. None may split a record.
+        objective = "Line\u2028separator, paragraph\u2029separator, form\x0cfeed, next\x85line"
+        episodes = [episode(T1, 1, "2026-11-01T00:00:00Z", objective=objective, summary=SEPARATORS),
+                    episode(T3, 1, "2026-11-12T09:00:00Z", objective="Review the retry change")]
+        write_local(episodes=episodes, summaries=("2026-11",))
+        public = self.run_json("readers", "keygen")["public_key"]
+        self.run_json("readers", "add", "--name", "Ann Lee", "--email", EMAIL, "--key", public, "--scope", "all")
+        self.run_json("readers", "confirm")
+        built = self.run_json("share", "build")
+        self.assertEqual(built["episodes"], 2)
+        self.assertEqual([r["objective"] for r in shared("episodes/2026-11.jsonl")],
+                         [objective, "Review the retry change"])
+        self.assertEqual(self.run_json("validate")["findings"], [])
+        shown = self.run_json("share", "show")
+        self.assertEqual([e["objective"] for e in shown["episodes"]], [objective, "Review the retry change"])
+        published = self.run_json("share", "publish", "--yes")
+        self.assertTrue(published["committed"] and published["encrypted"])
+        synced = self.run_json("sync")
+        self.assertEqual([(p["person"], p["state"]) for p in synced["people"]], [(PERSON, "published")])
+        listed = self.run_json("query", "episodes")
+        self.assertEqual(listed["total"], 2)
+        found = dict((e["id"], e) for e in listed["episodes"])
+        self.assertEqual((found[T1 + ":1"]["objective"], found[T1 + ":1"]["summary"]), (objective, SEPARATORS))
+        self.assertEqual(self.run_json("query", "usage")["totals"]["episodes"], 2)
 
     @needs_age
     def test_readers_exist_but_none_covers_the_person(self):

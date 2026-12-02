@@ -38,18 +38,20 @@ cd agentscan
 python3 scripts/agentscan.py doctor
 ```
 
-**Claude Code.** Add the clone as a plugin, from inside Claude Code:
+**Claude Code.** Open Claude Code in the clone. The skill is there as `/agentscan <mode>` with nothing to install: `.claude/skills/agentscan` is a link to the router in `.agents/skills/agentscan`, and Claude Code picks up project skills from `.claude/skills/`. This is also the session to use for the `update` and `schedule` modes, which act on the clone itself.
+
+To have the skill in every project instead, add the clone as a plugin from inside Claude Code:
 
 ```text
 /plugin marketplace add /absolute/path/to/agentscan
 /plugin install agentscan@agentscan
 ```
 
-The skill is then available as `/agentscan:agentscan <mode>`. Claude Code copies an installed plugin into its own cache, so the `update` and `schedule` modes are better run from a session opened in the clone itself. Without the plugin, open Claude Code in the clone and ask it to run a mode, for example "run the agentscan setup mode"; `CLAUDE.md` points it at `AGENTS.md`.
+The skill is then `/agentscan:agentscan <mode>`. Claude Code copies an installed plugin into its own cache, so a plugin session runs that copy, not your clone.
 
 **Other agents** (Codex, Gemini CLI, Cursor, OpenCode and others). Open the agent in the clone. `AGENTS.md` is the entry point, and the router is `.agents/skills/agentscan/SKILL.md`. Agents that discover skills under `.agents/skills/` offer `agentscan` directly; with any other, ask it to follow that file with the mode you want.
 
-In the rest of this file, "run the `x` mode" means `/agentscan:agentscan x`, or asking your agent for it.
+In the rest of this file, "run the `x` mode" means `/agentscan x` in the clone (`/agentscan:agentscan x` with the plugin), or asking your agent for it.
 
 ## Five minutes, one person
 

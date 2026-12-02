@@ -378,9 +378,14 @@ class SchemaStrictnessTest(unittest.TestCase):
             key = path[2:]
             record = dict(EXAMPLES[name], **{key: {"anything": {"nested": [1, "two"]}}})
             self.assertEqual(schema.validate(record, schema.load(name)), [], (name, path))
-        # report.coverage is not free-form: three lists of people and nothing else.
+        # report.coverage is not free-form: three required lists of people, the optional `readers`
+        # list, and nothing else.
         report = dict(EXAMPLES["report"], coverage=dict(EXAMPLES["report"]["coverage"], gaps=[]))
         self.assertTrue(schema.validate(report, schema.load("report")))
+        report = dict(EXAMPLES["report"], coverage=dict(EXAMPLES["report"]["coverage"], readers=["rae-example-com"]))
+        self.assertEqual(schema.validate(report, schema.load("report")), [])
+        self.assertNotIn("readers", EXAMPLES["report"]["coverage"])      # absent stays valid (older reports)
+        self.assertEqual(schema.validate(EXAMPLES["report"], schema.load("report")), [])
 
 
 class TempDirSanityTest(unittest.TestCase):

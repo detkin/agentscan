@@ -125,6 +125,25 @@ class CronTest(ScheduleCase):
         self.assertIn("AGENTSCAN_HOME=" + self.data, doc["entry"])
         self.assertTrue(os.path.isdir(paths.local()))
 
+    def test_a_relative_home_is_written_absolute_and_one_inside_the_repository_is_refused(self):
+        previous = os.getcwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, previous)
+        os.environ["AGENTSCAN_HOME"] = os.path.join("data", "..", "data")
+        doc = self.json("schedule", "install", "--dry-run")
+        self.assertEqual(doc["agentscan_home"], paths.home())
+        self.assertTrue(os.path.isabs(doc["agentscan_home"]))
+        self.assertEqual(os.path.realpath(doc["agentscan_home"]), os.path.realpath(self.data))
+        self.assertNotIn("..", doc["agentscan_home"])
+        self.assertIn("AGENTSCAN_HOME=" + doc["agentscan_home"], doc["entry"])
+
+        os.environ["AGENTSCAN_HOME"] = os.path.join(paths.REPO, "tests", "not-a-data-root")
+        code, out, err = self.cli("schedule", "install", "--json")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("inside the agentscan repository", err)
+        self.assertEqual(self.os.crontab, OTHER_LINES)
+        self.assertFalse(os.path.exists(os.path.join(paths.REPO, "tests", "not-a-data-root")))
+
     def test_no_home_in_the_line_when_the_variable_is_unset(self):
         del os.environ["AGENTSCAN_HOME"]
         os.environ["HOME"] = self.fake_home

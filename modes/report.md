@@ -22,7 +22,7 @@ One JSON document holds everything:
 | Key | Holds |
 | --- | --- |
 | `period` | `start`, `end`, the `months` in the window |
-| `coverage` | `published`, `missing`, `unreadable`; `people`: per person the periods published, sources and covered windows; `gaps`, each `{person, kind, detail}` with kind `missing`, `unreadable`, `months_not_published` (nothing published for the month and no scan window reaching into it), `no_coverage_in_window` or `coverage_ends_before_period_end` |
+| `coverage` | `published`, `missing`, `unreadable`, `readers` (people in the readers list who publish nothing: they are here to read, and are never a gap); `people`: per person the periods published, sources and covered windows; `gaps`, each `{person, kind, detail}` with kind `missing`, `unreadable`, `months_not_published` (nothing published for the month and no scan window reaching into it), `no_coverage_in_window` or `coverage_ends_before_period_end` |
 | `totals` | episodes, sessions, tool_calls, tokens, active_minutes, people |
 | `usage` | `by_week`, `by_source`, `by_work_type`, `by_activity`, `by_team` (a person on two teams counts in both) |
 | `people` | per person: `totals`, `work_types`, `activities`, `sources`, `top_augmentations`, `habits` and `narrative` per period, `recent_episodes` (objective and summary), `private` |
@@ -39,7 +39,7 @@ Create a working folder under the data root, for example `~/.agentscan/local/rep
 
 Write `report.md` from `templates/report.md`, keeping its section order:
 
-1. **Coverage.** First, before any finding: who is included, who is `missing`, who is `unreadable`, and every entry in `coverage.gaps` in plain words. A reader of the report must know what the numbers do not cover before reading them.
+1. **Coverage.** First, before any finding: who is included, who is `missing`, who is `unreadable`, and every entry in `coverage.gaps` in plain words. A reader of the report must know what the numbers do not cover before reading them. People in `coverage.readers` are readers who publish nothing: name them once as readers if it helps ("Rae reads this vault and does not publish"), never as missing, and leave them out of every "N of M people published" count.
 2. **What the team worked on with AI.** From `usage.by_work_type`, `usage.by_week` and the episode objectives and summaries. Themes, not a list of episodes.
 3. **How work is distributed.** Across work types, activities, sources and teams, from `usage`.
 4. **Augmentations and their adoption.** From `augmentations`: "the review skill is used by 2 of 3 people". Counts by default.
@@ -54,13 +54,13 @@ Write `report.json` next to it:
 {"schema_version": 1, "title": "November 2026 team report", "focus": "",
  "period_start": "<period.start>", "period_end": "<period.end>",
  "people": ["<coverage.published>"],
- "coverage": {"published": [], "missing": [], "unreadable": []},
+ "coverage": {"published": [], "missing": [], "unreadable": [], "readers": []},
  "totals": {"<copied from inputs.totals>": 0},
  "sections": {"coverage": "...", "work": "...", "distribution": "...", "augmentations": "...",
               "habits": "...", "people": {"<person>": "..."}, "recommendations": [], "caveats": "..."}}
 ```
 
-- Copy `coverage` lists and `totals` from the inputs unchanged. Leave out `id`, `generated_at` and `generated_by`; `report save` fills them. The id becomes `{period_end date}-{slug of title}`.
+- Copy the four `coverage` lists and `totals` from the inputs unchanged (not `coverage.people` or `coverage.gaps`; `readers` may be left out, and reports saved before it existed do not have it). Leave out `id`, `generated_at` and `generated_by`; `report save` fills them. The id becomes `{period_end date}-{slug of title}`.
 - No other top-level keys are accepted. `sections` is free-form.
 
 ## Rules for the text

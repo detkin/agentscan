@@ -1,4 +1,4 @@
-"""vault init | join | status."""
+"""vault init | join | status | policy."""
 
 import json
 import os
@@ -235,6 +235,58 @@ def status(args):
     return 0
 
 
+def _on_off(value):
+    return "on" if value else "off"
+
+
+def policy(args):
+    """Show the vault's policy, or change `share_projects`. The policy is the vault owner's half of
+    project sharing; each person's own `config set --share-projects` is the other half."""
+    cfg = config.load()
+    wanted = None
+    if args.share_projects is not None:
+        value = args.share_projects.strip().lower()
+        if value not in ("on", "off"):
+            raise UserError("--share-projects takes on or off")
+        wanted = value == "on"
+    vault = open_vault(cfg)
+    state = {}
+
+    def step():
+        vault.sync()
+        manifest = load_manifest(vault)
+        if manifest is None:
+            raise UserError("the configured vault is not initialized; run: agentscan.py vault init")
+        changed = []
+        if wanted is not None and manifest["policy"].get("share_projects") is not wanted:
+            manifest["policy"]["share_projects"] = wanted
+            changed.append(_save_manifest(vault, manifest))
+            changed.append(audit.append(vault, "vault.policy", manifest["org"], {"share_projects": wanted}))
+            vault.commit("chore: vault policy share_projects %s" % _on_off(wanted), changed)
+        state.update(manifest=manifest, changed=changed)
+
+    if wanted is None:
+        vault.sync()
+        state.update(manifest=load_manifest(vault), changed=[])
+        if state["manifest"] is None:
+            raise UserError("the configured vault is not initialized; run: agentscan.py vault init")
+    else:
+        config.identity(cfg)      # a change is recorded against a person
+        _twice(vault, step)
+    manifest = state["manifest"]
+    mine = (cfg.get("share") or {}).get("projects") is True
+    shared = manifest["policy"].get("share_projects") is True
+    result = {"org": manifest["org"], "policy": manifest["policy"], "changed": bool(state["changed"]),
+              "written": state["changed"], "your_share_projects": mine, "projects_shared": bool(mine and shared)}
+    lines = ["Vault policy for %s%s" % (manifest["org"], " (changed)" if state["changed"] else ""),
+             "  share project and ticket names: %s" % _on_off(shared),
+             "Your own setting (config set --share-projects): %s" % _on_off(mine),
+             "Project and ticket names are in what you share: %s (both must be on)"
+             % ("yes" if result["projects_shared"] else "no")]
+    output.emit(args, result, lines)
+    return 0
+
+
 def register(sub):
     parser = sub.add_parser("vault", help="create, join or inspect a vault")
     inner = parser.add_subparsers(dest="vault_command")
@@ -252,5 +304,12 @@ def register(sub):
     p_status = inner.add_parser("status", help="roster, readers, who has published, whether the pin matches")
     output.add_json_flag(p_status)
     p_status.set_defaults(func=status)
+    p_policy = inner.add_parser("policy", help="show the vault's policy, or change it (a decision for the "
+                                               "vault's owner)")
+    p_policy.add_argument("--share-projects", metavar="on|off",
+                          help="allow project and ticket names in what people share; each person must also "
+                               "turn on their own `config set --share-projects on`")
+    output.add_json_flag(p_policy)
+    p_policy.set_defaults(func=policy)
     output.add_json_flag(parser)
     parser.set_defaults(func=status)

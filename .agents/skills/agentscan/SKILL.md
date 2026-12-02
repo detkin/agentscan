@@ -15,7 +15,7 @@ license: Apache-2.0
 
 ## Project root
 
-Before reading any repo-relative path, find `PROJECT_ROOT`: start at this file's directory and walk upward to the nearest directory containing both `AGENTS.md` and `modes/`. Resolve every path against it, never against the current working directory.
+Before reading any repo-relative path, find `PROJECT_ROOT`: start at this file's directory and walk upward to the nearest directory containing both `AGENTS.md` and `modes/`. Resolve every path against it, never against the current working directory. Claude Code reaches this file through `.claude/skills/agentscan`, a link to this directory; walking up from either path ends at the same root.
 
 ## Session start
 

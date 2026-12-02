@@ -176,7 +176,21 @@ Tell the user, from the command outputs only:
 - the months summarized, and any session still in `unanalyzed`;
 - any source listed in `detail.thin_sources`, in plain words: that tool records little of what the agent did, so its numbers understate the work.
 
-Then offer `me` for the private report. Do not offer `share` until that mode is marked ready in the router.
+Then offer `me` for the private report, and after it `share`, which shows exactly what would be published and to whom before anything leaves the machine. Do not start either without being asked.
+
+Last, clear the scheduled-collect reminder if there is one:
+
+```bash
+python3 scripts/agentscan.py schedule status --json
+```
+
+If `pending` is not null, the data it describes has now been analyzed. Run this once, after the summaries are built:
+
+```bash
+python3 scripts/agentscan.py schedule ack --json
+```
+
+If `pending` is null, there is nothing to clear. Do not run `ack` when the analysis stopped early or `episodes build` still reports problems.
 
 ## Rules
 

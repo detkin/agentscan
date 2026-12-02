@@ -14,9 +14,9 @@ def build(args):
              "Window %s to %s%s%s" % (window["start"], window["end"],
                                       " (everything published so far)" if window["all_published"] else "",
                                       ", team %s" % result["team"] if result["team"] else ""),
-             "Published %d, nothing published %d, not readable %d; %d episodes"
+             "Published %d, nothing published %d, not readable %d, readers who do not publish %d; %d episodes"
              % (len(people["published"]), len(people["missing"]), len(people["unreadable"]),
-                result["episodes_total"])]
+                len(people["readers"]), result["episodes_total"])]
     if result["episodes_truncated"]:
         lines.append("The episode list holds the most recent %d of %d." % (result["episodes_embedded"],
                                                                          result["episodes_total"]))

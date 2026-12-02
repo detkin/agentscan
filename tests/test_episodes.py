@@ -81,6 +81,21 @@ class HappyPathTest(EpisodesCase):
             self.assertEqual(e["person"], PERSON)
             self.assertEqual(e["id"], "%s:%d" % (e["thread"], e["ordinal"]))
 
+    def test_a_line_separator_inside_an_objective_does_not_split_the_analysis_line(self):
+        objective = "one\u2028two\u2029three\x85four\x0cfive"
+        self.rows[0]["objective"] = objective
+        self.write_rows(self.rows)
+        with open(paths.analysis_episodes(), "a", encoding="utf-8") as f:
+            f.write("{not json\n")
+        code, doc, _err = self.build()
+        self.assertEqual(code, 1)
+        self.assertEqual([(p["line"], p["problem"]) for p in doc["problems"]],
+                         [(len(self.rows) + 1, "line is not valid JSON")])
+        self.write_rows(self.rows)
+        code, doc, _err = self.build()
+        self.assertEqual((code, doc["problems"], doc["episodes"]), (0, [], len(self.rows)))
+        self.assertIn(objective, [e["objective"] for e in self.built()])
+
     def test_long_session_is_three_episodes_and_personal_one_is_sensitive(self):
         self.build()
         built = self.built()

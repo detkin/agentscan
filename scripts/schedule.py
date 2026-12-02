@@ -283,9 +283,9 @@ def install(weekday=None, hour=None, days=None, dry_run=False):
     kind = mechanism()
     if kind is None:
         raise unsupported()
-    home = os.environ.get("AGENTSCAN_HOME") or None
-    if home:
-        home = os.path.abspath(os.path.expanduser(home))
+    # Only a data root the person chose is written into the entry; the value itself comes from
+    # paths.home(), so it is absolute and has passed the not-inside-the-repository check.
+    home = paths.home() if os.environ.get("AGENTSCAN_HOME") else None
     result = {"installed": not dry_run, "dry_run": bool(dry_run), "platform": platform_name(), "mechanism": kind,
               "weekday": weekday, "hour": hour, "days": days, "command": command(days), "agentscan_home": home,
               "log": log_file(), "pending": pending_file(), "rule": RULE}

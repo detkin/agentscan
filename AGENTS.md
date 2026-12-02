@@ -20,7 +20,7 @@ agentscan analyzes how people work with AI coding agents. A person collects and 
 ## Privacy rules (binding on every mode)
 
 1. Raw sessions and prompt text stay under the user's local data root. They are never written to a vault.
-2. Nothing is published without `scripts/validate.py` passing and the user reading the plaintext and saying yes.
+2. Nothing is published without the privacy gate passing (`python3 scripts/agentscan.py validate`, which `share publish` runs again itself) and the user reading the plaintext and saying yes.
 3. Sensitive episodes are never published. They contribute to a count only.
 4. Shared records are encrypted to the readers listed in the vault's `readers.json`. If that list changed since the user last confirmed it, stop and show the change before publishing.
 5. Describe, do not grade. No rankings of people, in any output.
@@ -30,12 +30,16 @@ The full boundary is in `DATA_CONTRACT.md`.
 
 ## Commands
 
-- CLI: `python3 scripts/agentscan.py <command>` (see `docs/SPEC.md` for the table)
+- CLI: `python3 scripts/agentscan.py <command> [<sub>] [options]`. `docs/SPEC.md` has the full table of commands, flags, outputs and exit codes. Every command takes `--json`. The groups, one file each under `scripts/commands/`:
+  - setup and health: `config`, `vault`, `doctor`, `update`
+  - a person's own pipeline: `collect`, `batches`, `episodes`, `summary`, `stats`, `share`, `validate`, `schedule`
+  - readers: `readers`, `sync`, `query`, `report`, `memory`, `trends`, `dashboard`
 - Tests: `make test` (needs `git` and `age`); must pass on Python 3.9 and current
 - Errors: raise `UserError` or `Blocked` from `scripts/errors.py`
 
 ## Conventions
 
 - One script, one job, with tests under `tests/`.
+- Always run commands with a throwaway `AGENTSCAN_HOME` (a fresh temporary directory) in tests and experiments, so nothing reads or creates the real `~/.agentscan`.
 - Conventional commit messages.
 - Never push without the maintainer's say-so.

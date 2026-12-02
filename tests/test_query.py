@@ -35,7 +35,8 @@ class QueryTest(rs.ReaderCase):
             self.assert_people_sorted(doc)
         plain = self.usage()
         self.assertEqual((plain["by"], plain["groups"], plain["totals"]), (None, [], E["totals"]))
-        self.assertEqual(plain["scope"], {"published": rs.PEOPLE, "unreadable": [], "missing": [rs.DEE]})
+        self.assertEqual(plain["scope"], {"published": rs.PEOPLE, "unreadable": [], "missing": [rs.DEE],
+                                          "readers": []})
 
     def test_each_filter(self):
         self.assertEqual(self.usage("--period", "2026-10")["totals"], E["month"]["2026-10"])
@@ -97,7 +98,7 @@ class QueryTest(rs.ReaderCase):
     def test_people_and_summaries(self):
         people = self.run_json("query", "people")
         self.assertEqual([p["person"] for p in people["people"]], [rs.ANN, rs.BO, rs.CY, rs.DEE])
-        self.assertEqual(people["counts"], {"published": 3, "unreadable": 0, "missing": 1})
+        self.assertEqual(people["counts"], {"published": 3, "unreadable": 0, "missing": 1, "readers": 0})
         web = self.run_json("query", "people", "--team", "web")
         self.assertEqual([(p["person"], p["state"]) for p in web["people"]],
                          [(rs.CY, "published"), (rs.DEE, "missing")])
@@ -158,6 +159,35 @@ class QueryTest(rs.ReaderCase):
         by_person = self.usage("--by", "person")["groups"]
         self.assertEqual([g["key"] for g in by_person], rs.PEOPLE)
         self.assertEqual([g["tool_calls"] for g in by_person], [125, 70, 105])
+
+    def test_readers_who_publish_nothing_are_listed_apart_from_missing(self):
+        # Tom becomes a platform-scoped reader (any key will do: he never reads here), and both
+        # readers are on the roster the way `vault join` puts them there.
+        with open(self.made["outsider_key"], encoding="utf-8") as handle:
+            public = [line.split(": ")[1].strip() for line in handle if line.startswith("# public key: ")][0]
+        self.run_json("readers", "add", "--name", "Tom Ito", "--email", "tom@example.com", "--key", public,
+                      "--scope", "platform")
+        self.assertEqual(rs.readers_join_roster(self.made, tom=True), [rs.RAE, rs.TOM])
+        self.run_json("sync")
+        people = self.run_json("query", "people")
+        self.assertEqual(people["counts"], {"published": 3, "unreadable": 0, "missing": 1, "readers": 2})
+        self.assertEqual([(p["person"], p["state"]) for p in people["people"]],
+                         [(rs.ANN, "published"), (rs.BO, "published"), (rs.CY, "published"), (rs.DEE, "missing"),
+                          (rs.RAE, "reader"), (rs.TOM, "reader")])
+        scope = {"published": rs.PEOPLE, "unreadable": [], "missing": [rs.DEE], "readers": [rs.RAE, rs.TOM]}
+        for what in ("coverage", "episodes", "usage", "summaries", "augmentations", "habits"):
+            self.assertEqual(self.run_json("query", what)["scope"], scope, what)
+        self.assertEqual(self.usage()["totals"], E["totals"])
+        platform = self.run_json("query", "people", "--team", "platform")
+        self.assertEqual(platform["counts"], {"published": 2, "unreadable": 0, "missing": 0, "readers": 1})
+        self.assertEqual(self.usage("--team", "platform")["scope"]["readers"], [rs.TOM])
+        self.assertEqual(self.run_json("query", "habits", "--period", "2026-11")["without_summary"], [])
+        code, out, _ = self.cli("query", "usage")
+        self.assertEqual(code, 0)
+        self.assertIn("Nothing published: %s\n" % rs.DEE, out)
+        self.assertIn("Readers (read only, nothing to publish): %s, %s" % (rs.RAE, rs.TOM), out)
+        code, out, _ = self.cli("query", "people")
+        self.assertRegex(out, r"%s\s.*\sreader\s" % rs.RAE)
 
     def test_handled_failures(self):
         for argv in (["usage", "--person", "nobody@example.com"], ["coverage", "--by", "week"],

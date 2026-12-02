@@ -95,6 +95,30 @@ class BuildTest(DashboardCase):
         self.assertEqual([p["person"] for p in data["people"]], list(rs.ALL_SLUGS))
         self.assertEqual(dict((p["person"], p["state"]) for p in data["people"])[rs.DEE], "missing")
 
+    def test_readers_who_publish_nothing_are_shown_as_readers_without_gap_language(self):
+        self.assertEqual(self.embedded(self.page(self.build()))["coverage"]["readers"], [])
+        self.assertEqual(rs.readers_join_roster(self.made), [rs.RAE])
+        self.run_json("sync")
+        result = self.build()
+        text = self.page(result)
+        data = self.embedded(text)
+        self.assertEqual(result["people"], {"published": rs.PEOPLE, "missing": [rs.DEE], "unreadable": [],
+                                            "readers": [rs.RAE]})
+        self.assertEqual((data["coverage"]["readers"], data["coverage"]["missing"]), ([rs.RAE], [rs.DEE]))
+        self.assertEqual([p["person"] for p in data["people"]], list(rs.ALL_SLUGS) + [rs.RAE])
+        states = dict((p["person"], p["state"]) for p in data["people"])
+        self.assertEqual((states[rs.RAE], states[rs.DEE]), ("reader", "missing"))
+        self.assertEqual([g["person"] for g in data["coverage"]["gaps"] if g["person"] == rs.RAE], [])
+        self.assertEqual(data["totals"], E["totals"])
+        # The page has a label for the state, and counts publishers without the readers.
+        template = DATA.sub("", text)
+        self.assertIn('reader: "Reader"', template)
+        self.assertIn("PUBLISHERS = D.people.length - READERS", template)
+        self.assertNotIn('" of " + D.people.length', template)
+        code, out, _ = self.cli("dashboard", "build")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing published 1, not readable 0, readers who do not publish 1", out)
+
     def test_period_and_since(self):
         month = self.embedded(self.page(self.build("--period", "2026-11")))
         self.assertEqual(month["totals"], E["month"]["2026-11"])
@@ -140,7 +164,8 @@ class BuildTest(DashboardCase):
         self.assertEqual([p["person"] for p in data["people"]], [rs.CY, rs.DEE])
         self.assertEqual(data["totals"], E["team"]["web"])
         self.assertEqual(set(e["person"] for e in data["episodes"]), set([rs.CY]))
-        self.assertEqual(result["people"], {"published": [rs.CY], "missing": [rs.DEE], "unreadable": []})
+        self.assertEqual(result["people"], {"published": [rs.CY], "missing": [rs.DEE], "unreadable": [],
+                                            "readers": []})
         text = self.page(result)
         for name in ("Ann Lee", "Bo Kim", rs.ANN, rs.BO):
             self.assertNotIn(name, text)

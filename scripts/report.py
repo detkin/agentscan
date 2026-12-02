@@ -50,13 +50,17 @@ def _coverage(index, sc, cov_rows, ep_rows, months, end):
     """Who is covered, per person which periods and sources, and every gap, stated as facts."""
     known = dict((p["person"], p) for p in index["people"])
     people, gaps = [], []
-    for person in sorted(sc[reader.PUBLISHED] + sc[reader.UNREADABLE] + sc[reader.MISSING]):
+    for person in sorted(person for listed in sc.values() for person in listed):
         entry = known[person]
         state = entry["state"]
         row = {"person": person, "name": entry.get("name") or "", "state": state,
                "periods_published": entry.get("periods") or [], "last_published": entry.get("last_published"),
                "periods_in_window": [m for m in months if m in (entry.get("periods") or [])],
                "sources": [], "windows": []}
+        if state == reader.READER:
+            # In readers.json and nothing published: here to read. Listed, and not a gap.
+            people.append(row)
+            continue
         if state != reader.PUBLISHED:
             gaps.append({"person": person, "kind": state, "detail": ""})
             people.append(row)
@@ -89,7 +93,7 @@ def _coverage(index, sc, cov_rows, ep_rows, months, end):
                              "detail": "%s through %s" % (win["source"], win["covered_through"][:10])})
         people.append(row)
     return {"published": sc[reader.PUBLISHED], "missing": sc[reader.MISSING],
-            "unreadable": sc[reader.UNREADABLE], "people": people, "gaps": gaps}
+            "unreadable": sc[reader.UNREADABLE], "readers": sc[reader.READERS], "people": people, "gaps": gaps}
 
 
 def _token_data(ep_rows, docs):

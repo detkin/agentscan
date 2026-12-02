@@ -1,7 +1,5 @@
 """Append audit events to the vault's clear-text audit log."""
 
-import json
-
 import jsonio
 import schema
 from vault import layout
@@ -33,4 +31,4 @@ def read(vault, month):
         text = vault.read(layout.audit(month)).decode("utf-8")
     except FileNotFoundError:
         return []
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+    return jsonio.loads_jsonl(text)

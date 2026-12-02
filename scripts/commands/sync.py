@@ -15,9 +15,9 @@ def sync(args):
     if index.get("note"):
         result["note"] = index["note"]
     counts = index["counts"]
-    lines = ["Synced %s (%s): %d published, %d unreadable, %d missing"
+    lines = ["Synced %s (%s): %d published, %d unreadable, %d missing, %d readers who do not publish"
              % (index["org"], index["vault"]["type"], counts[reader.PUBLISHED], counts[reader.UNREADABLE],
-                counts[reader.MISSING])]
+                counts[reader.MISSING], counts[reader.READERS])]
     lines += ["  %-28s %-10s last %s periods %s" % (p["person"], p["state"], p["last_published"] or "-",
                                                     ",".join(p["periods"]) or "-") for p in index["people"]]
     shared = index["shared"]

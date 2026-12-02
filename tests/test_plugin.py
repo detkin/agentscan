@@ -1,6 +1,8 @@
 """The Claude Code plugin manifests and the router skill agree with the code and with each other."""
 
+import argparse
 import contextlib
+import glob
 import io
 import json
 import os
@@ -14,7 +16,9 @@ import agentscan
 
 PLUGIN = os.path.join(ROOT, ".claude-plugin", "plugin.json")
 MARKET = os.path.join(ROOT, ".claude-plugin", "marketplace.json")
-SKILL = os.path.join(ROOT, ".agents", "skills", "agentscan", "SKILL.md")
+SKILL_DIR = os.path.join(ROOT, ".agents", "skills", "agentscan")
+SKILL = os.path.join(SKILL_DIR, "SKILL.md")
+CLAUDE_LINK = os.path.join(ROOT, ".claude", "skills", "agentscan")
 ROW = re.compile(r"^\|\s*`([a-z_-]+)`\s*\|\s*`([^`]+)`\s*\|\s*([^|]*?)\s*\|\s*$")
 
 
@@ -64,6 +68,48 @@ class PluginTest(unittest.TestCase):
             self.assertNotIn("token", text.lower())
 
 
+def project_root_from(start):
+    """The router's Project Root rule: walk up from a directory, without resolving links, to the
+    nearest one that holds both AGENTS.md and modes/."""
+    folder = os.path.abspath(start)
+    while True:
+        if os.path.isfile(os.path.join(folder, "AGENTS.md")) and os.path.isdir(os.path.join(folder, "modes")):
+            return folder
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+
+
+class ClaudeCodeSkillLinkTest(unittest.TestCase):
+    """Claude Code finds project skills under .claude/skills/, so a plain clone carries a link there."""
+
+    def test_link_exists_is_relative_and_resolves_to_the_skill_directory(self):
+        self.assertTrue(os.path.islink(CLAUDE_LINK), "%s must be a symbolic link" % CLAUDE_LINK)
+        target = os.readlink(CLAUDE_LINK)
+        self.assertEqual(target.replace(os.sep, "/"), "../../.agents/skills/agentscan")
+        self.assertFalse(os.path.isabs(target))
+        self.assertEqual(os.path.realpath(CLAUDE_LINK), os.path.realpath(SKILL_DIR))
+        self.assertTrue(os.path.isfile(os.path.join(CLAUDE_LINK, "SKILL.md")))
+        self.assertEqual(read(os.path.join(CLAUDE_LINK, "SKILL.md")), read(SKILL))
+        # The link is the only thing under .claude/: no copy of the skill to drift from the original.
+        found = [os.path.relpath(os.path.join(folder, name), os.path.join(ROOT, ".claude"))
+                 for folder, dirs, names in os.walk(os.path.join(ROOT, ".claude")) for name in dirs + names]
+        self.assertEqual(sorted(found), ["skills", os.path.join("skills", "agentscan")])
+
+    def test_project_root_rule_gives_the_repository_through_either_path(self):
+        self.assertEqual(project_root_from(CLAUDE_LINK), ROOT)          # as Claude Code reaches it
+        self.assertEqual(project_root_from(SKILL_DIR), ROOT)            # as the plugin and other agents do
+        self.assertEqual(project_root_from(os.path.realpath(CLAUDE_LINK)), os.path.realpath(ROOT))
+        self.assertIn("nearest directory containing both `AGENTS.md` and `modes/`", read(SKILL))
+
+    def test_readme_names_both_ways_into_claude_code(self):
+        text = read(os.path.join(ROOT, "README.md"))
+        for phrase in ("`/agentscan <mode>`", "`.claude/skills/agentscan`", "/plugin install agentscan@agentscan",
+                       "`/agentscan:agentscan <mode>`"):
+            self.assertIn(phrase, text)
+
+
 class RouterTest(unittest.TestCase):
     def test_every_ready_mode_has_a_file(self):
         rows = routing_rows()
@@ -92,25 +138,6 @@ class RouterTest(unittest.TestCase):
         self.assertIn("once", section)
         self.assertIn("only collects", section)
 
-    def test_documented_commands_parse(self):
-        """Every `python3 scripts/agentscan.py ...` line in the README and the phase 6 modes is a real command
-        with real flags."""
-        parser = agentscan.build_parser()
-        files = [os.path.join(ROOT, "README.md")] + [os.path.join(ROOT, "modes", mode + ".md")
-                                                     for mode in ("dashboard", "schedule", "update")]
-        seen = 0
-        for path in files:
-            for line in re.findall(r"^\s*python3 scripts/agentscan\.py ([^\n]+)$", read(path), re.M):
-                argv = shlex.split(line.split("  #")[0])
-                with contextlib.redirect_stderr(io.StringIO()) as err:
-                    try:
-                        args = parser.parse_args(argv)
-                    except SystemExit:
-                        self.fail("%s: `%s` does not parse: %s" % (os.path.basename(path), line, err.getvalue()))
-                self.assertTrue(getattr(args, "func", None), line)
-                seen += 1
-        self.assertGreaterEqual(seen, 20)
-
     def test_readme_is_honest_about_status(self):
         text = read(os.path.join(ROOT, "README.md"))
         for phrase in ("synthetic fixtures", "3.9 and 3.13", "third-party parser", "not been run on a real Mac",
@@ -123,3 +150,178 @@ class RouterTest(unittest.TestCase):
         self.assertIn("The schedule only collects.", text)
         self.assertIn("next runs the `analyze` mode", text)
         self.assertIn("Publishing always needs their explicit yes.", text)
+
+
+# ---------------------------------------------------------------- documented commands
+
+PREFIX = re.compile(r"^(?:python3 )?(?:scripts/)?agentscan\.py\s+")
+FENCED = re.compile(r"^\s*python3 scripts/agentscan\.py ([^\n`]+)$", re.M)
+SPAN = re.compile(r"`([^`\n]+)`")
+FLAG = re.compile(r"^--[a-z][a-z0-9-]*")
+NUMBER_PLACEHOLDERS = ("N", "H", "X")
+# Flags of other programs that the documents mention inside code.
+FOREIGN_FLAGS = set(["--ff-only", "--stat"])
+# Code spans that start with a command's name and are not a command: (document, span).
+NOT_COMMANDS = set([("modes/ask.md", "report ID")])      # a value for `memory add --source`
+
+
+def documents():
+    """Every document whose command lines must stay true: the README, the agent guide, the spec, the
+    router skill and every mode file, references included."""
+    paths = [os.path.join(ROOT, "README.md"), os.path.join(ROOT, "AGENTS.md"), os.path.join(ROOT, "docs", "SPEC.md"),
+             SKILL]
+    paths += sorted(glob.glob(os.path.join(ROOT, "modes", "**", "*.md"), recursive=True))
+    return paths
+
+
+def subcommands(parser):
+    """{name: parser} of an argparse parser's sub-commands, {} when it has none."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return dict(action.choices)
+    return {}
+
+
+def flags_of(parser):
+    return set(option for action in parser._actions for option in action.option_strings)
+
+
+def positional_choices(parser):
+    """The choices of the parser's first positional when it has any (`query`'s `what`), or None."""
+    for action in parser._actions:
+        if not action.option_strings and not isinstance(action, argparse._SubParsersAction):
+            return set(action.choices) if action.choices else None
+    return None
+
+
+def every_flag(parser, found=None):
+    found = set() if found is None else found
+    found |= flags_of(parser)
+    for child in subcommands(parser).values():
+        every_flag(child, found)
+    return found
+
+
+def synopsis_tokens(text):
+    """Tokens of a command as the documents write it: `[optional]`, `(a | b)`, `a\\|b` in a table cell and a
+    trailing `...` are notation, not arguments."""
+    text = text.replace("\\|", "|")
+    text = re.sub(r"[\[\]()]", " ", text).replace("...", " ")
+    return [token for token in text.split() if token != "|"]
+
+
+def check_synopsis(parser, text):
+    """None when `text` names a real command path and only flags that command accepts, else what is wrong.
+    Required flags may be absent and values are not checked: a synopsis or a mention is not a full line."""
+    tokens = synopsis_tokens(text)
+    current, path = parser, []
+    if tokens and tokens[0].startswith("--"):                   # `agentscan.py --version`
+        return None if tokens[0] in flags_of(parser) else "no top-level flag %s" % tokens[0]
+    while tokens and subcommands(current):
+        children = subcommands(current)
+        if tokens[0] not in children:
+            break
+        current = children[tokens[0]]
+        path.append(tokens[0])
+        tokens = tokens[1:]
+    if not path:
+        return "`%s` is not a command" % (tokens[0] if tokens else "")
+    if subcommands(current) and tokens and not tokens[0].startswith("-"):
+        return "`%s` has no sub-command `%s`" % (" ".join(path), tokens[0])
+    choices = positional_choices(current)
+    if choices and tokens and not tokens[0].startswith("-"):
+        bad = [name for name in tokens[0].split("|") if name not in choices]
+        if bad:
+            return "`%s` does not take `%s`" % (" ".join(path), bad[0])
+    accepted = flags_of(current)
+    for token in tokens:
+        match = FLAG.match(token)
+        if match and match.group(0) not in accepted:
+            return "`%s` has no flag %s" % (" ".join(path), match.group(0))
+    return None
+
+
+class DocumentedCommandsTest(unittest.TestCase):
+    """Every command the documents show exists, with the flags they show."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.parser = agentscan.build_parser()
+        cls.commands = subcommands(cls.parser)
+
+    def test_the_documents_are_the_ones_expected(self):
+        names = [os.path.relpath(path, ROOT).replace(os.sep, "/") for path in documents()]
+        for expected in ("README.md", "AGENTS.md", "docs/SPEC.md", ".agents/skills/agentscan/SKILL.md",
+                         "modes/setup.md", "modes/_shared.md", "modes/references/patterns.md"):
+            self.assertIn(expected, names)
+        for mode, rel, _status in routing_rows():
+            self.assertIn(rel, names, mode)
+
+    def test_full_command_lines_parse(self):
+        """A line that starts `python3 scripts/agentscan.py` is something a person or an agent will run as
+        written: it must parse, required flags and value types included."""
+        seen, per_file, problems = 0, {}, []
+        for path in documents():
+            name = os.path.relpath(path, ROOT).replace(os.sep, "/")
+            for line in FENCED.findall(read(path).replace("\\\n", " ")):       # a trailing backslash continues the line
+                argv = ["1" if token in NUMBER_PLACEHOLDERS else token for token in shlex.split(line.split("  #")[0])]
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    try:
+                        args = self.parser.parse_args(argv)
+                        self.assertTrue(getattr(args, "func", None), "%s: %s" % (name, line))
+                    except SystemExit:
+                        problems.append("%s: `%s`: %s" % (name, line, err.getvalue().strip().splitlines()[-1]))
+                seen += 1
+                per_file[name] = per_file.get(name, 0) + 1
+        self.assertEqual(problems, [])
+        self.assertGreaterEqual(seen, 45, per_file)
+        self.assertGreaterEqual(per_file.get("README.md", 0), 15)
+
+    def test_commands_named_in_code_spans_exist_with_those_flags(self):
+        """Inline mentions and the spec's synopses (`vault init --type path|git --url URL [--org NAME]`): the
+        command path is real and so is every flag."""
+        seen, problems = 0, []
+        for path in documents():
+            name = os.path.relpath(path, ROOT).replace(os.sep, "/")
+            for span in SPAN.findall(read(path)):
+                text, prefixed = PREFIX.subn("", span.strip())
+                tokens = synopsis_tokens(text)
+                if not tokens:
+                    continue
+                if not prefixed and tokens[0] not in self.commands:
+                    continue                                    # not about a command at all
+                if tokens[0].startswith("<") or (name, span) in NOT_COMMANDS:
+                    continue                                    # the usage line itself; a known non-command
+                problem = check_synopsis(self.parser, text)
+                if problem:
+                    problems.append("%s: `%s`: %s" % (name, span, problem))
+                seen += 1
+        self.assertEqual(problems, [])
+        self.assertGreaterEqual(seen, 300)
+
+    def test_every_flag_in_a_code_span_or_block_is_a_real_flag(self):
+        """`--since Nd` in a flags table has no command beside it; it must still be a flag of some command."""
+        known = every_flag(self.parser) | FOREIGN_FLAGS
+        problems = []
+        for path in documents():
+            text = read(path)
+            code = SPAN.findall(text) + re.findall(r"^```[a-z]*\n(.*?)^```", text, re.S | re.M)
+            for chunk in code:
+                for flag in re.findall(r"(?<![\w-])--[a-z][a-z0-9-]*", chunk):
+                    if flag not in known:
+                        problems.append("%s: %s" % (os.path.relpath(path, ROOT).replace(os.sep, "/"), flag))
+        self.assertEqual(sorted(set(problems)), [])
+
+    def test_the_checker_catches_what_it_should(self):
+        ok = ["vault init --type path\\|git --url URL [--org NAME]", "query people\\|coverage --person P",
+              "report inputs (--since Nd \\| --period YYYY-MM) [--person P]... [--team T]", "sync", "stats",
+              "trends set-status ID detected\\|notified\\|dismissed", "vault policy --share-projects on",
+              "schedule install [--weekday mon\\|sun] [--hour H] [--dry-run]", "report save --team-md", "--version"]
+        for text in ok:
+            self.assertIsNone(check_synopsis(self.parser, text), text)
+        bad = {"vault destroy": "no sub-command", "vault init --kind path": "no flag --kind",
+               "query rankings": "does not take", "sync --force": "no flag --force", "frobnicate": "not a command",
+               "schedule install --share": "no flag --share", "share publish --yes --force": "no flag --force",
+               "query people\\|scores": "does not take", "--verbose": "no top-level flag"}
+        for text, why in bad.items():
+            self.assertIn(why, check_synopsis(self.parser, text) or "", text)

@@ -24,7 +24,7 @@ class SyncPathVaultTest(rs.ReaderCase):
     def test_all_scope_reader_decrypts_everything(self):
         rs.build_team_vault(self)
         doc = self.run_json("sync")
-        self.assertEqual(doc["counts"], {"published": 3, "unreadable": 0, "missing": 1})
+        self.assertEqual(doc["counts"], {"published": 3, "unreadable": 0, "missing": 1, "readers": 0})
         self.assertTrue(doc["reader_key"])
         self.assertNotIn("note", doc)
         self.assertEqual([p["person"] for p in doc["people"]], [rs.ANN, rs.BO, rs.CY, rs.DEE])
@@ -67,7 +67,7 @@ class SyncPathVaultTest(rs.ReaderCase):
         made = rs.build_team_vault(self, team_reader=True)
         tom = made["team_reader_home"]
         doc = self.run_json("sync", home=tom)
-        self.assertEqual(doc["counts"], {"published": 2, "unreadable": 1, "missing": 1})
+        self.assertEqual(doc["counts"], {"published": 2, "unreadable": 1, "missing": 1, "readers": 0})
         states = dict((p["person"], p["state"]) for p in doc["people"])
         self.assertEqual(states, {rs.ANN: "published", rs.BO: "published", rs.CY: "unreadable", rs.DEE: "missing"})
         cy = [p for p in doc["people"] if p["person"] == rs.CY][0]
@@ -81,6 +81,47 @@ class SyncPathVaultTest(rs.ReaderCase):
         self.assertEqual(usage["scope"]["unreadable"], [rs.CY])
         # The all-scope reader still opens everyone.
         self.assertEqual(self.run_json("sync")["counts"]["published"], 3)
+
+    def test_a_reader_who_publishes_nothing_is_a_reader_not_missing(self):
+        made = rs.build_team_vault(self, team_reader=True)
+        self.assertEqual(rs.readers_join_roster(made), [rs.RAE, rs.TOM])
+        doc = self.run_json("sync")
+        self.assertEqual(doc["counts"], {"published": 3, "unreadable": 0, "missing": 1, "readers": 2})
+        states = dict((p["person"], p["state"]) for p in doc["people"])
+        self.assertEqual(states, {rs.ANN: "published", rs.BO: "published", rs.CY: "published",
+                                  rs.DEE: "missing", rs.RAE: "reader", rs.TOM: "reader"})
+        rae = [p for p in doc["people"] if p["person"] == rs.RAE][0]
+        self.assertEqual((rae["periods"], rae["last_published"], rae["role"]), ([], None, "manager"))
+        self.assertEqual(jsonio.read_json(paths.reader_cache("index.json"))["counts"], doc["counts"])
+        self.assertFalse(os.path.exists(paths.reader_cache("people", rs.RAE)))
+        code, out, _ = self.cli("sync")
+        self.assertEqual(code, 0)
+        self.assertIn("3 published, 0 unreadable, 1 missing, 2 readers who do not publish", out)
+        # The team-scoped reader sees the same two readers; the other team is still unreadable to him.
+        tom = self.run_json("sync", home=made["team_reader_home"])
+        self.assertEqual(tom["counts"], {"published": 2, "unreadable": 1, "missing": 1, "readers": 2})
+        self.assertEqual(dict((p["person"], p["state"]) for p in tom["people"])[rs.RAE], "reader")
+
+        # A reader who also publishes is a published person like any other.
+        with as_home(made["reader_home"]):
+            cfg = config.load()
+            vault = open_vault(cfg)
+            vault.sync()
+            vault.commit("feat: publish", [store.write_status(vault, cfg, ["2026-11"], "2026-12-01T10:00:00Z")])
+        again = self.run_json("sync")
+        self.assertEqual(again["counts"], {"published": 4, "unreadable": 0, "missing": 1, "readers": 1})
+        states = dict((p["person"], p["state"]) for p in again["people"])
+        self.assertEqual((states[rs.RAE], states[rs.TOM], states[rs.DEE]), ("published", "reader", "missing"))
+
+    def test_someone_removed_from_the_readers_list_is_missing_again(self):
+        made = rs.build_team_vault(self, team_reader=True)
+        rs.readers_join_roster(made)
+        self.assertEqual(self.run_json("sync")["counts"]["readers"], 2)
+        self.run_json("readers", "remove", "--email", "TOM@example.com")
+        doc = self.run_json("sync")
+        states = dict((p["person"], p["state"]) for p in doc["people"])
+        self.assertEqual((states[rs.TOM], states[rs.RAE]), ("missing", "reader"))
+        self.assertEqual(doc["counts"], {"published": 3, "unreadable": 0, "missing": 2, "readers": 1})
 
     def test_removed_files_and_people_leave_the_cache_on_the_next_sync(self):
         made = rs.build_team_vault(self)
@@ -98,7 +139,7 @@ class SyncPathVaultTest(rs.ReaderCase):
         with as_home(self.data):
             open_vault(config.load()).remove(layout.person_dir(rs.CY))
         doc = self.run_json("sync")
-        self.assertEqual(doc["counts"], {"published": 2, "unreadable": 0, "missing": 2})
+        self.assertEqual(doc["counts"], {"published": 2, "unreadable": 0, "missing": 2, "readers": 0})
         self.assertFalse(os.path.exists(paths.reader_cache("people", rs.CY)))
 
     def test_without_a_reader_key_only_clear_files_are_read(self):
@@ -108,7 +149,7 @@ class SyncPathVaultTest(rs.ReaderCase):
         doc = self.run_json("sync", home=nokey)
         self.assertFalse(doc["reader_key"])
         self.assertIn("reader key is required", doc["note"])
-        self.assertEqual(doc["counts"], {"published": 0, "unreadable": 3, "missing": 1})
+        self.assertEqual(doc["counts"], {"published": 0, "unreadable": 3, "missing": 1, "readers": 0})
         self.assertEqual(cache_files(nokey),
                          sorted(["index.json"] + ["people/%s/status.json" % p for p in rs.PEOPLE]))
         # Ann's own local data root is not consulted: as herself, without a key, she is unreadable too.
@@ -124,7 +165,7 @@ class SyncPathVaultTest(rs.ReaderCase):
         rs.publish(home)
         self.assertTrue(os.path.isfile(os.path.join(url, "people", rs.ANN, "episodes", "2026-11.jsonl")))
         doc = self.run_json("sync", home=home)
-        self.assertEqual(doc["counts"], {"published": 1, "unreadable": 0, "missing": 0})
+        self.assertEqual(doc["counts"], {"published": 1, "unreadable": 0, "missing": 0, "readers": 0})
         self.assertEqual(self.run_json("query", "usage", home=home)["totals"],
                          dict(rs.EXPECTED["person"][rs.ANN]))
 
@@ -141,7 +182,7 @@ class SyncGitVaultTest(rs.ReaderCase):
     def test_a_later_publish_shows_up_after_a_second_sync(self):
         made = rs.build_team_vault(self, vault_type="git")
         first = self.run_json("sync")
-        self.assertEqual(first["counts"], {"published": 3, "unreadable": 0, "missing": 1})
+        self.assertEqual(first["counts"], {"published": 3, "unreadable": 0, "missing": 1, "readers": 0})
         self.assertEqual(first["vault"]["type"], "git")
         self.assertEqual(self.run_json("query", "usage")["totals"], rs.EXPECTED["totals"])
 
@@ -162,7 +203,7 @@ class SyncGitVaultTest(rs.ReaderCase):
         stale = self.run_json("query", "people")
         self.assertEqual(stale["counts"]["missing"], 1)
         second = self.run_json("sync")
-        self.assertEqual(second["counts"], {"published": 4, "unreadable": 0, "missing": 0})
+        self.assertEqual(second["counts"], {"published": 4, "unreadable": 0, "missing": 0, "readers": 0})
         by_person = dict((p["person"], p) for p in second["people"])
         self.assertEqual(by_person[rs.DEE]["periods"], ["2026-11"])
         self.assertEqual(by_person[rs.BO]["last_published"], "2026-12-02T11:00:00Z")

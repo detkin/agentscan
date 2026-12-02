@@ -14,6 +14,10 @@ The returned dict has: `vault_type`, `url`, `settings` ({"type", "url"}), `reade
 `team_reader_home` (None unless team_reader), `homes` ({person: data root}), `people` (the three
 publishers), `missing` (Dee's slug) and `outsider_key` (path of an age identity that is not a reader).
 
+The readers are not on the roster, as in a vault whose readers never ran `vault init` or `vault join`.
+`readers_join_roster(made)` adds them the way those commands do, which makes each a `reader`: on the
+roster, in readers.json, nothing published.
+
 `EXPECTED` holds the hand-counted totals of the vault. `fixed_now()` pins `jsonio.now_iso()` to `NOW`
 so `--since` windows are stable: 30d covers exactly November, 20d the last three episodes.
 """
@@ -36,6 +40,7 @@ from vault import layout, open_vault
 
 NOW = "2026-12-01T12:00:00Z"
 ANN, BO, CY, DEE = "ann-lee-example-com", "bo-kim-example-com", "cy-ng-example-com", "dee-ortiz-example-com"
+RAE, TOM = "rae-example-com", "tom-example-com"
 PEOPLE = [ANN, BO, CY]
 ALL_SLUGS = (ANN, BO, CY, DEE)
 PERIODS = ["2026-10", "2026-11"]
@@ -256,6 +261,26 @@ def build_team_vault(case, vault_type="path", team_reader=False):
     return {"vault_type": settings["type"], "url": settings["url"], "settings": settings,
             "reader_home": reader_home, "team_reader_home": team_home, "homes": homes, "people": list(PEOPLE),
             "missing": DEE, "outsider_key": outsider}
+
+
+READER_ROSTER = [{"email": "rae@example.com", "name": "Rae Diaz", "role": "manager", "teams": []},
+                 {"email": "tom@example.com", "name": "Tom Ito", "role": "lead", "teams": ["platform"]}]
+
+
+def readers_join_roster(made, tom=None):
+    """Add the vault's readers to the manifest roster, as `vault init` and `vault join` do for whoever
+    runs them: Rae, and Tom when the vault was built with team_reader (or `tom` is true). Returns their
+    slugs, sorted."""
+    entries = READER_ROSTER if (made["team_reader_home"] if tom is None else tom) else READER_ROSTER[:1]
+    with as_home(made["reader_home"]):
+        vault = open_vault(config.load())
+        vault.sync()
+        manifest = json.loads(vault.read(layout.MANIFEST).decode("utf-8"))
+        manifest["roster"] = manifest["roster"] + [dict(entry) for entry in entries]
+        schema.check(manifest, "manifest")
+        vault.write(layout.MANIFEST, jsonio.dumps_json(manifest).encode("utf-8"))
+        vault.commit("chore: readers join the roster", [layout.MANIFEST])
+    return sorted(entry["email"].replace(".", "-").replace("@", "-") for entry in entries)
 
 
 class ReaderCase(helpers.TempHomeCase):

@@ -58,6 +58,10 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
 | `compare` | readers | Habits strong users share and others lack, without ranking |
 | `ask` | readers | Questions over episodes, reports, facts and trends |
 | `trends` | readers | Compare periods, record trends above a confidence threshold |
+| `dashboard` | readers | Build one static HTML file over the decrypted cache |
+| `schedule` | everyone | Install, inspect or remove a weekly collect; it never analyzes or publishes |
+| `doctor` | everyone | Check the machine, the config, the keys and the vault |
+| `update` | everyone | Compare the tool's own checkout with its origin and fast-forward it |
 
 ## Phases
 
@@ -69,8 +73,10 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
 | 3. Analyze | `analyze` and `me` modes, `stats.py`, resumable batches | A 30-day window produces episodes and a private report; re-running changes nothing | Built and tested on synthetic data; not yet run on real session logs. The modes themselves have not been run by an agent on real sessions |
 | 4. Share | `validate.py`, `share` mode, audit lines, re-encryption on readers change | A seeded secret, a sensitive episode and a file path are each blocked; a clean publish is one commit touching one folder | Built and tested on synthetic data; not yet run on real session logs |
 | 5. Reader analysis | `readers`, `sync`, `report`, `compare`, `ask`, `trends`, memory | A report over a three-person synthetic vault matches hand-counted totals; a team-scoped reader sees only their team | Built and tested on synthetic data; not yet run on real session logs |
-| 6. Automation and viewing | Scheduled collect and share, scheduled report on a reader's machine, static dashboard | The vault updates for a week with nobody running a command | In progress |
+| 6. Automation and viewing | Weekly scheduled collect with a pending-data reminder, a static dashboard for readers, the update command, plugin packaging | A scheduled run collects without publishing or analyzing anything; a reader builds the dashboard from the decrypted cache with no network requests | Built and tested on synthetic data; the macOS launchd path and a real crontab have not been run |
 | Later | Hosted backend, chat delivery, browser-chat capture |  | Not started |
+
+Scheduled sharing and scheduled reports were dropped from phase 6 because nothing is published without the person reading it and saying yes, and a report needs a reader's private key.
 
 Phases 1 to 5 are also exercised together: `tests/test_e2e.py` runs the whole pipeline through the real commands, as one person on a folder vault and as a team on a git vault, on synthetic session logs.
 

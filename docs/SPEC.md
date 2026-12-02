@@ -7,7 +7,7 @@ The contract every script, mode and test follows. `docs/PLAN.md` says what gets 
 - Python 3.9+, standard library only. External binaries: `git`, `age`, `age-keygen`.
 - No TOML: Python 3.9 cannot read it and no version can write it. Manifests are JSON.
 - All timestamps are ISO 8601 UTC strings ending in `Z` (`2026-11-28T10:00:00Z`).
-- JSON is written with `indent=1, sort_keys=True, ensure_ascii=False` and a trailing newline; JSONL one compact object per line, `sort_keys=True`.
+- JSON is written with `indent=1, sort_keys=True, ensure_ascii=False` and a trailing newline; JSONL one compact object per line, `sort_keys=True`. A JSONL record ends at `\n` and nowhere else: readers split on `\n`, never with `str.splitlines()`, because U+2028, U+2029 and U+0085 are written raw inside strings.
 - A script never prints prompt text to stdout unless the command exists to show it to its owner.
 - Scripts are deterministic. Anything that needs judgment is a mode (`modes/*.md`) and enters the pipeline as a file the mode writes.
 - Rebuilding from unchanged inputs changes nothing: `episodes build`, `summary build` and `share build` write the same bytes, a second `share publish` makes no commit, and a second `sync` gives the same cache apart from `synced_at`.
@@ -42,13 +42,18 @@ scripts/
   episodes.py  summary.py  stats.py       Phase 3: numbers for episodes, the period summary, the private report.
   share.py  validate.py                   Phase 4: the shareable copy and the privacy gate.
   reader.py  query.py  report.py  memory.py  trends.py    Phase 5: the reader cache and everything read from it.
-  schedule.py  dashboard.py               Phase 6 (in progress).
+  schedule.py  dashboard.py               Phase 6: the weekly collect and the reader's static dashboard.
+                                          (`update` lives in commands/update.py.)
   commands/             One file per CLI command group.
 schemas/*.json          One JSON Schema per record kind.
 tests/test_*.py         unittest. Run: python3 -m unittest discover -s tests -t . -v   (or: make test)
 tests/test_e2e.py       The whole pipeline through the CLI, as several simulated users.
 tests/test_layers.py    The data contract as tests (see DATA_CONTRACT.md, Enforcement).
 tests/fixtures/         Generators for synthetic data. Never real data.
+templates/              dashboard.html (the page `dashboard build` fills) and report.md (the report mode's outline).
+.agents/skills/agentscan/SKILL.md     The router skill.
+.claude/skills/agentscan              A relative link to that directory: Claude Code finds project skills there.
+.claude-plugin/         plugin.json and marketplace.json, for installing the clone as a Claude Code plugin.
 ```
 
 Every script imports siblings by adding `scripts/` to `sys.path` (see `agentscan.py`). Tests do the same through `tests/helpers.py`. Handled failures are raised as `UserError` or `Blocked` from `errors.py`; `agentscan.main()` turns them into exit codes.
@@ -77,6 +82,7 @@ Which commands return what beyond 0 and 1-for-a-handled-failure:
 | `episodes build` | The analysis file has problems. Nothing is written; with `--json` the document listing `problems` is still printed. | Never. |
 | `doctor` | At least one check failed. The document is still printed. | Never. |
 | `update apply` | Doctor failed after the update (and the usual handled failures). | Never. |
+| `schedule run` | The collect raised. The failure is recorded in `local/schedule.json` and the document is still printed. | Never. |
 | everything else | Handled failures only. | Never. |
 
 A group command with no sub-command (`episodes`, `summary`, `share`, `dashboard`) prints its help and exits 0. `config`, `vault`, `readers`, `report`, `memory`, `trends`, `schedule` and `update` with no sub-command run their read-only default (`show`, `status`, `list`, `list`, `list`, `list`, `status`, `check`).
@@ -91,7 +97,8 @@ Everyone:
 | `config set [--email E] [--name N] [--role R] [--team T ...] [--share-projects on\|off]` | Identity and preferences. `--team` replaces the list and may be repeated or comma-separated. The email cannot change once a vault is configured. |
 | `vault init --type path\|git --url URL [--org NAME]` | Create the manifest and readers file if absent (`--org` required then), add self to the roster, record the vault in config. For git also write `.github/CODEOWNERS` and `.gitattributes`. Pins the readers list only when it is empty; with existing readers the pin is cleared and the user confirms through `readers confirm`. |
 | `vault join --type path\|git --url URL` | Record an existing vault in config, add self to the roster, pin the current readers list. Output includes `readers_who_can_read_you`. |
-| `vault status` | Roster, readers, `published` (person, last_published, periods), `not_published`, `pin_matches`. |
+| `vault status` | `policy`, roster, readers, `published` (person, last_published, periods), `not_published` (every roster member with no status file, readers included), `pin_matches`. |
+| `vault policy [--share-projects on\|off]` | With no flag, show the vault's policy. With the flag, set `policy.share_projects` in the manifest, audit, commit; setting it to what it already is writes nothing. Output: `org`, `policy`, `changed`, `written`, `your_share_projects` (this person's own `share.projects`), `projects_shared` (true only when both are on). A change needs an identity. |
 | `doctor` | Checks `python`, `config`, `binary:age`, `binary:age-keygen`, `binary:git`, `identity`, `reader-key`, `vault`, `readers-pin`, `layers`; each `ok`, `warn` or `fail`. |
 | `collect [--days N] [--sources a,b] [--list-sources]` | Run the collector into `local/` (default 30 days, all sources). `--list-sources` prints the source ids and whether each store is on this machine. |
 | `batches [--since Nd]` | (Re)write `local/batches/NNN.json` from the human threads, optionally only those active in the last N days. |
@@ -112,9 +119,9 @@ Readers (all of these read `cache/reader/`, so `sync` comes first; `memory` and 
 
 | Command | Does |
 | --- | --- |
-| `sync` | Pull the vault, rebuild `cache/reader/` from what the key opens. Output: `counts`, `people` (state `published`, `unreadable` or `missing`), `shared`, `reader_key`, and a `note` when there is no key. |
-| `query people\|coverage\|episodes\|usage\|summaries\|augmentations\|habits` | JSON over the cache. Every result but `people` carries `scope` (`published`, `unreadable`, `missing`) and `filters`. |
-| `report inputs (--since Nd \| --period YYYY-MM) [--person P]... [--team T] [--recent N] [--top N]` | One document with every number the report mode uses: `period`, `coverage` (with `gaps`), `totals`, `usage`, `people`, `augmentations`, `habits`, `token_data`, `private`. |
+| `sync` | Pull the vault, rebuild `cache/reader/` from what the key opens. Output: `counts` (`published`, `unreadable`, `missing`, `readers`), `people` (state `published`, `unreadable`, `missing` or `reader`), `shared`, `reader_key`, and a `note` when there is no key. |
+| `query people\|coverage\|episodes\|usage\|summaries\|augmentations\|habits` | JSON over the cache. `people` carries each person's `state` and `counts`; every other result carries `scope` (`published`, `unreadable`, `missing`, `readers`: lists of person slugs) and `filters`. |
+| `report inputs (--since Nd \| --period YYYY-MM) [--person P]... [--team T] [--recent N] [--top N]` | One document with every number the report mode uses: `period`, `coverage` (`published`, `missing`, `unreadable`, `readers`, `people`, `gaps`), `totals`, `usage`, `people`, `augmentations`, `habits`, `token_data`, `private`. |
 | `report save --dir DIR [--team-md]` | Validate `DIR/report.json`, fill `id`, `generated_at`, `generated_by`, encrypt it and `DIR/report.md`, store them, audit, commit. `--team-md` also stores `DIR/team.md` unencrypted and refuses it when it names a person. |
 | `report list` / `report show ID` | Reports in the cache; one report as `{report, markdown, team_markdown}`. |
 | `memory add --subject-type org\|team\|person [--subject S] --fact TEXT [--source S]` | Append a fact (default source `chat`). |
@@ -136,13 +143,22 @@ Readers (all of these read `cache/reader/`, so `sync` comes first; `memory` and 
 
 A flag used with a `query` it does not apply to is a handled failure (exit 1). Usage metrics are `episodes`, `sessions`, `tool_calls`, `tokens`, `active_minutes`, `people`. Lists of people are always sorted by person slug, never by a number.
 
-Phase 6, in progress (see `modes/schedule.md`, `modes/dashboard.md`, `modes/update.md`; flags as registered today):
+Scheduling, the dashboard and updating (see `modes/schedule.md`, `modes/dashboard.md`, `modes/update.md`):
 
 | Command | Does |
 | --- | --- |
-| `schedule install [--weekday mon..sun] [--hour H] [--days N] [--dry-run]` / `status` / `remove` / `run [--days N]` / `ack` | A weekly local collect through launchd or cron. It only collects. |
-| `dashboard build [--since Nd] [--period YYYY-MM] [--team T] [--out PATH] [--max-episodes N]` | Reader: one static HTML file over the cache. |
-| `update check` / `update apply` | Compare the tool's own checkout with origin; fast-forward it and run doctor. |
+| `schedule install [--weekday mon\|tue\|wed\|thu\|fri\|sat\|sun] [--hour H] [--days N] [--dry-run]` | Schedule `schedule run --days N` once a week for this user: a LaunchAgent on macOS (`~/Library/LaunchAgents/io.agentscan.collect.plist`), one marked line in the user's crontab on Linux. Defaults: Monday, 09:00 local time, 8 days. Installing again replaces the entry; every other crontab line is kept as it was. When `AGENTSCAN_HOME` is set, the entry carries the data root as `paths.home()` gives it (absolute, and refused when inside this repository). `--dry-run` prints the entry and writes nothing. Any other platform is a handled failure that prints the command to schedule by hand. Output: `installed`, `dry_run`, `platform`, `mechanism` (`launchd` or `cron`), `weekday`, `hour`, `days`, `command`, `agentscan_home`, `target`, `entry`, `log`, `pending`, `rule`. |
+| `schedule status` | Output: `installed`, `supported`, `platform`, `mechanism`, `schedule` (`weekday`, `hour`, `days`, `command`, `agentscan_home`, and `loaded` for launchd), `target`, `log`, `last_run`, `pending` (the content of `local/pending.json`, or null), `rule`. |
+| `schedule remove` | Remove the LaunchAgent or the marked crontab line. Output: `removed`, `mechanism`, `target`. |
+| `schedule run [--days N]` | What the schedule runs: collect the last N days (default 8) from every source, record the run in `local/schedule.json`, and write `local/pending.json`. It never analyzes, builds, validates or publishes. |
+| `schedule ack` | Delete `local/pending.json`. Output: `cleared`. |
+| `dashboard build [--since Nd] [--period YYYY-MM] [--team T] [--out PATH] [--max-episodes N]` | Reader: write one self-contained HTML file from the reader cache. With neither `--since` nor `--period` the window is everything published so far. The default path is `cache/reader/dashboard.html`, mode 0600; `--out` may point elsewhere, but not inside this repository. `--max-episodes` caps the embedded episode list (default 5000, newest first); totals always count every episode. Output: `path`, `bytes`, `inside_reader_cache`, `generated_at`, `synced_at`, `org`, `window`, `team`, `people` (`published`, `missing`, `unreadable`, `readers`), `totals`, `episodes_embedded`, `episodes_total`, `episodes_truncated`, `warning`. |
+| `update check` | Describe the tool's own checkout and compare it with `origin` after a fetch: `version`, `repo`, `branch`, `commit`, `clean`, `changed_files`, `untracked`, `remote`, `upstream`, `fetched`, `fetch_error`, `state`, `explain`, `behind`, `ahead`, `incoming`, `can_apply`. Offline or no remote is a state, not a failure. |
+| `update apply` | `git pull --ff-only` when the tree is clean and origin is ahead, then run `doctor`. It never merges, rebases or discards local changes: uncommitted changes, a diverged or detached checkout, no remote and an unreachable origin are handled failures. Already up to date still runs `doctor`. Output: `updated`, `repo`, `branch`, `from`, `to`, `commits`, `version_before`, `version_after`, `doctor`. |
+
+Every scheduling output carries `rule`: the schedule only collects, analysis happens when the person next runs the analyze mode, and nothing is published without their explicit yes. Scheduled sharing and scheduled reports do not exist (see `docs/PLAN.md`).
+
+The dashboard page makes no network request: styles, script and data are inline, a Content-Security-Policy meta tag forbids everything else, and the embedded JSON has `<`, `>`, `&`, U+2028 and U+2029 escaped. People are listed by person slug everywhere. The file holds decrypted episode text, so it is as sensitive as the reader cache; it sits inside that cache by default so the next `sync`, which rebuilds the cache, removes it.
 
 ## Local layer (`AGENTSCAN_HOME`, default `~/.agentscan`)
 
@@ -163,16 +179,22 @@ local/reports/                        the person's private reports (Markdown), a
 local/shared/                         plaintext mirror of what is or will be in the vault under people/{person}/
 local/publish-state.json              what the last publish wrote: {version, vault, person, readers_fingerprint,
                                       last_published, files: {rel: sha256 of the plaintext}}
+local/schedule.log                    stdout and stderr of every scheduled run (the launchd or cron entry appends to it)
+local/schedule.json                   {schema_version, last_run}: the last `schedule run`, whether it succeeded or failed
+local/pending.json                    written by `schedule run`, deleted by `schedule ack`: collected, not yet analyzed
 cache/vault-{hash}/                   git vault clone; cache/vault-{hash}.lock beside it
 cache/pinned-readers.json             the readers document the user last confirmed, kept to show a change as a difference
 cache/reader/                         decrypted view of the vault, same layout without `.age`
 cache/reader/index.json               what the last sync found (see below); written last
+cache/reader/dashboard.html           written by `dashboard build`; decrypted content, removed by the next sync
 cache/reader.building-{pid}/          where a sync builds the next cache before swapping it in
 ```
 
 `local/publish-state.json` is how a publish knows what changed: a file is written when its plaintext hash differs from the recorded one, when it is absent from the vault, or when the readers fingerprint differs from the recorded one (then every file is). A state recorded for another vault or person is ignored.
 
-`cache/reader/index.json`: `{schema_version, synced_at, vault: {type, url}, org, reader_key, readers_fingerprint, counts: {published, unreadable, missing}, people: [{person, name, email, role, teams, state, periods, last_published, files}], shared: {reports, reports_unreadable, facts: "ok"|"absent"|"unreadable", trends, trends_unreadable}, note?}`.
+`local/schedule.json`'s `last_run` is `{at, ok, days}` plus, on success, `sessions`, `human_sessions`, `automated_sessions`, `prompts`, `threads_written`, `secrets_redacted`, `sources` (source id to session count) and `notes`; on failure, `error`. `local/pending.json` holds the same counts with `schema_version`, `date` (local date of the latest run), `collected_at`, `days`, `captured_start`, `captured_end`, `sources`, `notes`, `first_collected_at` and `runs` (scheduled runs since the last `ack`). Neither file holds prompt text.
+
+`cache/reader/index.json`: `{schema_version, synced_at, vault: {type, url}, org, reader_key, readers_fingerprint, counts: {published, unreadable, missing, readers}, people: [{person, name, email, role, teams, state, periods, last_published, files}], shared: {reports, reports_unreadable, facts: "ok"|"absent"|"unreadable", trends, trends_unreadable}, note?}`.
 
 `config.json`:
 
@@ -194,7 +216,7 @@ Every record has `"schema_version": 1`. Schemas live in `schemas/{name}.json` an
 - free-form objects: `report.sections`, `report.totals`, `trend.supporting_data`, `audit.data`;
 - typed maps from a free key to a checked value: `episode.work_mix`, `episode.signals`, `summary.work_mix` (name -> count), `inventory.skills`, `inventory.commands`, `inventory.mcp_servers` (tool -> list of names).
 
-`report.coverage` is strict: three lists of person slugs. Every top-level property of every schema is required.
+`report.coverage` is strict: three required lists of person slugs and one optional list, `readers`. Every top-level property of every schema is required.
 
 **Thread** (`local/threads`, local only, no schema file). The collector's normalized session:
 
@@ -237,7 +259,7 @@ Work kinds: `edit:code|docs|config|data|other`, `bash`, `bash:test|build|commit|
  "signals": {"test": 2}}
 ```
 
-The local file `local/episodes.jsonl` holds the same shape for every episode including sensitive ones, plus local-only keys `session_id`, `first_prompt`, `last_prompt`. Sharing drops those keys, drops sensitive episodes, and blanks `project` and `ticket` unless `share.projects` is true in config and `policy.share_projects` is true in the manifest. No command changes the manifest's policy yet; it is `false` in every vault `vault init` creates.
+The local file `local/episodes.jsonl` holds the same shape for every episode including sensitive ones, plus local-only keys `session_id`, `first_prompt`, `last_prompt`. Sharing drops those keys, drops sensitive episodes, and blanks `project` and `ticket` unless `share.projects` is true in config (`config set --share-projects on`, each person's own choice) and `policy.share_projects` is true in the manifest (`vault policy --share-projects on`, the vault owner's choice). The policy is `false` in every vault `vault init` creates. Turning either switch off blanks the names again at the person's next build and publish; earlier versions of the files stay in a git vault's history.
 
 ### How an episode's numbers are computed (`scripts/episodes.py`)
 
@@ -283,11 +305,11 @@ The local file `local/episodes.jsonl` holds the same shape for every episode inc
 
 **Status** (`status`, clear): `{schema_version, person, last_published, periods: ["2026-11"]}`. `periods` is every month that has shared episodes or a shared summary. A month with episodes and no summary yet is listed (the reader derives the same list from file names when a status file is absent); a month that only a scan window touches is not. Before the first publish the local copy carries `last_published: "1970-01-01T00:00:00Z"`.
 
-**Manifest** (`manifest`, `agentscan.json`, clear): `{schema_version, org, created, roster: [{email, name, role, teams: []}], policy: {share_projects: false}}`. `vault init` and `vault join` add the acting person to the roster, readers included. A roster member with nothing in the vault is `missing` to a reader, so a reader who only reads is listed as missing too.
+**Manifest** (`manifest`, `agentscan.json`, clear): `{schema_version, org, created, roster: [{email, name, role, teams: []}], policy: {share_projects: false}}`. `vault init` and `vault join` add the acting person to the roster, readers included. A roster member with nothing in the vault is `missing` to a reader, unless their email is in `readers.json`: then their state is `reader` (see Reader cache). `vault policy` is the only command that changes `policy`. The manifest cannot be protected the way `readers.json` can, because everyone who joins writes their roster entry to it: anyone who can push can change the policy. Each change is in the audit log, and each person's own `share.projects` stays the second switch.
 
 **Readers** (`readers`, `readers.json`, clear): `{schema_version, readers: [{name, email, key: "age1...", scope: "all" | ["team"]}]}`. Fingerprint = sha256 of `canonical_json(readers.json)`.
 
-**Report** (`report`): `{schema_version, id, title, focus, period_start, period_end, generated_at, generated_by, people: [person], coverage: {published: [person], missing: [person], unreadable: [person]}, totals: {...}, sections: {...}}`. `totals` and `sections` are free-form. `id` is `{period_end date}-{slug of title}` unless given. Stored with `report.md`.
+**Report** (`report`): `{schema_version, id, title, focus, period_start, period_end, generated_at, generated_by, people: [person], coverage: {published: [person], missing: [person], unreadable: [person], readers?: [person]}, totals: {...}, sections: {...}}`. `coverage.readers` is optional so that reports saved before it existed stay valid. `totals` and `sections` are free-form. `id` is `{period_end date}-{slug of title}` unless given. Stored with `report.md`.
 
 **Fact** (`fact`): `{schema_version, id, subject_type: org|team|person, subject, fact, source, created, created_by, deleted: false}`. `id` is `f-` plus eight hex characters; a person subject is stored as the slug. Forgetting appends a line with the same id and `deleted: true`; the last line for an id wins.
 
@@ -298,6 +320,7 @@ The local file `local/episodes.jsonl` holds the same shape for every episode inc
 | Event | Written by | Target | Data |
 | --- | --- | --- | --- |
 | `vault.init`, `vault.join` | `vault init`, `vault join` | org | `person` |
+| `vault.policy` | `vault policy --share-projects` (only when the value changed) | org | `share_projects` (the new value) |
 | `readers.add`, `readers.remove` | `readers add`, `readers remove` | reader email | `readers` (count) |
 | `share.publish` | `share publish` | person | `files`, `periods` |
 | `report.save` | `report save` | report id | `people` (count), `team_md` |
@@ -357,11 +380,13 @@ The git backend shells out to `git`, keeps its clone in `cache/vault-{sha256(url
 
 - The cache is rebuilt from scratch on every sync, in a side folder that replaces the old cache at the end.
 - **Unreadable is all-or-nothing per person.** If any one of a person's data files does not open with the reader key, the person's state is `unreadable` and none of their records enter the cache. Only the clear `status.json` is copied. This keeps every number in a query either complete for a person or absent.
-- `missing` is a roster member with no status file and no data files. `published` means every file opened.
+- `published` means every file opened. A person with a status file and no data files is `published` too.
+- `missing` is a roster member with no status file and no data files whose email is not in `readers.json`.
+- `reader` is a roster member with no status file and no data files whose email is in `readers.json` (compared as person slugs, so case does not matter). Such a person is here to read. They are counted and listed under `readers`, never under `missing`, in `sync` counts, `query people` counts, every `scope`, `report inputs` coverage and the dashboard, and they are never a coverage gap. A reader who publishes is `published` or `unreadable` like anyone else, and someone removed from `readers.json` is `missing` again at the next sync.
 - Without a reader key only unencrypted files are read, and the index carries a `note`.
 - A report is cached only when `report.json` opens; otherwise its id is listed under `shared.reports_unreadable`.
 
-`report inputs` lists `coverage.gaps` as `{person, kind, detail}`. Kinds: `missing`, `unreadable`, `months_not_published` (a month of the window that is not in the person's status `periods` and that none of their scan windows reaches into), `no_coverage_in_window`, `coverage_ends_before_period_end` (per source).
+`report inputs` lists `coverage.people` (one row per person in scope, with `state`) and `coverage.gaps` as `{person, kind, detail}`. A `reader` has a row and no gap. Kinds: `missing`, `unreadable`, `months_not_published` (a month of the window that is not in the person's status `periods` and that none of their scan windows reaches into), `no_coverage_in_window`, `coverage_ends_before_period_end` (per source).
 
 ## Memory and trends
 

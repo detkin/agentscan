@@ -126,6 +126,14 @@ class RuleTest(GateCase):
         self.edit_episode(sensitivity="maybe")
         self.assertEqual(self.rules(), ["schema", "sensitivity"])
 
+    def test_a_line_separator_inside_a_string_is_not_a_line_boundary(self):
+        # U+2028, U+2029 and U+0085 are written raw; they must neither break the record nor shift
+        # the line number of a finding in a later record.
+        self.edit_episode(0, objective="one\u2028two\u2029three\x85four\x0cfive")
+        self.assertEqual(validate.run(), [])
+        self.edit_episode(1, sensitivity="sensitive")
+        self.only("sensitivity", EPISODES, 2)
+
     def test_each_local_only_key(self):
         for key, value in (("session_id", "native-1"), ("first_prompt", 1), ("last_prompt", 4),
                            ("text", "please fix it")):

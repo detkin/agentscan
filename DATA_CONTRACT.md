@@ -4,7 +4,7 @@ Three layers. The boundary between them is the main rule of this project.
 
 ## 1. System layer (this repository)
 
-`AGENTS.md`, `modes/`, `scripts/`, `schemas/`, `templates/`, `.agents/`, docs. Updated by pulling the repository. Contains no user data.
+`AGENTS.md`, `modes/`, `scripts/`, `schemas/`, `templates/`, `.agents/`, `.claude/` (a link to the skill in `.agents/`), `.claude-plugin/`, docs. Updated by pulling the repository. Contains no user data.
 
 ## 2. Local layer (never shared)
 
@@ -20,8 +20,10 @@ Lives under the data root, `~/.agentscan/` by default (`AGENTSCAN_HOME` override
 | `local/reports/` | The person's private reports |
 | `local/shared/` | Plaintext of exactly what has been or will be published, kept so it can be re-encrypted |
 | `local/publish-state.json` | Hashes of what the last publish wrote and the readers fingerprint it was encrypted for |
+| `local/schedule.log`, `local/schedule.json`, `local/pending.json` | The weekly scheduled collect: its output, the result of the last run, and a note that sessions were collected and not yet analyzed. Counts and dates only |
 | `keys/` | A reader's private key, if this person is a reader |
 | `cache/` | Clones of git vaults, the decrypted reader cache, the last confirmed readers list |
+| `cache/reader/dashboard.html` | A reader's static dashboard, built from the reader cache. Holds decrypted episode text and per-person numbers; the next sync removes it |
 
 Nothing in this layer is ever written to a vault except the contents of `local/shared/`, and only after encryption. The one exception to encryption is a folder vault with no readers at all (single-person local use), where the files are written in the clear. A reader also writes reports, facts and trends to the vault; those never contain anything from the local layer of the people they describe.
 

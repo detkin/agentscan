@@ -91,7 +91,8 @@ def add_filter_flags(parser, episode_filters=True):
 # --- people ---
 
 def scope(index, flt):
-    """The people a query covers, by state. Each list is sorted by person slug."""
+    """The people a query covers, by state: `published`, `unreadable`, `missing` and `readers` (people
+    who are in readers.json and have published nothing). Each list is sorted by person slug."""
     known = dict((p["person"], p) for p in index["people"])
     for person in flt.persons:
         if person not in known:
@@ -104,17 +105,17 @@ def scope(index, flt):
         if flt.team and flt.team not in (entry.get("teams") or []):
             continue
         chosen.append(entry)
-    return dict((state, [p["person"] for p in chosen if p["state"] == state]) for state in reader.STATES)
+    return reader.by_state(chosen)
 
 
 def people(index, flt):
     flt.reject_episode_filters("query people")
     sc = scope(index, flt)
-    wanted = set(sc[reader.PUBLISHED] + sc[reader.UNREADABLE] + sc[reader.MISSING])
+    wanted = set(person for listed in sc.values() for person in listed)
     rows = [dict((k, p.get(k)) for k in ("person", "name", "email", "role", "teams", "state", "periods",
                                          "last_published"))
             for p in sorted(index["people"], key=lambda p: p["person"]) if p["person"] in wanted]
-    return {"people": rows, "counts": dict((state, len(sc[state])) for state in reader.STATES)}
+    return {"people": rows, "counts": dict((name, len(listed)) for name, listed in sc.items())}
 
 
 def _teams_of(index):
@@ -351,4 +352,6 @@ def scope_lines(sc):
         lines.append("Not readable with your key: %s" % ", ".join(sc[reader.UNREADABLE]))
     if sc[reader.MISSING]:
         lines.append("Nothing published: %s" % ", ".join(sc[reader.MISSING]))
+    if sc.get(reader.READERS):
+        lines.append("Readers (read only, nothing to publish): %s" % ", ".join(sc[reader.READERS]))
     return lines

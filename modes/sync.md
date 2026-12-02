@@ -16,7 +16,7 @@ python3 scripts/agentscan.py sync --json
 
 From the command's JSON only. Do not open files in the cache or the vault to count anything.
 
-- `counts`: how many people are `published`, `unreadable` and `missing`.
+- `counts`: how many people are `published`, `unreadable` and `missing`, and how many are `readers` who publish nothing.
 - `people`, in the order given (it is alphabetical by folder name, not by any number): name, state, `periods` and `last_published`.
 - `shared`: how many reports and trend files were opened, whether facts were opened, and any `reports_unreadable` or `trends_unreadable`.
 
@@ -26,7 +26,10 @@ Explain the states in plain words:
 | --- | --- |
 | `published` | This key opened everything the person has in the vault. |
 | `unreadable` | The person has published, but at least one of their files is not encrypted to this key. None of their records are in the cache. |
-| `missing` | The person is on the roster and has nothing in the vault. |
+| `missing` | The person is on the roster, is not a reader, and has nothing in the vault. |
+| `reader` | The person is on the roster and in the readers list, and has nothing in the vault. They are here to read. Counted under `readers`, never under `missing`. |
+
+A reader who also publishes is `published` like anyone else.
 
 For an `unreadable` person, give the likely reasons and nothing more:
 
@@ -37,6 +40,7 @@ For an `unreadable` person, give the likely reasons and nothing more:
 ## Tone
 
 - `missing` is a fact about the data, not about the person. State it once ("nothing published yet") and move on. Do not suggest chasing, reminding or escalating, and do not speculate about why.
+- `reader` is not a gap. Say "reader" and nothing more: no "has not published", no "nothing yet". Leave readers out of any count of who is expected to publish.
 - Do not compare people by how recently or how much they published.
 - Peers can see who published and when; nobody can see content without a reader key. Do not describe a reader as able to see raw sessions or prompts. Those never leave each person's machine.
 

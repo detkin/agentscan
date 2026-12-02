@@ -16,8 +16,17 @@ For everyone, once per machine. Sets the profile and sharing preference, creates
 
 ## 3. Sharing preference
 
-- Project and ticket names are left out of everything shared unless the user turns them on here and the vault's policy allows it too.
-- Ask once, default off. Run `config set --share-projects on` only on a clear yes.
+Project and ticket names are left out of everything shared unless two switches are both on:
+
+| Switch | Command | Whose decision |
+| --- | --- | --- |
+| The vault's policy | `vault policy --share-projects on --json` | Whoever owns the vault, for everyone in it. Off in every new vault. |
+| The person's own setting | `config set --share-projects on --json` | Each person, for their own records. Off by default. |
+
+- Ask the user once about their own setting, default off. Run `config set --share-projects on` only on a clear yes.
+- Do not run `vault policy --share-projects on` for someone who is joining a vault. It changes what the whole team may share, it is recorded in the vault's audit log under their name, and it is the owner's call. Run it only when the user is the vault's owner and asks for it.
+- The vault does not exist yet at this step. After step 4, `vault policy --json` shows both switches and `projects_shared`, which is true only when both are on. If the user turned their own setting on and the policy is off, say so: their names stay out until the owner turns the policy on.
+- Turning either switch off takes the names out of the person's files at their next publish. Earlier versions stay in a git vault's history.
 
 ## 4. Vault
 

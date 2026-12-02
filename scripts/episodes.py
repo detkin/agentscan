@@ -135,7 +135,7 @@ def read_analysis(path=None):
     rows, problems = [], []
     try:
         with open(path, "r", encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
+            lines = handle.read().split("\n")  # not splitlines(): see jsonio.loads_jsonl
     except FileNotFoundError:
         return rows, problems
     for number, line in enumerate(lines, 1):

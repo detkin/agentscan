@@ -463,9 +463,14 @@ class TeamGitVaultTest(unittest.TestCase):
         return dict((g["key"], g) for g in doc["groups"]), doc
 
     def assert_missing(self, persons):
-        """Dee and the manager are on the roster and publish nothing. Tom is too once his test has run."""
-        self.assertEqual(sorted(set(persons) - set([self.tom.person])), sorted([self.dee.person, self.rae.person]))
+        """Dee is on the roster, is not a reader and publishes nothing: she is the one missing person.
+        Tom is too once his test has run and he is no longer a reader. The manager is never missing."""
+        self.assertEqual(sorted(set(persons) - set([self.tom.person])), [self.dee.person])
         self.assertEqual(persons, sorted(persons))
+
+    def assert_readers(self, persons):
+        """The manager reads and publishes nothing: a reader, in a list of her own."""
+        self.assertEqual(persons, [self.rae.person])
 
     def republish_everyone(self):
         """Bring every engineer back to a published, pinned state (after a readers change)."""
@@ -508,7 +513,9 @@ class TeamGitVaultTest(unittest.TestCase):
             self.assertTrue(doctor["ok"], (user.slug, doctor))
         status = run(self.rae, "vault", "status")
         self.assertEqual([p["person"] for p in status["published"]], sorted(u.person for u in self.engineers))
-        self.assert_missing(status["not_published"])
+        # `vault status` lists who has published, whatever their part: the manager has not either.
+        self.assertEqual(sorted(set(status["not_published"]) - set([self.tom.person])),
+                         sorted([self.dee.person, self.rae.person]))
         self.assertEqual(sorted(r["email"] for r in status["roster"] if r["email"] != self.tom.email),
                          sorted(u.email for u in self.engineers + [self.dee, self.rae]))
 
@@ -519,6 +526,11 @@ class TeamGitVaultTest(unittest.TestCase):
             self.assertEqual(states[user.person], "published")
         self.assertEqual(synced["counts"]["published"], 3)
         self.assertEqual(synced["counts"]["unreadable"], 0)
+        # The manager is on the roster, reads and never publishes: a reader, not a missing publisher.
+        self.assertEqual((states[self.rae.person], states[self.dee.person]), ("reader", "missing"))
+        self.assertEqual(synced["counts"]["readers"], 1)
+        self.assert_missing([p["person"] for p in synced["people"] if p["state"] == "missing"])
+        self.assertEqual(synced["counts"]["missing"], len([s for s in states.values() if s == "missing"]))
 
         groups, doc = self.by_person()
         self.assertEqual(sorted(groups), sorted(u.person for u in self.engineers))
@@ -550,15 +562,20 @@ class TeamGitVaultTest(unittest.TestCase):
             self.assertEqual(theirs, sorted(shared_episodes(user), key=lambda e: e["id"]))
 
     def test_every_query_runs_and_agrees_with_the_totals(self):
+        run(self.rae, "sync")      # the cache may date from another test, when the readers list was different
         _, by_person = self.by_person()
         totals = by_person["totals"]
         published = sorted(u.person for u in self.engineers)
         self.assertEqual((by_person["scope"]["published"], by_person["scope"]["unreadable"]), (published, []))
         self.assert_missing(by_person["scope"]["missing"])
+        self.assert_readers(by_person["scope"]["readers"])
 
         people = run(self.rae, "query", "people")
         self.assertEqual((people["counts"]["published"], people["counts"]["unreadable"]), (3, 0))
         self.assertEqual(people["counts"]["missing"], len(by_person["scope"]["missing"]))
+        self.assertEqual(people["counts"]["readers"], 1)
+        states = dict((p["person"], p["state"]) for p in people["people"])
+        self.assertEqual((states[self.rae.person], states[self.dee.person]), ("reader", "missing"))
         self.assertEqual([p["person"] for p in people["people"]], sorted(p["person"] for p in people["people"]))
         web = run(self.rae, "query", "people", "--team", "web")
         self.assertEqual([(p["person"], p["state"]) for p in web["people"]],
@@ -659,6 +676,13 @@ class TeamGitVaultTest(unittest.TestCase):
         self.assertEqual(inputs["coverage"]["missing"], [self.dee.person])
         self.assertEqual(inputs["coverage"]["published"], [self.cy.person])
         self.assertIn({"person": self.dee.person, "kind": "missing", "detail": ""}, inputs["coverage"]["gaps"])
+        # The manager is not on a team, and is a reader: in no missing list and no gap, with or without a team.
+        whole = run(self.rae, "report", "inputs", "--since", "30d")["coverage"]
+        self.assert_missing(whole["missing"])
+        self.assert_readers(whole["readers"])
+        self.assertEqual(people[self.rae.person]["state"], "reader")
+        self.assertEqual([g for g in whole["gaps"] if g["person"] == self.rae.person], [])
+        self.assertEqual(dict((p["person"], p["state"]) for p in whole["people"])[self.rae.person], "reader")
         self.assertEqual([p["person"] for p in inputs["people"]], [self.cy.person])
         self.assertNotIn("people/%s/status.json" % self.dee.person, self.remote_tree())
 
@@ -746,6 +770,7 @@ class TeamGitVaultTest(unittest.TestCase):
         self.assertEqual(inputs["totals"], by_person["totals"])
         self.assertEqual(inputs["coverage"]["published"], published)
         self.assert_missing(inputs["coverage"]["missing"])
+        self.assert_readers(inputs["coverage"]["readers"])
         self.assertEqual(inputs["coverage"]["unreadable"], [])
         # Everyone who published scanned up to today: no month in the window counts as not published.
         self.assertEqual([g for g in inputs["coverage"]["gaps"] if g["kind"] == "months_not_published"], [])
@@ -767,7 +792,8 @@ class TeamGitVaultTest(unittest.TestCase):
         report = {"schema_version": 1, "title": "E2E team report", "focus": "",
                   "period_start": inputs["period"]["start"], "period_end": inputs["period"]["end"],
                   "people": inputs["coverage"]["published"],
-                  "coverage": dict((k, inputs["coverage"][k]) for k in ("published", "missing", "unreadable")),
+                  "coverage": dict((k, inputs["coverage"][k]) for k in ("published", "missing", "unreadable",
+                                                                        "readers")),
                   "totals": inputs["totals"],
                   "sections": {"coverage": "Three people on the roster have published.",
                                "people": dict((p, "Synthetic description.") for p in published),
@@ -928,6 +954,16 @@ class TeamGitVaultTest(unittest.TestCase):
             states = dict((p["person"], p["state"]) for p in run(tom, "sync")["people"])
             self.assertEqual([states[u.person] for u in (ann, bo, cy, self.dee)],
                              ["published", "unreadable", "unreadable", "missing"])
+            # Tom and the manager are readers who publish nothing, in Tom's view and in the manager's.
+            self.assertEqual((states[tom.person], states[rae.person]), ("reader", "reader"))
+            hers = run(rae, "sync")
+            self.assertEqual(dict((p["person"], p["state"]) for p in hers["people"])[tom.person], "reader")
+            self.assertEqual((hers["counts"]["readers"], hers["counts"]["missing"]), (2, 1))
+            scope = run(rae, "query", "usage")["scope"]
+            self.assertEqual((scope["readers"], scope["missing"]), (sorted([rae.person, tom.person]), [self.dee.person]))
+            coverage = run(rae, "report", "inputs", "--since", "30d")["coverage"]
+            self.assertEqual(coverage["readers"], sorted([rae.person, tom.person]))
+            self.assertEqual([g for g in coverage["gaps"] if g["person"] in (rae.person, tom.person)], [])
 
             # Bo and Cy confirm and publish. Cy is on another team: still closed to Tom.
             for user in (bo, cy):
@@ -974,6 +1010,9 @@ class TeamGitVaultTest(unittest.TestCase):
             self.republish_everyone()
         states = dict((p["person"], p["state"]) for p in run(tom, "sync")["people"])
         self.assertEqual([states[u.person] for u in self.engineers], ["unreadable"] * 3)
+        # No longer a reader, still on the roster, nothing published: Tom is now missing. The manager is not.
+        self.assertEqual((states[tom.person], states[rae.person], states[self.dee.person]),
+                         ("missing", "reader", "missing"))
 
     def test_publish_and_sync_are_idempotent(self):
         heads = [self.head()]

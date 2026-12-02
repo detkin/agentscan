@@ -21,7 +21,7 @@ python3 scripts/agentscan.py dashboard build --since 30d --team platform --json
 - `--out PATH` writes somewhere other than the default, `cache/reader/dashboard.html` under the data root. A path inside this repository is refused.
 - `--max-episodes N` caps the episode list (default 5000, newest first). Totals and breakdowns always count every episode.
 
-From the output show: `path`, the `window`, how many people are `published`, `missing` and `unreadable`, `episodes_total`, and the `warning`, word for word.
+From the output show: `path`, the `window`, how many people are `published`, `missing` and `unreadable` (and how many `readers` publish nothing), `episodes_total`, and the `warning`, word for word.
 
 ## 3. Sensitivity
 
@@ -37,7 +37,7 @@ Do not open the file in a hosted preview, paste its contents into the conversati
 
 | Section | From |
 | --- | --- |
-| Coverage | Who has published, who has not, whose records this key cannot open, months and last publish date. Plain status. |
+| Coverage | Who has published, who has not, whose records this key cannot open, months and last publish date. Plain status. A reader who publishes nothing is shown as "Reader" and is not counted among the people expected to publish. |
 | Totals | Episodes, sessions, tool calls, active time, tokens, people. |
 | Usage over time | Bars by week, with a measure selector and a table view. |
 | Breakdowns | By source, work type, activity and team. |
@@ -51,7 +51,7 @@ The page makes no network request. Styles, script and data are inside the file.
 ## How to talk about it
 
 - People are listed alphabetically everywhere. There is no ranking, score or colour that grades a person, and none should be added in conversation: do not read the habits table aloud as who is ahead or behind.
-- `missing` and `unreadable` are facts about the data. State them once. Do not suggest chasing anyone.
+- `missing` and `unreadable` are facts about the data. State them once. Do not suggest chasing anyone. A "Reader" row is not a gap at all: say nothing about it beyond the word.
 - Token numbers exist for some sources only. A zero means not recorded.
 - If the user wants a different view (another grouping, one person over time), use `query` (see `modes/ask.md`). Do not edit the HTML by hand, and do not count from cache files.
 

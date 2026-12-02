@@ -148,7 +148,8 @@ def build(index, since=None, period=None, team=None, out=None, max_episodes=DEFA
             "inside_reader_cache": _inside(path, paths.reader_cache()),
             "generated_at": data["generated_at"], "synced_at": data["synced_at"], "org": data["org"],
             "window": data["window"], "team": data["team"],
-            "people": {"published": cov["published"], "missing": cov["missing"], "unreadable": cov["unreadable"]},
+            "people": {"published": cov["published"], "missing": cov["missing"], "unreadable": cov["unreadable"],
+                       "readers": cov["readers"]},
             "totals": data["totals"], "episodes_embedded": len(data["episodes"]),
             "episodes_total": data["episodes_total"], "episodes_truncated": data["episodes_truncated"],
             "warning": WARNING}

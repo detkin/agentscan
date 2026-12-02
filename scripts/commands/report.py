@@ -12,8 +12,9 @@ def inputs(args):
     doc = report.inputs(index, flt, recent=args.recent, top=args.top)
     cov, totals = doc["coverage"], doc["totals"]
     lines = ["Report inputs %s to %s" % (doc["period"]["start"], doc["period"]["end"]),
-             "Published %d, missing %d, unreadable %d; %d gaps"
-             % (len(cov["published"]), len(cov["missing"]), len(cov["unreadable"]), len(cov["gaps"]))]
+             "Published %d, missing %d, unreadable %d, readers who do not publish %d; %d gaps"
+             % (len(cov["published"]), len(cov["missing"]), len(cov["unreadable"]), len(cov["readers"]),
+                len(cov["gaps"]))]
     lines += query.table([totals], list(query.METRICS))
     lines.append("Use --json for the full document.")
     output.emit(args, doc, lines)

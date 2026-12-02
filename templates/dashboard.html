@@ -196,7 +196,10 @@ footer { color: var(--muted); font-size: .82rem; padding-bottom: 40px; }
   var D = JSON.parse(document.getElementById("agentscan-data").textContent);
   var METRICS = [["episodes", "Episodes"], ["sessions", "Sessions"], ["tool_calls", "Tool calls"],
                  ["active_minutes", "Active minutes"], ["tokens", "Tokens"], ["people", "People"]];
-  var STATE = {published: "Published", missing: "Nothing published", unreadable: "Not readable with this key"};
+  var STATE = {published: "Published", missing: "Nothing published", unreadable: "Not readable with this key",
+               reader: "Reader"};
+  // Readers who publish nothing are here to read: they are listed, and never counted as expected to publish.
+  var READERS = (D.coverage.readers || []).length, PUBLISHERS = D.people.length - READERS;
   var PAGE = 50;
 
   function $(id) { return document.getElementById(id); }
@@ -271,8 +274,10 @@ footer { color: var(--muted); font-size: .82rem; padding-bottom: 40px; }
   function coverage() {
     var c = D.coverage, byPerson = {};
     c.people.forEach(function (p) { byPerson[p.person] = p; });
-    $("coverage-sub").textContent = c.published.length + " of " + D.people.length +
-      " people have published records this key opens. People are in alphabetical order.";
+    $("coverage-sub").textContent = c.published.length + " of " + PUBLISHERS +
+      " people have published records this key opens." +
+      (READERS ? " " + READERS + (READERS === 1 ? " more is a reader" : " more are readers") + " and publish nothing." : "") +
+      " People are in alphabetical order.";
     table($("coverage-table"), null,
       [{label: "Person"}, {label: "Teams"}, {label: "Status"}, {label: "Months published"},
        {label: "Last published"}, {label: "Sources in window"}],
@@ -534,7 +539,7 @@ footer { color: var(--muted); font-size: .82rem; padding-bottom: 40px; }
       "People are listed alphabetically by their identifier everywhere. Nothing on this page is a ranking, and small differences between people usually reflect different work, not different skill."
     ];
     if (D.coverage.missing.length || D.coverage.unreadable.length) {
-      items.push((D.coverage.missing.length + D.coverage.unreadable.length) + " of " + D.people.length +
+      items.push((D.coverage.missing.length + D.coverage.unreadable.length) + " of " + PUBLISHERS +
         " people are not in any number on this page (see Coverage).");
     }
     if (D.episodes_truncated) {

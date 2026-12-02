@@ -84,7 +84,8 @@ class ReportInputsTest(ReportCase):
     def test_coverage_lists_and_gaps(self):
         doc = self.run_json("report", "inputs", "--period", "2026-11")
         cov = doc["coverage"]
-        self.assertEqual((cov["published"], cov["missing"], cov["unreadable"]), (rs.PEOPLE, [rs.DEE], []))
+        self.assertEqual((cov["published"], cov["missing"], cov["unreadable"], cov["readers"]),
+                         (rs.PEOPLE, [rs.DEE], [], []))
         by_person = dict((p["person"], p) for p in cov["people"])
         self.assertEqual(sorted(by_person), [rs.ANN, rs.BO, rs.CY, rs.DEE])
         self.assertEqual(by_person[rs.BO]["sources"], ["codex"])
@@ -102,6 +103,34 @@ class ReportInputsTest(ReportCase):
         self.assertIn((rs.ANN, "no_coverage_in_window"), kinds)
         self.assertEqual(september["totals"]["episodes"], 0)
 
+    def test_readers_who_publish_nothing_are_listed_and_are_not_gaps(self):
+        before = self.run_json("report", "inputs", "--period", "2026-11")
+        self.assertEqual(rs.readers_join_roster(self.made), [rs.RAE, rs.TOM])
+        self.run_json("sync")
+        doc = self.run_json("report", "inputs", "--period", "2026-11")
+        cov = doc["coverage"]
+        self.assertEqual((cov["published"], cov["missing"], cov["unreadable"], cov["readers"]),
+                         (rs.PEOPLE, [rs.DEE], [], [rs.RAE, rs.TOM]))
+        self.assertEqual(cov["gaps"], before["coverage"]["gaps"])
+        self.assertEqual(sorted(set(g["person"] for g in cov["gaps"])), [rs.CY, rs.DEE])
+        rows = dict((p["person"], p) for p in cov["people"])
+        self.assertEqual(sorted(rows), [rs.ANN, rs.BO, rs.CY, rs.DEE, rs.RAE, rs.TOM])
+        self.assertEqual((rows[rs.RAE]["state"], rows[rs.RAE]["sources"], rows[rs.RAE]["windows"]),
+                         ("reader", [], []))
+        for key in ("totals", "usage", "people", "augmentations", "habits", "token_data", "private"):
+            self.assertEqual(doc[key], before[key], key)
+        team = self.run_json("report", "inputs", "--period", "2026-11", "--team", "platform")
+        self.assertEqual((team["coverage"]["readers"], team["coverage"]["missing"]), ([rs.TOM], []))
+        code, out, _ = self.cli("report", "inputs", "--period", "2026-11")
+        self.assertEqual(code, 0)
+        self.assertIn("Published 3, missing 1, unreadable 0, readers who do not publish 2; 2 gaps", out)
+        # The team-scoped reader gets the same list.
+        tom = self.made["team_reader_home"]
+        self.run_json("sync", home=tom)
+        theirs = self.run_json("report", "inputs", "--period", "2026-11", home=tom)["coverage"]
+        self.assertEqual((theirs["readers"], theirs["missing"], theirs["unreadable"]),
+                         ([rs.RAE, rs.TOM], [rs.DEE], [rs.CY]))
+
     def test_a_scanned_month_with_nothing_published_is_not_a_gap(self):
         # Ann published October and November. Her November scan ran into the first days of December
         # and found nothing to share there: December is not "not published". Bo's scans stop in
@@ -109,7 +138,7 @@ class ReportInputsTest(ReportCase):
         import report  # noqa: PLC0415
         index = {"people": [{"person": p, "name": "", "state": "published", "periods": list(rs.PERIODS),
                              "last_published": "2026-12-02T08:00:00Z"} for p in (rs.ANN, rs.BO)]}
-        sc = {"published": [rs.ANN, rs.BO], "missing": [], "unreadable": []}
+        sc = {"published": [rs.ANN, rs.BO], "missing": [], "unreadable": [], "readers": []}
 
         def scan(person, end):
             return {"person": person, "source": "claude-code", "captured_start": "2026-11-02T08:00:00Z",
@@ -244,6 +273,21 @@ class ReportSaveTest(ReportCase):
         self.assertEqual((tom_list["reports"], tom_list["unreadable"]), ([], [REPORT_ID]))
         code, _, _ = self.cli("report", "show", REPORT_ID, home=tom)
         self.assertEqual(code, 1)
+
+    def test_coverage_may_list_readers_and_older_reports_without_the_list_stay_valid(self):
+        schema.check(dict(report_doc(), id="x", generated_at="2026-12-01T00:00:00Z", generated_by="rae"), "report")
+        with_readers = report_doc()
+        with_readers["coverage"]["readers"] = [rs.RAE, rs.TOM]
+        saved = self.run_json("report", "save", "--dir", self.write_dir(with_readers))
+        self.run_json("sync")
+        shown = self.run_json("report", "show", saved["id"])
+        self.assertEqual(shown["report"]["coverage"]["readers"], [rs.RAE, rs.TOM])
+        for bad in (["Rae Diaz"], "rae-example-com", [1]):
+            broken = report_doc()
+            broken["coverage"]["readers"] = bad
+            code, _, err = self.cli("report", "save", "--dir", self.write_dir(broken, name="bad"))
+            self.assertEqual(code, 2, bad)
+            self.assertIn("readers", err)
 
     def test_given_fields_are_kept_and_a_second_save_replaces(self):
         doc = report_doc(id="2026-11-custom", generated_at="2026-12-01T00:00:00Z", generated_by="someone-else")

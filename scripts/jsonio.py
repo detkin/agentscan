@@ -26,7 +26,14 @@ def dumps_jsonl(rows):
 
 
 def loads_jsonl(text):
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+    """Parse JSONL text. Records are separated by "\\n" only.
+
+    Not `str.splitlines()`: that also splits on U+2028, U+2029, U+0085 and other separators, and
+    json.dumps with ensure_ascii=False writes those three raw inside a string (it escapes every
+    character below U+0020, so "\\n", "\\r" and form feed never appear raw in a record). A "\\r"
+    left by a "\\r\\n" line ending is whitespace to json.loads.
+    """
+    return [json.loads(line) for line in text.split("\n") if line.strip()]
 
 
 def _ensure_parent(path):
