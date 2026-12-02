@@ -47,7 +47,7 @@ For habits that are absent or rare, do not list shortcomings. Pick at most three
 - **`verified_edit_share` is null** when no prompt in the month had an edit. Say "not measurable", not zero.
 - **`peak_parallel_sessions`** counts sessions whose start and end overlap. A session left open overnight inflates it. Call it a habit only when `detail.days` shows several sessions on the same days as well.
 - **Test and build detection** matches common commands. A team-specific test command is not caught. If `test_runs` looks low for someone whose episodes are full of testing, say the command may not be recognized.
-- **Tokens** are recorded for some tools only. `sources[].has_token_data` false means not recorded.
+- **Tokens** are input plus output tokens; cache reads and cache writes are left out so tools can be compared. They are recorded for some tools only. `sources[].has_token_data` false means not recorded.
 - **Thread-level names.** Skill, MCP server and sub-agent names are known per session, not per prompt. In a session with several episodes each episode that made that kind of call lists all of the session's names.
 - **`interrupts`** cannot be placed on a prompt. They are counted on the first episode of their session.
 - **Small samples mislead.** Under about ten sessions, describe what you see and say the window is short.

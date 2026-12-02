@@ -1,7 +1,7 @@
 """Thin wrappers around the `age` and `age-keygen` binaries.
 
-This module is named crypt.py by the spec. It shadows the old standard-library module of the same
-name (removed in Python 3.13) because scripts/ is first on sys.path; nothing here needs that module.
+Named agecrypt, not crypt: a module called crypt.py in scripts/ would shadow the deprecated
+standard-library `crypt` module on Python 3.9 to 3.12.
 """
 
 import os

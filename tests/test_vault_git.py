@@ -9,7 +9,7 @@ from tests.vault_support import (EXAMPLES, as_home, bare_repo, make_identity, ne
 import agentscan
 import audit
 import config
-import crypt
+import agecrypt
 import jsonio
 import paths
 import readers
@@ -213,7 +213,7 @@ class GitVaultRecordsTest(GitVaultCase):
         home_r = os.path.join(self.tmp, "data-r")
         with as_home(home_r):
             cfg_r, vault_r = self.user(home_r, "rae@example.com", "Rae Diaz", ())
-            reader_key = crypt.keygen()
+            reader_key = agecrypt.keygen()
             self.init_vault(vault_r)
             doc = readers.add(readers.load(vault_r), "Rae Diaz", "rae@example.com", reader_key, "all")
             vault_r.commit("add reader", [readers.save(vault_r, doc)])
@@ -256,7 +256,7 @@ class GitVaultRecordsTest(GitVaultCase):
             cfg_f, vault_f = self.user(home_fresh, "rae@example.com", "Rae Diaz", ())
             identity = os.path.join(home_r, "keys", "reader.key")
             outsider = os.path.join(self.tmp, "outsider.key")
-            crypt.keygen(outsider)
+            agecrypt.keygen(outsider)
             checked = set()
             for rel_under, (kind, body) in person_files.items():
                 rel = layout.person_file("ann-lee-example-com", rel_under)
@@ -266,7 +266,7 @@ class GitVaultRecordsTest(GitVaultCase):
                 self.assertEqual(plain, body)
                 schema.check(json.loads(plain.decode("utf-8").splitlines()[0] if rel_under.endswith(".jsonl")
                                         else plain.decode("utf-8")), kind)
-                with self.assertRaises(crypt.CryptError):
+                with self.assertRaises(agecrypt.CryptError):
                     store.read_decrypted(vault_f, rel, outsider)
                 checked.add(kind)
             for rel, (kind, body) in shared.items():
@@ -274,7 +274,7 @@ class GitVaultRecordsTest(GitVaultCase):
                 self.assertEqual(plain, body)
                 schema.check(json.loads(plain.decode("utf-8").splitlines()[0] if ".jsonl" in rel
                                         else plain.decode("utf-8")), kind)
-                with self.assertRaises(crypt.CryptError):
+                with self.assertRaises(agecrypt.CryptError):
                     store.read_decrypted(vault_f, rel, outsider)
                 checked.add(kind)
             self.assertEqual(store.read_decrypted(vault_f, layout.report_md("2026-11-monthly"), identity),

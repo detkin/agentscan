@@ -22,11 +22,11 @@ One JSON document holds everything:
 | Key | Holds |
 | --- | --- |
 | `period` | `start`, `end`, the `months` in the window |
-| `coverage` | `published`, `missing`, `unreadable`; per person the periods published, sources and covered windows; `gaps` |
+| `coverage` | `published`, `missing`, `unreadable`; `people`: per person the periods published, sources and covered windows; `gaps`, each `{person, kind, detail}` with kind `missing`, `unreadable`, `months_not_published` (nothing published for the month and no scan window reaching into it), `no_coverage_in_window` or `coverage_ends_before_period_end` |
 | `totals` | episodes, sessions, tool_calls, tokens, active_minutes, people |
 | `usage` | `by_week`, `by_source`, `by_work_type`, `by_activity`, `by_team` (a person on two teams counts in both) |
 | `people` | per person: `totals`, `work_types`, `activities`, `sources`, `top_augmentations`, `habits` and `narrative` per period, `recent_episodes` (objective and summary), `private` |
-| `augmentations` | `people_total` and, per skill, MCP server or agent: calls, sessions, `people`, `people_list` |
+| `augmentations` | `people_total`, and `items`: per skill, MCP server or agent the calls, sessions, `people`, `people_list` |
 | `habits` | per period: each person's habits, the `medians` across people, and how many people each median `counted` |
 | `token_data` | per source whether token numbers exist |
 | `private` | per person, counts of episodes held back as sensitive. Counts only |
@@ -69,7 +69,7 @@ Write `report.json` next to it:
 - People appear in the order the script gives (alphabetical by folder name). Do not reorder them.
 - A per-person number is fine as description ("ran tests in most editing sessions"). The same number as a score is not.
 - Sources log different amounts. A person with few tool calls on a source that does not log them is not a person who did less. Say so where it matters.
-- Tokens: sum or compare them only across sources where `has_token_data` is true, and say which sources those are.
+- Tokens are input plus output tokens; cache reads and cache writes are not counted. Sum or compare them only across sources where `has_token_data` is true, and say which sources those are.
 - Sensitive work appears only as the count in `private`, and only where it explains coverage. Never guess what it was.
 - Thin data: with fewer than a handful of episodes for a person or a period, say that the picture is partial instead of drawing a conclusion.
 - Never include prompt text, file paths, secrets or email addresses.

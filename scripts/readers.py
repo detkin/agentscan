@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-import crypt
+import agecrypt
 import jsonio
 import paths
 import schema
@@ -60,7 +60,7 @@ def add(doc, name, email, key, scope):
     key = (key or "").strip()
     if not email:
         raise UserError("a reader needs an email")
-    if not crypt.is_public_key(key):
+    if not agecrypt.is_public_key(key):
         raise UserError("not an age public key (expected age1...): %s" % key)
     entry = {"name": (name or "").strip(), "email": email, "key": key, "scope": parse_scope(scope)}
     kept = [r for r in doc.get("readers", []) if r.get("email", "").lower() != email]
@@ -109,7 +109,7 @@ def describe(reader):
 
 
 def _snapshot_file():
-    return paths.cache("pinned-readers.json")
+    return paths.pinned_readers_file()
 
 
 def pinned_snapshot(config):

@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title><!--AGENTSCAN_TITLE--></title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f6f6f4; --surface: #ffffff; --text: #191919; --muted: #5c5c5c; --line: #dfdfdb;
+  --soft: #efefec; --bar: #257de0; --focus: #1a5fb4; --notice: #fbf3dc; --notice-line: #d9c58a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #121212; --surface: #1b1b1b; --text: #efefef; --muted: #a8a8a8; --line: #353535;
+    --soft: #262626; --bar: #338ced; --focus: #8fc0f7; --notice: #2b2616; --notice-line: #6b5b24;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--page); color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main, header.top, footer { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+header.top { padding-top: 28px; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 4px; font-weight: 650; }
+h2 { font-size: 1.1rem; margin: 0 0 4px; font-weight: 650; }
+h3 { font-size: .95rem; margin: 20px 0 6px; font-weight: 650; }
+p { margin: 0 0 10px; }
+.muted, .sub { color: var(--muted); }
+.sub { margin: 0 0 14px; font-size: .9rem; }
+.notice { background: var(--notice); border: 1px solid var(--notice-line); border-radius: 8px;
+  padding: 10px 14px; margin: 16px 0 0; font-size: .9rem; }
+nav.jump { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 16px 0 0; font-size: .9rem; }
+nav.jump a { color: var(--text); text-decoration: underline; text-decoration-color: var(--line);
+  text-underline-offset: 3px; }
+nav.jump a:hover { text-decoration-color: var(--text); }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 18px 20px 20px; margin: 18px 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 12px 0 0; }
+.tile { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.tile .label { color: var(--muted); font-size: .82rem; }
+.tile .value { font-size: 1.6rem; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.tile .note { color: var(--muted); font-size: .78rem; }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -4px; padding: 0 4px; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+caption { text-align: left; color: var(--muted); font-size: .85rem; padding: 0 0 6px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { font-weight: 600; color: var(--muted); font-size: .8rem; white-space: nowrap;
+  border-bottom: 1px solid var(--muted); }
+tbody th { font-weight: 500; white-space: nowrap; }
+#breakdown-grid tbody th { white-space: normal; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tfoot th, tfoot td { font-weight: 600; background: var(--soft); border-bottom: 0; }
+tfoot tr.counted th, tfoot tr.counted td { font-weight: 400; color: var(--muted); font-size: .8rem; }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+.share { display: flex; align-items: center; gap: 8px; min-width: 110px; }
+.share i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--bar); min-width: 1px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; margin: 10px 0 12px; }
+.controls label { display: flex; flex-direction: column; gap: 3px; font-size: .8rem; color: var(--muted); }
+.controls .grow { flex: 1 1 220px; }
+select, input[type=search], button { font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--muted); border-radius: 6px; padding: 6px 9px; min-height: 34px; max-width: 100%; }
+input[type=search] { width: 100%; }
+button { cursor: pointer; }
+button:hover { background: var(--soft); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.chart { position: relative; margin: 4px 0 0; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; }
+.chart .bar { fill: var(--bar); pointer-events: none; }
+.chart .hit { fill: transparent; }
+.chart .bar.on { opacity: .75; }
+.tip { position: absolute; pointer-events: none; background: var(--text); color: var(--surface);
+  border-radius: 6px; padding: 5px 9px; font-size: .8rem; white-space: nowrap; transform: translate(-50%, -100%);
+  z-index: 2; }
+details { margin: 10px 0 0; }
+summary { cursor: pointer; color: var(--muted); font-size: .88rem; }
+details[open] > summary { margin-bottom: 8px; }
+ul.plain { margin: 0; padding-left: 18px; }
+ul.plain li { margin: 2px 0; }
+ol.episodes { list-style: none; margin: 0; padding: 0; }
+ol.episodes > li { padding: 12px 0; border-top: 1px solid var(--line); }
+.episodes .objective { font-weight: 600; overflow-wrap: anywhere; }
+.episodes .summary { overflow-wrap: anywhere; margin: 2px 0 4px; }
+.episodes .meta { color: var(--muted); font-size: .84rem; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.count { color: var(--muted); font-size: .88rem; margin: 0 0 4px; }
+.more { margin: 12px 0 0; }
+footer { color: var(--muted); font-size: .82rem; padding-bottom: 40px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 520px) {
+  main, header.top, footer { padding: 0 12px; }
+  section { padding: 14px 14px 16px; }
+  th, td { padding: 6px 8px; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile .value { font-size: 1.35rem; }
+}
+@media print { section { break-inside: avoid; } .controls, .more, nav.jump { display: none; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1 id="title">agentscan dashboard</h1>
+  <p class="sub" id="subtitle"></p>
+  <p class="notice" role="note"><strong>Sensitive.</strong> This file holds decrypted episode text and
+  per-person numbers. Keep it with the reader cache. Do not commit it or pass it to anyone who is not a reader of
+  this vault.</p>
+  <noscript><p class="notice">This page needs JavaScript to draw its tables and chart. The script and the data
+  are inside this file; nothing is loaded from anywhere else.</p></noscript>
+  <nav class="jump" aria-label="Sections">
+    <a href="#coverage">Coverage</a><a href="#totals">Totals</a><a href="#time">Over time</a>
+    <a href="#breakdowns">Breakdowns</a><a href="#augmentations">Augmentations</a><a href="#habits">Habits</a>
+    <a href="#episodes">Episodes</a><a href="#caveats">Caveats</a>
+  </nav>
+</header>
+<main>
+  <section id="coverage" aria-labelledby="h-coverage">
+    <h2 id="h-coverage">Coverage</h2>
+    <p class="sub" id="coverage-sub"></p>
+    <div class="scroll"><table id="coverage-table"></table></div>
+    <details id="gaps" hidden><summary></summary><ul class="plain"></ul></details>
+  </section>
+
+  <section id="totals" aria-labelledby="h-totals">
+    <h2 id="h-totals">Totals</h2>
+    <p class="sub">Across the people whose records this key opens, for the window above.</p>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section id="time" aria-labelledby="h-time">
+    <h2 id="h-time">Usage over time</h2>
+    <p class="sub">By week, Monday to Sunday. A week without a bar has no published episodes; that is not the
+    same as no use.</p>
+    <div class="controls">
+      <label>Measure <select id="metric"></select></label>
+    </div>
+    <div class="chart" id="chart">
+      <svg id="chart-svg" aria-labelledby="chart-label"><title id="chart-label">Usage by week</title></svg>
+    </div>
+    <details><summary>Show as a table</summary><div class="scroll"><table id="week-table"></table></div></details>
+  </section>
+
+  <section id="breakdowns" aria-labelledby="h-breakdowns">
+    <h2 id="h-breakdowns">Breakdowns</h2>
+    <p class="sub">Rows are in alphabetical order. The bar shows each row's share of episodes.</p>
+    <div class="grid2" id="breakdown-grid"></div>
+  </section>
+
+  <section id="augmentations" aria-labelledby="h-augmentations">
+    <h2 id="h-augmentations">Augmentation adoption</h2>
+    <p class="sub" id="aug-sub"></p>
+    <div class="scroll"><table id="aug-table"></table></div>
+  </section>
+
+  <section id="habits" aria-labelledby="h-habits">
+    <h2 id="h-habits">Habits</h2>
+    <p class="sub">One month at a time, from each person's published summary. People are in alphabetical order.
+    The median is across the people counted for that habit.</p>
+    <div class="controls"><label>Month <select id="habit-period"></select></label></div>
+    <div class="scroll"><table id="habit-table"></table></div>
+    <p class="sub" id="habit-note" style="margin-top:10px"></p>
+  </section>
+
+  <section id="episodes" aria-labelledby="h-episodes">
+    <h2 id="h-episodes">Episodes</h2>
+    <p class="sub">Objectives and summaries as each person published them, newest first.</p>
+    <div class="controls">
+      <label class="grow">Search <input type="search" id="f-text" placeholder="Objective or summary" autocomplete="off"></label>
+      <label>Person <select id="f-person"></select></label>
+      <label>Source <select id="f-source"></select></label>
+      <label>Work type <select id="f-work_type"></select></label>
+      <label>Activity <select id="f-activity"></select></label>
+    </div>
+    <p class="count" id="episode-count" aria-live="polite"></p>
+    <ol class="episodes" id="episode-list"></ol>
+    <div class="more"><button type="button" id="episode-more" hidden>Show more</button></div>
+  </section>
+
+  <section id="caveats" aria-labelledby="h-caveats">
+    <h2 id="h-caveats">Data caveats</h2>
+    <ul class="plain" id="caveat-list"></ul>
+    <h3>Token data by source</h3>
+    <div class="scroll"><table id="token-table"></table></div>
+  </section>
+</main>
+<footer><p id="foot"></p></footer>
+
+<script type="application/json" id="agentscan-data">/*AGENTSCAN_DATA*/</script>
+<script>
+(function () {
+  "use strict";
+  var D = JSON.parse(document.getElementById("agentscan-data").textContent);
+  var METRICS = [["episodes", "Episodes"], ["sessions", "Sessions"], ["tool_calls", "Tool calls"],
+                 ["active_minutes", "Active minutes"], ["tokens", "Tokens"], ["people", "People"]];
+  var STATE = {published: "Published", missing: "Nothing published", unreadable: "Not readable with this key"};
+  var PAGE = 50;
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, props, kids) {
+    var node = document.createElement(tag), key;
+    for (key in (props || {})) {
+      if (key === "text") { node.textContent = props[key]; }
+      else if (key === "cls") { node.className = props[key]; }
+      else { node.setAttribute(key, props[key]); }
+    }
+    (kids || []).forEach(function (kid) { if (kid) { node.appendChild(kid); } });
+    return node;
+  }
+  function num(value) {
+    if (value === null || value === undefined) { return "–"; }
+    if (typeof value !== "number") { return String(value); }
+    return (Math.round(value * 100) / 100).toLocaleString("en-US");
+  }
+  function day(ts) { return ts ? String(ts).slice(0, 10) : "–"; }
+  function stamp(ts) { return ts ? String(ts).slice(0, 16).replace("T", " ") + " UTC" : "unknown"; }
+  function words(key) { var t = String(key).replace(/_/g, " ").replace(/^prs$/, "PRs"); return t.charAt(0).toUpperCase() + t.slice(1); }
+  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } return node; }
+
+  var NAMES = {};
+  D.people.forEach(function (p) { NAMES[p.person] = p.name || p.person; });
+  function who(person) { return NAMES[person] || person; }
+
+  function table(node, caption, heads, rows, foot) {
+    clear(node);
+    if (caption) { node.appendChild(el("caption", {text: caption})); }
+    node.appendChild(el("thead", null, [el("tr", null, heads.map(function (h) {
+      return el("th", {scope: "col", cls: h.num ? "num" : "", text: h.label});
+    }))]));
+    var body = el("tbody");
+    rows.forEach(function (row) {
+      body.appendChild(el("tr", null, row.map(function (cell, i) {
+        if (cell && cell.nodeType) { return el("td", null, [cell]); }
+        return el(i === 0 ? "th" : "td", i === 0 ? {scope: "row", text: cell} :
+                  {cls: heads[i].num ? "num" : "", text: cell});
+      })));
+    });
+    if (!rows.length) {
+      body.appendChild(el("tr", null, [el("td", {colspan: String(heads.length), cls: "muted", text: "Nothing to show."})]));
+    }
+    node.appendChild(body);
+    if (foot && foot.length) {
+      node.appendChild(el("tfoot", null, foot.map(function (row) {
+        return el("tr", {cls: row.cls || ""}, row.cells.map(function (cell, i) {
+          return el(i === 0 ? "th" : "td", i === 0 ? {scope: "row", text: cell} :
+                    {cls: heads[i].num ? "num" : "", text: cell});
+        }));
+      })));
+    }
+  }
+
+  // --- header ---
+  function header() {
+    var w = D.window;
+    $("title").textContent = (D.org ? D.org + ": " : "") + "how the team works with AI coding agents";
+    var range = day(w.start) + " to " + day(w.end);
+    var bits = [w.period ? "Month " + w.period : (w.all_published ? "Everything published so far (" + range + ")"
+                                                                    : "Last " + w.since_days + " days (" + range + ")")];
+    if (D.team) { bits.push("team " + D.team); }
+    bits.push("vault synced " + stamp(D.synced_at));
+    bits.push("built " + stamp(D.generated_at));
+    $("subtitle").textContent = bits.join(" · ");
+    $("foot").textContent = "agentscan " + D.tool_version + ". Built from the reader cache; rebuild after each sync. " +
+      "This page loads nothing from the network.";
+  }
+
+  // --- coverage ---
+  function coverage() {
+    var c = D.coverage, byPerson = {};
+    c.people.forEach(function (p) { byPerson[p.person] = p; });
+    $("coverage-sub").textContent = c.published.length + " of " + D.people.length +
+      " people have published records this key opens. People are in alphabetical order.";
+    table($("coverage-table"), null,
+      [{label: "Person"}, {label: "Teams"}, {label: "Status"}, {label: "Months published"},
+       {label: "Last published"}, {label: "Sources in window"}],
+      D.people.map(function (p) {
+        var cov = byPerson[p.person] || {};
+        return [who(p.person), (p.teams || []).join(", ") || "–", STATE[p.state] || p.state,
+                (p.periods || []).join(", ") || "–", day(p.last_published), (cov.sources || []).join(", ") || "–"];
+      }));
+    var gaps = c.gaps.filter(function (g) { return g.kind !== "missing" && g.kind !== "unreadable"; });
+    if (!gaps.length) { return; }
+    var box = $("gaps"), list = box.querySelector("ul");
+    box.hidden = false;
+    box.querySelector("summary").textContent = "What the window does not cover (" + gaps.length + ")";
+    gaps.forEach(function (g) {
+      var text = g.kind === "months_not_published" ? "nothing published for " + g.detail.split(",").join(", ")
+        : g.kind === "no_coverage_in_window" ? "no scan recorded inside the window"
+        : g.kind === "coverage_ends_before_period_end" ? "scan of " + g.detail.replace(" through ", " ends ")
+        : words(g.kind) + (g.detail ? ": " + g.detail : "");
+      list.appendChild(el("li", {text: who(g.person) + ": " + text}));
+    });
+  }
+
+  // --- totals ---
+  function totals() {
+    var t = D.totals, noTokens = D.token_data.filter(function (s) { return !s.has_token_data; }).length;
+    var tiles = [
+      ["People with data", num(t.people), "of " + D.people.length + " on the roster shown"],
+      ["Episodes", num(t.episodes), "units of work, as analyzed"],
+      ["Sessions", num(t.sessions), ""],
+      ["Tool calls", num(t.tool_calls), ""],
+      ["Active hours", num(Math.round(t.active_minutes / 6) / 10), num(t.active_minutes) + " minutes"],
+      ["Tokens", num(t.tokens), noTokens ? noTokens + " of " + D.token_data.length + " sources record none" : ""]
+    ];
+    var box = $("tiles");
+    tiles.forEach(function (tile) {
+      box.appendChild(el("div", {cls: "tile"}, [el("div", {cls: "label", text: tile[0]}),
+        el("div", {cls: "value", text: tile[1]}), tile[2] ? el("div", {cls: "note", text: tile[2]}) : null]));
+    });
+  }
+
+  // --- weekly chart ---
+  function weeks() {
+    var rows = D.usage.by_week.filter(function (g) { return /^\d{4}-\d{2}-\d{2}$/.test(g.key); });
+    if (!rows.length) { return []; }
+    var have = {}, out = [];
+    rows.forEach(function (g) { have[g.key] = g; });
+    var cursor = new Date(rows[0].key + "T00:00:00Z"), last = new Date(rows[rows.length - 1].key + "T00:00:00Z");
+    while (cursor <= last && out.length < 520) {
+      var key = cursor.toISOString().slice(0, 10);
+      out.push(have[key] || {key: key, empty: true});
+      cursor = new Date(cursor.getTime() + 7 * 86400000);
+    }
+    return out;
+  }
+  function niceMax(value) {
+    if (value <= 0) { return 1; }
+    var pow = Math.pow(10, Math.floor(Math.log(value) / Math.LN10)), unit = value / pow;
+    return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * pow;
+  }
+  function short(value) {
+    if (value >= 1e6) { return (Math.round(value / 1e5) / 10) + "M"; }
+    if (value >= 1e4) { return Math.round(value / 1e3) + "k"; }
+    return num(value);
+  }
+  var WEEKS = weeks(), tip = null;
+  function chart() {
+    var svg = $("chart-svg"), ns = svg.namespaceURI, box = $("chart"), metric = $("metric").value;
+    var label = METRICS.filter(function (m) { return m[0] === metric; })[0][1];
+    function s(tag, attrs, text) {
+      var node = document.createElementNS(ns, tag), key;
+      for (key in attrs) { node.setAttribute(key, attrs[key]); }
+      if (text !== undefined) { node.textContent = text; }
+      return node;
+    }
+    Array.prototype.slice.call(svg.querySelectorAll("g")).forEach(function (g) { svg.removeChild(g); });
+    $("chart-label").textContent = label + " by week";
+    var W = Math.max(280, box.clientWidth), H = W < 520 ? 220 : 260;
+    var pad = {l: 44, r: 8, t: 12, b: 26}, iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svg.setAttribute("height", H);
+    var root = svg.appendChild(s("g", {}));
+    if (!WEEKS.length) {
+      root.appendChild(s("text", {x: W / 2, y: H / 2, "text-anchor": "middle", "class": "axis"}, "No episodes in this window."));
+      return;
+    }
+    var max = niceMax(Math.max.apply(null, WEEKS.map(function (w) { return w[metric] || 0; })));
+    var i, y;
+    for (i = 0; i <= 4; i += 1) {
+      y = pad.t + ih - (ih * i / 4);
+      root.appendChild(s("line", {x1: pad.l, x2: W - pad.r, y1: y, y2: y, "class": "grid"}));
+      root.appendChild(s("text", {x: pad.l - 6, y: y + 4, "text-anchor": "end", "class": "axis"}, short(max * i / 4)));
+    }
+    var band = iw / WEEKS.length, bw = Math.max(2, Math.min(24, band - 2));
+    var every = Math.max(1, Math.ceil(46 / band));
+    WEEKS.forEach(function (w, n) {
+      var value = w[metric] || 0, h = value / max * ih, x = pad.l + band * n + (band - bw) / 2, top = pad.t + ih - h;
+      var r = Math.min(4, bw / 2, h);
+      var hit = s("rect", {x: pad.l + band * n, y: pad.t, width: band, height: ih, "class": "hit", tabindex: "0",
+                           role: "img", "aria-label": "Week of " + w.key + ": " + (w.empty ? "no published episodes" : num(value) + " " + label.toLowerCase())});
+      var bar = s("path", {"class": "bar", d: h > 0 ? "M" + x + "," + (pad.t + ih) + "V" + (top + r) + "Q" + x + "," + top + " " + (x + r) + "," + top +
+        "H" + (x + bw - r) + "Q" + (x + bw) + "," + top + " " + (x + bw) + "," + (top + r) + "V" + (pad.t + ih) + "Z" : ""});
+      function show() {
+        hide();
+        bar.setAttribute("class", "bar on");
+        tip = el("div", {cls: "tip", text: "Week of " + w.key + ": " + (w.empty ? "no published episodes" : num(value) + " " + label.toLowerCase())});
+        var cx = (pad.l + band * n + band / 2) / W * box.clientWidth;
+        tip.style.left = Math.min(Math.max(cx, 90), box.clientWidth - 90) + "px";
+        tip.style.top = Math.max(top - 6, 14) + "px";
+        tip.owner = bar;
+        box.appendChild(tip);
+      }
+      hit.addEventListener("mouseenter", show);
+      hit.addEventListener("focus", show);
+      hit.addEventListener("mouseleave", hide);
+      hit.addEventListener("blur", hide);
+      root.appendChild(hit);
+      root.appendChild(bar);
+      if (n % every === 0) {
+        root.appendChild(s("text", {x: pad.l + band * n + band / 2, y: H - 8, "text-anchor": "middle", "class": "axis"}, w.key.slice(5)));
+      }
+    });
+  }
+  function hide() {
+    if (tip) { tip.owner.setAttribute("class", "bar"); tip.parentNode.removeChild(tip); tip = null; }
+  }
+  function time() {
+    var select = $("metric");
+    METRICS.forEach(function (m) { select.appendChild(el("option", {value: m[0], text: m[1]})); });
+    select.addEventListener("change", chart);
+    var pending = 0;
+    window.addEventListener("resize", function () {
+      window.clearTimeout(pending);
+      pending = window.setTimeout(function () { hide(); chart(); }, 120);
+    });
+    chart();
+    table($("week-table"), "Weeks with published episodes",
+      [{label: "Week of"}].concat(METRICS.map(function (m) { return {label: m[1], num: true}; })),
+      D.usage.by_week.map(function (g) { return [g.key].concat(METRICS.map(function (m) { return num(g[m[0]]); })); }));
+  }
+
+  // --- breakdowns ---
+  function breakdowns() {
+    var grid = $("breakdown-grid"), all = D.totals.episodes || 0;
+    [["by_source", "By source", "Source", ""], ["by_work_type", "By work type", "Work type", ""],
+     ["by_activity", "By activity", "Activity", ""],
+     ["by_team", "By team", "Team", "A person on two teams counts in both."]].forEach(function (spec) {
+      var holder = el("div", null, [el("h3", {text: spec[1]})]), wrap = el("div", {cls: "scroll"}), t = el("table");
+      table(t, spec[3] || null,
+        [{label: spec[2]}, {label: "Episodes", num: true}, {label: "Share of episodes"}, {label: "Sessions", num: true},
+         {label: "Tool calls", num: true}, {label: "Active min", num: true}, {label: "People", num: true}],
+        D.usage[spec[0]].map(function (g) {
+          var pct = all ? Math.round(g.episodes / all * 100) : 0;
+          var bar = el("div", {cls: "share"}, [el("i"), el("span", {cls: "muted", text: pct + "%"})]);
+          bar.firstChild.style.width = Math.max(1, Math.round(pct * 0.7)) + "px";
+          return [g.key, num(g.episodes), bar, num(g.sessions), num(g.tool_calls), num(g.active_minutes), num(g.people)];
+        }));
+      wrap.appendChild(t);
+      holder.appendChild(wrap);
+      grid.appendChild(holder);
+    });
+  }
+
+  // --- augmentations ---
+  function augmentations() {
+    var a = D.augmentations, kinds = {skill: "Skill", mcp: "MCP server", agent: "Agent"};
+    $("aug-sub").textContent = "Skills, MCP servers and agents named in published summaries. " +
+      a.people_total + (a.people_total === 1 ? " person has" : " people have") + " a summary in this window.";
+    table($("aug-table"), null,
+      [{label: "Name"}, {label: "Kind"}, {label: "Calls", num: true}, {label: "Sessions", num: true},
+       {label: "People using it", num: true}],
+      a.items.map(function (item) {
+        return [item.name, kinds[item.kind] || item.kind, num(item.calls), num(item.sessions),
+                item.people + " of " + a.people_total];
+      }));
+  }
+
+  // --- habits ---
+  function habits() {
+    var periods = Object.keys(D.habits).sort(), select = $("habit-period");
+    if (!periods.length) {
+      select.parentNode.parentNode.hidden = true;
+      table($("habit-table"), null, [{label: "Person"}], []);
+      return;
+    }
+    periods.forEach(function (p) { select.appendChild(el("option", {value: p, text: p})); });
+    select.value = periods[periods.length - 1];
+    function draw() {
+      var h = D.habits[select.value];
+      table($("habit-table"), "Habits for " + h.period,
+        [{label: "Person"}].concat(h.habits.map(function (name) { return {label: words(name), num: true}; })),
+        h.people.map(function (p) {
+          return [who(p.person)].concat(h.habits.map(function (name) { return num(p.habits[name]); }));
+        }),
+        [{cells: ["Median"].concat(h.habits.map(function (name) { return num(h.medians[name]); }))},
+         {cls: "counted", cells: ["People counted"].concat(h.habits.map(function (name) { return num(h.counted[name]); }))}]);
+      $("habit-note").textContent = h.without_summary.length ?
+        "No summary for this month: " + h.without_summary.map(who).join(", ") + "." : "";
+    }
+    select.addEventListener("change", draw);
+    draw();
+  }
+
+  // --- episodes ---
+  function episodes() {
+    var shown = PAGE, list = $("episode-list"), more = $("episode-more");
+    var fields = ["person", "source", "work_type", "activity"];
+    fields.forEach(function (field) {
+      var select = $("f-" + field), seen = {};
+      select.appendChild(el("option", {value: "", text: "All"}));
+      D.episodes.forEach(function (e) { if (e[field]) { seen[e[field]] = true; } });
+      Object.keys(seen).sort().forEach(function (value) {
+        select.appendChild(el("option", {value: value, text: field === "person" ? who(value) : value}));
+      });
+      select.addEventListener("change", function () { shown = PAGE; draw(); });
+    });
+    $("f-text").addEventListener("input", function () { shown = PAGE; draw(); });
+    more.addEventListener("click", function () { shown += PAGE; draw(); });
+    function matches() {
+      var text = $("f-text").value.trim().toLowerCase();
+      return D.episodes.filter(function (e) {
+        for (var i = 0; i < fields.length; i += 1) {
+          var want = $("f-" + fields[i]).value;
+          if (want && e[fields[i]] !== want) { return false; }
+        }
+        return !text || ((e.objective || "") + "\n" + (e.summary || "")).toLowerCase().indexOf(text) !== -1;
+      });
+    }
+    function draw() {
+      var rows = matches();
+      clear(list);
+      rows.slice(0, shown).forEach(function (e) {
+        var meta = [day(e.started), who(e.person), e.source, e.work_type, e.activity,
+                    num(e.active_minutes) + " min", num(e.prompts) + " prompts", num(e.tool_calls) + " tool calls"];
+        if (e.tokens) { meta.push(num(e.tokens) + " tokens"); }
+        list.appendChild(el("li", null, [
+          el("div", {cls: "objective", text: e.objective || "(no objective)"}),
+          e.summary ? el("div", {cls: "summary", text: e.summary}) : null,
+          el("div", {cls: "meta"}, meta.filter(Boolean).map(function (m) { return el("span", {text: m}); }))]));
+      });
+      $("episode-count").textContent = "Showing " + Math.min(shown, rows.length) + " of " + rows.length +
+        (rows.length === D.episodes.length ? "" : " matching") + " episodes" +
+        (D.episodes_truncated ? " (the file holds the most recent " + D.episodes.length + " of " + D.episodes_total + ")" : "") + ".";
+      more.hidden = rows.length <= shown;
+    }
+    draw();
+  }
+
+  // --- caveats ---
+  function caveats() {
+    var list = $("caveat-list"), held = 0;
+    D.held_back.forEach(function (p) { held += p.episodes || 0; });
+    var without = D.token_data.filter(function (s) { return !s.has_token_data; }).map(function (s) { return s.source; });
+    var items = [
+      "The vault was synced " + stamp(D.synced_at) + ". Anything published after that is not here; run sync and rebuild.",
+      without.length ? "No token numbers for: " + without.join(", ") + ". A zero there means not recorded, not none used. Token totals cover the other sources only."
+                     : "Every source in this window records token numbers.",
+      "Sources record different amounts of detail. A source with few tool calls may simply not log them.",
+      "Only what each person chose to publish is counted. " + (held ? num(held) + " episodes were held back as sensitive (a count is all that is shared)." : "No held-back episodes are reported for this window."),
+      "People are listed alphabetically by their identifier everywhere. Nothing on this page is a ranking, and small differences between people usually reflect different work, not different skill."
+    ];
+    if (D.coverage.missing.length || D.coverage.unreadable.length) {
+      items.push((D.coverage.missing.length + D.coverage.unreadable.length) + " of " + D.people.length +
+        " people are not in any number on this page (see Coverage).");
+    }
+    if (D.episodes_truncated) {
+      items.push("The episode list holds the most recent " + D.episodes.length + " of " + D.episodes_total + " episodes. Totals and breakdowns count all of them.");
+    }
+    items.forEach(function (text) { list.appendChild(el("li", {text: text})); });
+    table($("token-table"), null, [{label: "Source"}, {label: "Token data"}, {label: "Episodes", num: true}, {label: "Tokens", num: true}],
+      D.token_data.map(function (s) {
+        return [s.source, s.has_token_data ? "Recorded" : "Not recorded", num(s.episodes), s.has_token_data ? num(s.tokens) : "–"];
+      }));
+  }
+
+  header(); coverage(); totals(); time(); breakdowns(); augmentations(); habits(); episodes(); caveats();
+}());
+</script>
+</body>
+</html>

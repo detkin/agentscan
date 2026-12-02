@@ -22,7 +22,7 @@ The first refreshes `local/summaries/2026-11.json`. The second prints everything
 
 | Key | Use |
 | --- | --- |
-| `totals` | sessions, episodes, prompts, tool_calls, tokens, active_minutes, active_days, projects |
+| `totals` | sessions, episodes, prompts, tool_calls, tokens (input plus output; cache reads and writes are not counted), active_minutes, active_days, projects |
 | `sources` | per tool: sessions, episodes, tool_calls, tokens, `has_token_data` |
 | `work_types`, `task_types` | episodes, tool calls and active minutes per type of work and per activity |
 | `work_mix` | tool calls per kind of work (`edit:code`, `bash:test`, `read`, ...) |

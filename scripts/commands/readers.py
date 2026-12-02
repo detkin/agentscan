@@ -4,7 +4,7 @@ import os
 
 import audit
 import config
-import crypt
+import agecrypt
 import output
 import paths
 import readers
@@ -16,7 +16,7 @@ from vault.base import Conflict
 def keygen(args):
     path = paths.reader_key()
     created = not os.path.isfile(path)
-    public = crypt.keygen(path)
+    public = agecrypt.keygen(path)
     output.emit(args, {"public_key": public, "path": path, "created": created}, public)
     return 0
 

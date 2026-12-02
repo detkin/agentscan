@@ -1,0 +1,18 @@
+{
+  "name": "agentscan",
+  "owner": {
+    "name": "agentscan contributors"
+  },
+  "plugins": [
+    {
+      "name": "agentscan",
+      "source": "./",
+      "version": "0.1.0",
+      "description": "Analyze how you and your team work with AI coding agents. Sessions stay on your machine; what you choose to share is redacted and encrypted to named readers.",
+      "author": {
+        "name": "agentscan contributors"
+      },
+      "license": "Apache-2.0"
+    }
+  ]
+}

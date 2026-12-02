@@ -203,7 +203,7 @@ def _publish_once(cfg, person):
 
     to_write = sorted(rel for rel in plain if full or state["files"].get(rel) != hashes[rel] or not in_vault(rel))
     to_remove = sorted(rel for rel in state["files"] if rel not in plain)
-    periods = share.shared_periods()
+    periods = share.status_periods()
     result = {"person": person, "written": [], "removed": [], "files_written": 0, "files_removed": 0,
               "reencrypted_all": bool(full and to_write), "encrypted": bool(covering), "committed": False,
               "periods": periods, "last_published": state["last_published"],

@@ -27,7 +27,7 @@ from tests import helpers  # noqa: F401  (puts scripts/ on sys.path)
 from tests.vault_support import EXAMPLES, as_home, bare_repo, make_identity
 
 import config
-import crypt
+import agecrypt
 import jsonio
 import readers
 import schema
@@ -229,11 +229,11 @@ def build_team_vault(case, vault_type="path", team_reader=False):
 
     with as_home(reader_home):
         cfg = make_identity("rae@example.com", "Rae Diaz")
-        doc = readers.add(readers.empty(), "Rae Diaz", "rae@example.com", crypt.keygen(), "all")
+        doc = readers.add(readers.empty(), "Rae Diaz", "rae@example.com", agecrypt.keygen(), "all")
     if team_reader:
         with as_home(team_home):
             make_identity("tom@example.com", "Tom Ito")
-            doc = readers.add(doc, "Tom Ito", "tom@example.com", crypt.keygen(), "platform")
+            doc = readers.add(doc, "Tom Ito", "tom@example.com", agecrypt.keygen(), "platform")
     with as_home(reader_home):
         vault = open_vault(cfg, settings)
         vault.sync()
@@ -252,7 +252,7 @@ def build_team_vault(case, vault_type="path", team_reader=False):
                                   entry["name"], entry["teams"], settings)
         publish(homes[person])
     outsider = os.path.join(case.tmp, "outsider.key")
-    crypt.keygen(outsider)
+    agecrypt.keygen(outsider)
     return {"vault_type": settings["type"], "url": settings["url"], "settings": settings,
             "reader_home": reader_home, "team_reader_home": team_home, "homes": homes, "people": list(PEOPLE),
             "missing": DEE, "outsider_key": outsider}

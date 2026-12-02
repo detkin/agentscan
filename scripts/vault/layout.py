@@ -42,6 +42,11 @@ def _name(value, what):
     return value
 
 
+def join(*parts):
+    """Join vault-relative path pieces. Other modules use this, never their own "/" arithmetic."""
+    return "/".join(part.strip("/") for part in parts if part and part.strip("/"))
+
+
 def month_of(timestamp):
     """`2026-11-28T10:00:00Z` -> `2026-11`."""
     return _month((timestamp or "")[:7])

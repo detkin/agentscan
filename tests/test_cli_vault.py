@@ -8,7 +8,7 @@ from tests.vault_support import EXAMPLES, as_home, bare_repo, needs_age, needs_g
 
 import agentscan
 import config
-import crypt
+import agecrypt
 import jsonio
 import readers
 import schema
@@ -63,6 +63,46 @@ class ConfigCliTest(CliCase):
             self.assertEqual(out, "")
             self.assertEqual(len(err.strip().splitlines()), 1, err)
             self.assertTrue(err.startswith("agentscan: "))
+
+    def test_a_usage_error_exits_1_never_2(self):
+        # 2 is reserved for a privacy or validation block; a mistyped command must not look like one.
+        for argv in (["stats"], ["no-such-command"], ["config", "set", "--no-such-flag"],
+                     ["vault", "init", "--type", "hosted", "--url", "x"], ["query", "nothing"]):
+            code, out, err = self.cli(*argv)
+            self.assertEqual((code, out), (1, ""), argv)
+            self.assertIn("usage:", err)
+            self.assertIn("error:", err)
+        self.assertEqual(self.cli("--version"), (0, agentscan.VERSION + "\n", ""))
+        self.assertEqual(self.cli("--help")[0], 0)
+
+    def test_errors_module_is_the_one_home_of_the_exceptions(self):
+        import errors  # noqa: PLC0415
+        import sys  # noqa: PLC0415
+        self.assertIs(agentscan.UserError, errors.UserError)
+        self.assertIs(agentscan.Blocked, errors.Blocked)
+        self.assertEqual(agentscan.VERSION, errors.VERSION)
+        self.assertEqual((errors.UserError.__module__, errors.Blocked.__module__), ("errors", "errors"))
+        self.assertIs(sys.modules["agentscan"], agentscan)
+
+    def test_run_as_a_script_the_cli_catches_what_command_modules_raise(self):
+        # As a script agentscan.py is `__main__`. A command module that does `import agentscan` must
+        # get that running module, and a UserError or Blocked raised anywhere must reach main().
+        import subprocess  # noqa: PLC0415
+        import sys  # noqa: PLC0415
+        script = os.path.join(os.path.dirname(os.path.abspath(agentscan.__file__)), "agentscan.py")
+        proc = subprocess.run([sys.executable, script, "config", "set"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, check=False)
+        self.assertEqual((proc.returncode, proc.stdout), (1, b""))
+        self.assertEqual(proc.stderr.decode("utf-8").strip().splitlines()[-1][:27], "agentscan: nothing to set; ")
+        self.assertNotIn(b"Traceback", proc.stderr)
+        check = ("import sys; sys.path.insert(0, %r); import runpy\n"
+                 "try:\n    runpy.run_path(%r, run_name='__main__')\nexcept SystemExit:\n    pass\n"
+                 "import agentscan, errors\n"
+                 "assert agentscan.UserError is errors.UserError and agentscan.Blocked is errors.Blocked\n"
+                 % (os.path.dirname(script), script))
+        proc = subprocess.run([sys.executable, "-c", check, "--version"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8"))
 
     def test_doctor_on_a_fresh_data_root(self):
         report = self.run_json("doctor")
@@ -217,8 +257,8 @@ class GitVaultCliTest(CliCase):
             vault_r.sync()
             self.assertEqual(store.read_decrypted(vault_r, rel), EPISODES)
             outsider = os.path.join(self.tmp, "outsider.key")
-            crypt.keygen(outsider)
-            with self.assertRaises(crypt.CryptError):
+            agecrypt.keygen(outsider)
+            with self.assertRaises(agecrypt.CryptError):
                 store.read_decrypted(vault_r, rel, outsider)
 
         # The audit log names every change and nothing else.
@@ -235,7 +275,7 @@ class GitVaultCliTest(CliCase):
         self.set_identity(self.home_b, "bo.kim@example.com", "Bo Kim", "platform")
         self.run_json("vault", "join", *self.git_args(), home=self.home_b)
 
-        other = crypt.keygen(os.path.join(self.tmp, "other.key"))
+        other = agecrypt.keygen(os.path.join(self.tmp, "other.key"))
         self.run_json("readers", "add", "--name", "Sam Roe", "--email", "sam@example.com", "--key", other,
                       "--scope", "platform", home=self.home_r)
 

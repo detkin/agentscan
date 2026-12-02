@@ -5,7 +5,7 @@ from tests.vault_support import as_home, needs_age
 
 import audit
 import config
-import crypt
+import agecrypt
 import jsonio
 import schema
 import store
@@ -48,7 +48,7 @@ class MemoryTest(rs.ReaderCase):
         self.assertEqual(vault.list("memory"), ["facts.jsonl.age"])
         raw = vault.read(layout.facts())
         self.assertNotIn(b"Thursdays", raw)
-        with self.assertRaises(crypt.CryptError):
+        with self.assertRaises(agecrypt.CryptError):
             store.read_decrypted(vault, layout.facts(), self.made["outsider_key"])
         self.assertEqual([f["id"] for f in self.lines()], [first["id"], second["id"], org["fact"]["id"]])
 
@@ -114,7 +114,7 @@ class MemoryTest(rs.ReaderCase):
 
     def test_a_changed_readers_list_blocks_a_write(self):
         with as_home(self.data):
-            other = crypt.keygen(self.tmp + "/other.key")
+            other = agecrypt.keygen(self.tmp + "/other.key")
         self.run_json("readers", "add", "--name", "Sam Roe", "--email", "sam@example.com", "--key", other,
                       "--scope", "all")
         code, _, err = self.cli("memory", "add", "--subject-type", "org", "--fact", "Something.")

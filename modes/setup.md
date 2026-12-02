@@ -29,7 +29,7 @@ Ask which of these applies. Do not guess.
 | I am starting a team vault | `vault init --type git --url REPO_URL --org NAME --json` |
 | My team already has a vault | `vault join --type git --url REPO_URL --json` (or `--type path` for a shared folder) |
 
-- A path vault must be an absolute folder outside this repository and outside the data root (`~/.agentscan`).
+- A path vault must be an absolute folder outside this repository and outside the data root (`~/.agentscan`). A folder inside this repository is refused with exit code 1; a folder inside the data root is accepted and then failed by `doctor`.
 - A git vault must be a private repository the user can push to. For `vault init` it may be empty. Never create the repository or change its settings yourself; ask the user to.
 - After `vault init` on a git vault, tell the user:
   - `.github/CODEOWNERS` was written as a commented template. An owner has to put a GitHub username or team on the `/readers.json` line and add a rule protecting that file. Until then anyone who can push can change who reads the vault, and the only guard is each person's pin.
@@ -38,12 +38,14 @@ Ask which of these applies. Do not guess.
 
 ## 5. Show who can read
 
-After `vault join` (and after `vault init` on a vault that already has readers), show the user, from the command's JSON:
+After `vault join`, show the user, from the command's JSON:
 
 - every reader: name, email, scope (`all` or the team list);
 - `readers_who_can_read_you`: the readers whose scope covers this user's teams.
 
-Say plainly that joining pinned this list, and that agentscan will stop and ask again if it ever changes. Ask whether the list is what they expected. If it is not, tell them not to run `share` and to raise it with the vault's owner.
+`vault init` on a vault that already has readers returns `readers` but not `readers_who_can_read_you`, and it does not pin the list. Run `readers list --json` to get both lists, and go to the `readers` mode ("Review a changed list") for the confirmation.
+
+After a join, say plainly that joining pinned this list, and that agentscan will stop and ask again if it ever changes. Ask whether the list is what they expected. If it is not, tell them not to run `share` and to raise it with the vault's owner.
 
 ## 6. Finish
 

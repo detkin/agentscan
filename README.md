@@ -1,51 +1,168 @@
 # agentscan
 
-See how you and your team work with AI coding agents, without sending anyone's sessions to a server.
+agentscan shows how you and your team work with AI coding agents. It reads the session logs your agents already keep on your machine, analyzes them locally, and lets you publish a redacted summary to a shared vault that only named readers can decrypt. There is no server.
 
-**Status: in development.** The design is in [docs/PLAN.md](docs/PLAN.md) and the router skill lists which modes are ready. The collector has only been run against synthetic fixtures so far.
-
-## What it will do
-
-agentscan is a set of agent skills plus a few small scripts. You run it from inside the coding agent you already use (Claude Code, Codex, Gemini CLI, Cursor, OpenCode).
-
-For one person:
-
-1. **Collect** the session logs your coding agents already keep on your machine, and strip secrets.
-2. **Analyze** them locally into episodes of work, types of work and habits.
-3. **Share**, if you choose, a redacted summary to a vault. You read exactly what will be shared first.
-
-For a team:
-
-4. A named **reader** (a manager, or whoever runs the analysis) pulls the vault and generates reports: what the team works on with AI, which habits the strongest users share, and what is worth spreading.
+It is a set of agent skills plus small Python scripts. You run it from inside the coding agent you already use: you type a mode (`setup`, `collect`, `analyze`, ...), the agent follows that mode's instructions in `modes/`, and the scripts do the counting, redaction, validation and encryption.
 
 ## Privacy model
 
-- Raw sessions and prompt text never leave your laptop.
-- The vault holds only manager-safe facts: episode titles and summaries, counts, tools used.
-- The vault is one private git repository. Each person's records are encrypted with [age](https://age-encryption.org) to the public keys of the named readers. Teammates who clone the vault hold ciphertext they cannot read.
-- The list of readers lives in the vault, can be protected by a push rule, is pinned on your machine, and is shown to you before every publish.
+**What leaves your laptop.** Nothing, until you run `share` and say yes. Collected sessions, prompt text and the full analysis stay under `~/.agentscan/` (or `AGENTSCAN_HOME`). When you share, the vault receives:
 
-What this does not hide from teammates: that you published, when, and roughly how much.
+- episodes: a one-line objective and a short summary that the analysis wrote for a manager to read, plus counts (minutes, prompts, tool calls, tokens), the tool used, and the names of skills and MCP servers;
+- a monthly summary of those counts and your habits;
+- which tools were scanned over which dates, and the names of your installed skills, commands, agents and MCP servers.
 
-## Vault backends
+It never receives prompt text, file paths, or episodes marked sensitive. Project and ticket names are left out unless you and the vault both turn them on. Before every publish a validator checks the files for secrets, email addresses and paths, and you read the exact plaintext and the list of readers. A weekly schedule can collect for you; it cannot analyze or publish.
 
-| Backend | Use |
-| --- | --- |
-| `path` | A local folder. The default for one person. |
-| `git` | One private repository per team. |
-| `hosted` | Planned. |
+**Who can read it.** The people listed in the vault's `readers.json`, each with a scope: everyone, or named teams. Your files are encrypted with [age](https://age-encryption.org) to the readers whose scope covers you. The list is pinned on your machine; if it changes, the next publish stops and shows you the difference.
 
-## Layout
+**What teammates can still see.** A team vault is one private git repository, and git has no per-folder read permission. Everyone with access can see that you published, when, for which months, and roughly how much (file sizes and commit history). They hold your ciphertext but cannot open it. Two limits to know about: removing a reader protects new records only, and a leaked reader key exposes everything encrypted to it up to that point, to anyone with a clone.
+
+The full boundary is in [DATA_CONTRACT.md](DATA_CONTRACT.md).
+
+## Requirements
+
+- Python 3.9 or newer. Standard library only; nothing to `pip install`.
+- [age](https://github.com/FiloSottile/age) (the package provides `age` and `age-keygen`), needed to share or to read.
+- git, needed for a team vault and for `update`.
+- A coding agent that can read files and run shell commands.
+- macOS or Linux. See [Status](#status).
+
+## Install
+
+Clone it somewhere outside your projects:
+
+```bash
+git clone https://github.com/detkin/agentscan.git
+cd agentscan
+python3 scripts/agentscan.py doctor
+```
+
+**Claude Code.** Add the clone as a plugin, from inside Claude Code:
 
 ```text
-AGENTS.md                           agent guide (CLAUDE.md, CODEX.md, GEMINI.md point here)
-DATA_CONTRACT.md                    what belongs to the tool, what belongs to you, what may enter a vault
-.agents/skills/agentscan/SKILL.md   the router: /agentscan <mode>
-modes/                              one Markdown file per mode
-scripts/                            collection, redaction, stats, validation, encryption, vault I/O
-schemas/                            JSON Schema for every vault record
-docs/PLAN.md                        the build plan
+/plugin marketplace add /absolute/path/to/agentscan
+/plugin install agentscan@agentscan
 ```
+
+The skill is then available as `/agentscan:agentscan <mode>`. Claude Code copies an installed plugin into its own cache, so the `update` and `schedule` modes are better run from a session opened in the clone itself. Without the plugin, open Claude Code in the clone and ask it to run a mode, for example "run the agentscan setup mode"; `CLAUDE.md` points it at `AGENTS.md`.
+
+**Other agents** (Codex, Gemini CLI, Cursor, OpenCode and others). Open the agent in the clone. `AGENTS.md` is the entry point, and the router is `.agents/skills/agentscan/SKILL.md`. Agents that discover skills under `.agents/skills/` offer `agentscan` directly; with any other, ask it to follow that file with the mode you want.
+
+In the rest of this file, "run the `x` mode" means `/agentscan:agentscan x`, or asking your agent for it.
+
+## Five minutes, one person
+
+1. **`setup`**. Asks for your email, name, role and teams, and creates a vault. For one person that is a local folder:
+
+   ```bash
+   python3 scripts/agentscan.py config set --email you@example.com --name "Your Name" --role engineer --team platform
+   python3 scripts/agentscan.py vault init --type path --url /absolute/path/agentscan-vault --org Personal
+   ```
+
+2. **`collect`**. Reads the last 30 days of sessions, strips secrets and email addresses, and writes one file per session under `~/.agentscan/local/threads/`.
+
+   ```bash
+   python3 scripts/agentscan.py collect --days 30
+   ```
+
+3. **`analyze`**. This one is the agent's work, not a script: it reads the collected sessions in batches, splits them into episodes, marks anything personal as sensitive and writes a short narrative. Scripts then compute the numbers (`episodes build`, `summary build --period YYYY-MM`).
+
+4. **`me`**. Your private report: what you worked on, how, which habits show up, and what to try next. It stays on your machine.
+
+Optional: the `schedule` mode installs a weekly collect (launchd on macOS, cron on Linux). It only collects. The next time you open a session the agent mentions that new data is waiting, and analysis and sharing remain yours to start.
+
+## A team
+
+One or more people act as **readers** (whoever writes the team report). Everyone else publishes.
+
+**The first reader sets up the vault.**
+
+1. Create an empty private repository that the whole team can push to.
+2. Generate a reader key. The private key stays in `~/.agentscan/keys/`; back it up, because nothing can recover it.
+
+   ```bash
+   python3 scripts/agentscan.py readers keygen
+   ```
+
+3. Initialize the vault and add yourself as a reader, using the public key that `keygen` printed:
+
+   ```bash
+   python3 scripts/agentscan.py vault init --type git --url git@github.com:your-org/agentscan-vault.git --org "Your Org"
+   python3 scripts/agentscan.py readers add --name "Your Name" --email you@example.com --key age1yourpublickey --scope all
+   python3 scripts/agentscan.py readers confirm
+   ```
+
+   `--scope` is `all` or a comma-separated list of teams. A team-scoped reader can open only people on those teams.
+
+4. Protect `readers.json`. Whoever can change that file decides who can read everyone's records. On GitHub, add a push ruleset that restricts changes to the paths `readers.json` and `.github/CODEOWNERS` to the vault's owners, and fill in the `.github/CODEOWNERS` template that `vault init` wrote. Do not use a blanket "require a pull request" rule: each person publishes by pushing to their own folder, and that rule would block them. Each person's local pin is a second guard, not a replacement for this one.
+
+**Each engineer publishes.**
+
+1. `setup`, choosing "my team already has a vault":
+
+   ```bash
+   python3 scripts/agentscan.py vault join --type git --url git@github.com:your-org/agentscan-vault.git
+   ```
+
+   It shows who the readers are and which of them can open your records, and pins that list.
+
+2. `collect`, then `analyze`, as above.
+3. `share`. It builds the shareable copy, runs the validator, shows you the plaintext and the readers, and publishes only on your yes:
+
+   ```bash
+   python3 scripts/agentscan.py share build
+   python3 scripts/agentscan.py validate
+   python3 scripts/agentscan.py share show
+   python3 scripts/agentscan.py share publish --yes
+   ```
+
+   A publish is one commit: the files under `people/<you>/` and one line in the vault's audit log.
+
+**A reader reads.**
+
+1. `sync` pulls the vault and decrypts what your key opens into `~/.agentscan/cache/reader/`. It reports who has published, who has not, and whose records your key cannot open.
+2. `report` writes a period report (coverage first, then work, distribution, adoption, habits, recommendations and caveats) and stores it encrypted in the vault. `compare`, `ask` and `trends` work over the same cache.
+3. `dashboard` builds one static HTML file to browse in your own browser:
+
+   ```bash
+   python3 scripts/agentscan.py sync
+   python3 scripts/agentscan.py report inputs --period 2026-11
+   python3 scripts/agentscan.py dashboard build
+   ```
+
+   The dashboard file contains decrypted content. It is as sensitive as the cache it is written into: do not commit it or send it to anyone who is not a reader.
+
+Reports describe; they do not grade. People are listed alphabetically, and no output ranks them.
+
+## Supported tools
+
+The collector reads local session stores for: Claude Code, Claude Cowork (the desktop app's agent), OpenAI Codex CLI, Gemini CLI, Cursor (editor agent and CLI), GitHub Copilot (CLI and VS Code agent), Kiro, OpenCode, Cline, Roo Code and Kilo Code (extensions), Kilo CLI, Qwen Code, Google Antigravity, Amp, Factory Droid and Goose.
+
+```bash
+python3 scripts/agentscan.py collect --list-sources
+```
+
+Token counts are recorded for Claude Code and Codex only. Elsewhere a zero means "not recorded".
+
+Not read:
+
+- Windsurf's own Cascade history, which is encrypted on disk (Cline or Roo Code running inside Windsurf are read).
+- Aider, Zed's agent, Warp, Crush and JetBrains AI.
+- Cloud agents that run on a vendor's servers, and AI chat in a browser. Their history is not on your disk.
+
+## Status
+
+Early. Every mode in the router table is built, and the test suite passes, but all of it has run only against synthetic fixtures.
+
+- Tested on Linux with Python 3.9 and 3.13.
+- The collector formats for Claude Code, Codex and Claude's desktop agent are the best understood. The formats for every other tool were written from a third-party parser's source and have not yet been run against real machines. If one of them gives empty or odd counts, please open an issue describing the shape of the store, never its contents.
+- macOS scheduling (launchd) is covered by tests with the operating-system calls stubbed. It has not been run on a real Mac.
+- The git vault is tested against local bare repositories. It has not been run against a real GitHub remote, and the push-ruleset advice above is untested by this project.
+- Windows is unsupported: the git backend uses `fcntl` file locks, and scheduling covers launchd and cron only.
+- A hosted vault backend is planned, not built.
+
+`docs/PLAN.md` has the design and `docs/SPEC.md` the technical contract. Run the tests with `make test`.
 
 ## Credits
 

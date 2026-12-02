@@ -2,6 +2,7 @@
 
 import os
 
+import paths
 from errors import UserError
 
 TYPES = ("path", "git")
@@ -20,6 +21,9 @@ def open_vault(config, settings=None):
         from vault.path import PathVault  # noqa: PLC0415
         if not os.path.isabs(os.path.expanduser(url)):
             raise UserError("a path vault needs an absolute path, got: %s" % url)
+        if paths.inside(os.path.expanduser(url), paths.REPO):
+            raise UserError("a vault cannot live inside the agentscan repository (%s); choose a folder "
+                            "outside it" % url)
         return PathVault(url, config)
     if kind == "git":
         from vault.git import GitVault  # noqa: PLC0415

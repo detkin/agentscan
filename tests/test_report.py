@@ -7,7 +7,7 @@ from tests.vault_support import as_home, needs_age, needs_git, remote_files
 
 import audit
 import config
-import crypt
+import agecrypt
 import jsonio
 import schema
 import store
@@ -102,6 +102,26 @@ class ReportInputsTest(ReportCase):
         self.assertIn((rs.ANN, "no_coverage_in_window"), kinds)
         self.assertEqual(september["totals"]["episodes"], 0)
 
+    def test_a_scanned_month_with_nothing_published_is_not_a_gap(self):
+        # Ann published October and November. Her November scan ran into the first days of December
+        # and found nothing to share there: December is not "not published". Bo's scans stop in
+        # November, so for him December is a gap.
+        import report  # noqa: PLC0415
+        index = {"people": [{"person": p, "name": "", "state": "published", "periods": list(rs.PERIODS),
+                             "last_published": "2026-12-02T08:00:00Z"} for p in (rs.ANN, rs.BO)]}
+        sc = {"published": [rs.ANN, rs.BO], "missing": [], "unreadable": []}
+
+        def scan(person, end):
+            return {"person": person, "source": "claude-code", "captured_start": "2026-11-02T08:00:00Z",
+                    "captured_end": end}
+
+        cov = report._coverage(index, sc, [scan(rs.ANN, "2026-12-02T08:00:00Z"), scan(rs.BO, "2026-11-30T08:00:00Z")],
+                               [], ["2026-11", "2026-12"], "2026-12-02T09:00:00Z")
+        self.assertEqual(cov["gaps"], [
+            {"person": rs.BO, "kind": "months_not_published", "detail": "2026-12"},
+            {"person": rs.BO, "kind": "coverage_ends_before_period_end", "detail": "claude-code through 2026-11-30"}])
+        self.assertEqual([p["periods_in_window"] for p in cov["people"]], [["2026-11"], ["2026-11"]])
+
     def test_team_filter_restricts_people(self):
         doc = self.run_json("report", "inputs", "--period", "2026-11", "--team", "platform")
         self.assertEqual(doc["coverage"]["published"], [rs.ANN, rs.BO])
@@ -191,10 +211,10 @@ class ReportSaveTest(ReportCase):
             raw = vault.read(rel)
             self.assertNotIn(b"November", raw)
             self.assertNotIn(b"Ann Lee", raw)
-            with self.assertRaises(crypt.CryptError):
+            with self.assertRaises(agecrypt.CryptError):
                 store.read_decrypted(vault, rel, self.made["outsider_key"])
         with as_home(self.made["team_reader_home"]):
-            with self.assertRaises(crypt.CryptError):
+            with self.assertRaises(agecrypt.CryptError):
                 store.read_decrypted(vault, saved["written"][0])
         with as_home(self.data):
             stored = json.loads(store.read_decrypted(vault, saved["written"][0]).decode("utf-8"))
@@ -277,7 +297,7 @@ class ReportSaveTest(ReportCase):
 
     def test_a_changed_readers_list_blocks_the_save(self):
         with as_home(self.data):
-            other = crypt.keygen(os.path.join(self.tmp, "other.key"))
+            other = agecrypt.keygen(os.path.join(self.tmp, "other.key"))
         self.run_json("readers", "add", "--name", "Sam Roe", "--email", "sam@example.com", "--key", other,
                       "--scope", "all")
         code, _, err = self.cli("report", "save", "--dir", self.write_dir())

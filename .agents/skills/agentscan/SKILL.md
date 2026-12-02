@@ -7,7 +7,7 @@ description: >-
   vault.
 arguments: mode
 user-invocable: true
-argument-hint: "[setup | collect | analyze | share | me | readers | sync | report | compare | ask | trends | doctor | update]"
+argument-hint: "[setup | collect | analyze | share | me | readers | sync | report | compare | ask | trends | dashboard | schedule | doctor | update]"
 license: Apache-2.0
 ---
 
@@ -16,6 +16,20 @@ license: Apache-2.0
 ## Project root
 
 Before reading any repo-relative path, find `PROJECT_ROOT`: start at this file's directory and walk upward to the nearest directory containing both `AGENTS.md` and `modes/`. Resolve every path against it, never against the current working directory.
+
+## Session start
+
+Once per session, before routing, run from `PROJECT_ROOT`:
+
+```bash
+python3 scripts/agentscan.py schedule status --json
+```
+
+- If `installed` is false, say nothing about it and carry on.
+- If `installed` is true and `pending` is not null, tell the user once, in one sentence: sessions were collected on `pending.date` (`pending.sessions` of them) and have not been analyzed or shared. Offer `analyze`. Do not repeat it later in the session, and do not start `analyze` or `share` without being asked.
+- If `last_run.ok` is false, say the scheduled collect failed and show `last_run.error`.
+- After the user has run `analyze` on that data, or says they do not want the reminder, run `schedule ack --json`.
+- The schedule only collects. Nothing is analyzed or published on a timer; publishing always needs the user to read the plaintext and say yes (`modes/share.md`).
 
 ## Routing
 
@@ -36,6 +50,8 @@ Read `modes/_shared.md` first, every time. Then route on `$mode`:
 | `compare` | `modes/compare.md` | ready |
 | `ask` | `modes/ask.md` | ready |
 | `trends` | `modes/trends.md` | ready |
-| `update` | `modes/update.md` | planned, phase 6 |
+| `dashboard` | `modes/dashboard.md` | ready |
+| `schedule` | `modes/schedule.md` | ready |
+| `update` | `modes/update.md` | ready |
 
 If the mode file does not exist, say that the mode is not built yet and point to `docs/PLAN.md`. Do not improvise the mode.

@@ -9,7 +9,7 @@ import secrets
 
 import audit
 import config as config_mod
-import crypt
+import agecrypt
 import jsonio
 import paths
 import schema
@@ -27,7 +27,7 @@ def read_lines(vault, rel):
         raw = store.read_decrypted(vault, layout.clear(rel))
     except FileNotFoundError:
         return []
-    except crypt.CryptError as exc:
+    except agecrypt.CryptError as exc:
         raise UserError("your reader key cannot open %s (%s). It is encrypted to readers with scope `all` "
                         "and to the reader who wrote it." % (rel, exc))
     try:

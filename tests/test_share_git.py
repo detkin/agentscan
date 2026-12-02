@@ -9,7 +9,7 @@ import unittest
 from tests import test_share as support
 from tests.vault_support import as_home, bare_repo, needs_age, needs_git, remote_files, remote_git
 
-import crypt
+import agecrypt
 import jsonio
 import share
 
@@ -48,7 +48,7 @@ class SharePublishGitTest(support.ShareCase):
 
     def new_key(self, name):
         path = os.path.join(self.tmp, name + ".key")
-        return path, crypt.keygen(path)
+        return path, agecrypt.keygen(path)
 
     def join(self, home, email, name, team):
         self.set_identity(home, email, name, team)
@@ -89,13 +89,13 @@ class SharePublishGitTest(support.ShareCase):
 
     def assert_opens(self, key_path, person, home, rels=SHARED):
         for rel in rels:
-            self.assertEqual(crypt.decrypt(self.blob("people/%s/%s.age" % (person, rel)), key_path),
+            self.assertEqual(agecrypt.decrypt(self.blob("people/%s/%s.age" % (person, rel)), key_path),
                              self.plain(home, rel), rel)
 
     def assert_cannot_open(self, key_path, person, rels=SHARED):
         for rel in rels:
-            with self.assertRaises(crypt.CryptError):
-                crypt.decrypt(self.blob("people/%s/%s.age" % (person, rel)), key_path)
+            with self.assertRaises(agecrypt.CryptError):
+                agecrypt.decrypt(self.blob("people/%s/%s.age" % (person, rel)), key_path)
 
     def test_one_commit_with_only_this_persons_files_and_the_audit_log(self):
         count = self.commits()
@@ -141,7 +141,7 @@ class SharePublishGitTest(support.ShareCase):
         self.assertFalse(result["reencrypted_all"])
         self.assertEqual(self.head_files_besides_status(), sorted(month + [self.audit_file()]))
         self.assertEqual(self.blob(encrypted(BO, ["episodes/2026-10.jsonl"])[0]), october)
-        self.assertIn(b"Reworded after review.", crypt.decrypt(self.blob(month[0]), self.rae_key))
+        self.assertIn(b"Reworded after review.", agecrypt.decrypt(self.blob(month[0]), self.rae_key))
 
     def test_a_month_removed_locally_is_removed_from_the_vault(self):
         self.publish(self.home_b)
@@ -239,7 +239,7 @@ class SharePublishGitTest(support.ShareCase):
         self.assertEqual(self.head_files(), sorted([self.audit_file(), "people/%s/status.json" % CY] + encrypted(CY)))
         self.assert_opens(self.rae_key, BO, self.home_b)
         self.assert_opens(self.rae_key, CY, self.home_c)
-        self.assertIn(('"person":"%s"' % CY).encode(), crypt.decrypt(self.blob(encrypted(CY)[3]), self.rae_key))
+        self.assertIn(('"person":"%s"' % CY).encode(), agecrypt.decrypt(self.blob(encrypted(CY)[3]), self.rae_key))
         published = self.run_json("vault", "status", home=self.home_r)["published"]
         self.assertEqual([p["person"] for p in published], [BO, CY])
         events = [json.loads(line) for line in self.blob(self.audit_file()).decode("utf-8").splitlines()]

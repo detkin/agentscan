@@ -11,9 +11,11 @@ How the numbers are computed (the rules later phases rely on):
 - `prompts`, `tool_calls`, `work_mix` are counted from the prompts in [first_prompt, last_prompt].
   `tool_calls` is the sum of every `work` count. `work_mix` folds a `sub:` prefix into the base
   kind, so `sub:read` counts as `read`.
-- `tokens` is the thread's total (input + output + cache_read + cache_create) split by each
-  episode's share of the thread's tool calls. When the thread recorded no tool calls the split
-  is by prompt share. Shares are whole numbers handed out by largest remainder, so the episodes
+- `tokens` is the thread's input + output tokens split by each episode's share of the thread's
+  tool calls. Cache reads and cache writes are excluded on purpose: cache reads dominate the
+  total and only some tools report them, which would make sources incomparable. The thread
+  file keeps all four counts. When the thread recorded no tool calls the split is by prompt
+  share. Shares are whole numbers handed out by largest remainder, so the episodes
   of a fully covered thread sum to the thread total exactly.
 - `active_minutes` is the thread's `active_minutes` split by time weight, in tenths of a minute,
   again by largest remainder. A prompt's time weight is the gap to the next prompt (to the
@@ -55,7 +57,7 @@ REQUIRED = ("thread", "ordinal", "first_prompt", "last_prompt", "objective", "su
 OPTIONAL = ("ticket",)
 LOCAL_ONLY = ("session_id", "first_prompt", "last_prompt")
 IDLE_CAP_S = 900
-TOKEN_KEYS = ("input", "output", "cache_read", "cache_create")
+TOKEN_KEYS = ("input", "output")      # cache_read and cache_create are deliberately left out
 # signal name -> the work kind it is recounted from
 WORK_SIGNALS = (("test", "bash:test"), ("build", "bash:build"), ("commit", "bash:commit"), ("pr", "bash:pr"),
                 ("subagent", "subagent"), ("plan_mode", "plan"), ("todo", "todo"))
@@ -86,6 +88,7 @@ def apportion(total, weights):
 
 
 def thread_tokens(thread):
+    """The thread's input + output tokens. Cache reads and writes are not counted."""
     tokens = thread.get("tokens") or {}
     return sum(int(tokens.get(k) or 0) for k in TOKEN_KEYS)
 

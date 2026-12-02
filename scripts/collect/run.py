@@ -86,7 +86,7 @@ def thread_id(salt, source, native_id):
 
 
 def thread_path(source, thread):
-    return os.path.join(paths.threads_dir(), source, thread + ".json")
+    return paths.thread_file(source, thread)
 
 
 def fingerprint(first_prompt_text):

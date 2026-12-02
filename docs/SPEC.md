@@ -1,6 +1,6 @@
 # Technical spec
 
-The contract every script, mode and test follows. `docs/PLAN.md` says what gets built and when; this file says how the pieces fit. Change a shape here first, then in `schemas/`.
+The contract every script, mode and test follows. `docs/PLAN.md` says what gets built and when; this file says how the pieces fit, as built. Change a shape here first, then in `schemas/`.
 
 ## Ground rules
 
@@ -10,63 +10,143 @@ The contract every script, mode and test follows. `docs/PLAN.md` says what gets 
 - JSON is written with `indent=1, sort_keys=True, ensure_ascii=False` and a trailing newline; JSONL one compact object per line, `sort_keys=True`.
 - A script never prints prompt text to stdout unless the command exists to show it to its owner.
 - Scripts are deterministic. Anything that needs judgment is a mode (`modes/*.md`) and enters the pipeline as a file the mode writes.
+- Rebuilding from unchanged inputs changes nothing: `episodes build`, `summary build` and `share build` write the same bytes, a second `share publish` makes no commit, and a second `sync` gives the same cache apart from `synced_at`.
 
 ## Code layout
 
 ```text
 scripts/
   agentscan.py          CLI entry. Discovers scripts/commands/*.py; each exposes register(subparsers).
+                        Registers itself as sys.modules["agentscan"], so `import agentscan` from a command
+                        module returns the running module even when the file runs as `__main__`.
+  errors.py             UserError, Blocked and VERSION. The canonical home; agentscan.py re-exports them.
+  output.py             add_json_flag(parser), emit(args, doc, lines): one JSON document with --json.
   paths.py              Data root and every local path (the only place local paths are built).
   config.py             Read/write config.json.
   jsonio.py             read_json, write_json, read_jsonl, write_jsonl, append_jsonl, now_iso, canonical_json.
   schema.py             Minimal JSON Schema validator (type, required, properties, additionalProperties,
                         enum, items, pattern, minimum, maximum, minLength, maxLength) + load("episode").
-  crypt.py              age wrappers: keygen, encrypt(bytes, recipients) -> bytes, decrypt(bytes, identity_path) -> bytes.
-  readers.py            readers.json: load, add, remove, fingerprint, recipients_for(person_teams), pin check.
-  audit.py              append audit events.
+  agecrypt.py           age wrappers: keygen, public_key, encrypt(bytes, recipients) -> bytes,
+                        decrypt(bytes, identity_path) -> bytes. CryptError is a UserError.
+                        (Not `crypt.py`: that name shadows a standard-library module on Python 3.9 to 3.12.)
+  readers.py            readers.json: load, add, remove, fingerprint, recipients_for(teams), pin check.
+  store.py              Write and read vault records with the right recipients (person files, shared records, status).
+  audit.py              Append audit events.
   vault/
     __init__.py         open_vault(config) factory: "path" | "git" ("hosted" raises NotImplementedError).
     base.py             Vault base class.
-    layout.py           The only place vault-relative paths are built.
+    layout.py           The only place vault-relative paths are built (layout.join for the rest).
     path.py  git.py
-  collect/              The collector (core.py, sources/, run.py).
-  stats.py  episodes.py  summary.py  validate.py  share.py  reader.py  report.py  memory.py  trends.py
+  collect/              The collector: core.py (sessions, redaction), sources/ (one reader per tool),
+                        run.py (threads, coverage, inventory), batches.py (analysis input).
+  episodes.py  summary.py  stats.py       Phase 3: numbers for episodes, the period summary, the private report.
+  share.py  validate.py                   Phase 4: the shareable copy and the privacy gate.
+  reader.py  query.py  report.py  memory.py  trends.py    Phase 5: the reader cache and everything read from it.
+  schedule.py  dashboard.py               Phase 6 (in progress).
   commands/             One file per CLI command group.
 schemas/*.json          One JSON Schema per record kind.
 tests/test_*.py         unittest. Run: python3 -m unittest discover -s tests -t . -v   (or: make test)
+tests/test_e2e.py       The whole pipeline through the CLI, as several simulated users.
+tests/test_layers.py    The data contract as tests (see DATA_CONTRACT.md, Enforcement).
 tests/fixtures/         Generators for synthetic data. Never real data.
 ```
 
-Every script imports siblings by adding `scripts/` to `sys.path` (see `agentscan.py`). Tests do the same through `tests/helpers.py`.
+Every script imports siblings by adding `scripts/` to `sys.path` (see `agentscan.py`). Tests do the same through `tests/helpers.py`. Handled failures are raised as `UserError` or `Blocked` from `errors.py`; `agentscan.main()` turns them into exit codes.
 
 ## CLI
 
-`python3 scripts/agentscan.py <command> [<sub>] [options]`. Every command accepts `--json` and then prints exactly one JSON document to stdout. Exit code 0 on success, 1 on a handled failure with a one-line message on stderr, 2 on a privacy or validation block.
+`python3 scripts/agentscan.py <command> [<sub>] [options]`. Every command that does something accepts `--json` and then prints exactly one JSON document to stdout; without it the command prints plain lines for a person. `agentscan.py --version` prints the version.
+
+### Exit codes
+
+| Code | Means | Stdout |
+| --- | --- | --- |
+| 0 | Success. | The result. |
+| 1 | A handled failure, with a message on stderr starting `agentscan: `. Also every usage error (unknown command or flag, a missing required flag): argparse's own exit 2 is remapped to 1 so that 2 keeps one meaning. | Empty, with the exceptions below. |
+| 2 | A privacy or validation block, with a message on stderr starting `agentscan: blocked: `. Nothing was written. A mode never works around a 2. | Empty, except `validate`. |
+
+Which commands return what beyond 0 and 1-for-a-handled-failure:
+
+| Command | 1 | 2 |
+| --- | --- | --- |
+| `validate` | Nothing under `local/shared/`. | Findings. The findings document is still printed to stdout. |
+| `share publish` | No `--yes`; nothing built; no reader covers the person (git vault, or a path vault that has readers). | The readers list is not the pinned one; the privacy gate has findings. |
+| `report save` | `report.json` or `report.md` missing or not JSON; not a folder. | `report.json` fails its schema or has no usable `period_end`; `report.md` is empty; `team.md` names a person; readers list not the pinned one. |
+| `memory add`, `memory forget` | Unknown id; missing subject; the reader key cannot open the facts file. | The fact fails its schema (an empty fact); readers list not the pinned one. |
+| `trends add`, `trends set-status` | Unknown id; `--data` is not a JSON object; the key cannot open the file. | The trend fails its schema (confidence outside 0..1, a bad date); readers list not the pinned one. |
+| `episodes build` | The analysis file has problems. Nothing is written; with `--json` the document listing `problems` is still printed. | Never. |
+| `doctor` | At least one check failed. The document is still printed. | Never. |
+| `update apply` | Doctor failed after the update (and the usual handled failures). | Never. |
+| everything else | Handled failures only. | Never. |
+
+A group command with no sub-command (`episodes`, `summary`, `share`, `dashboard`) prints its help and exits 0. `config`, `vault`, `readers`, `report`, `memory`, `trends`, `schedule` and `update` with no sub-command run their read-only default (`show`, `status`, `list`, `list`, `list`, `list`, `status`, `check`).
+
+### Commands
+
+Everyone:
 
 | Command | Does |
 | --- | --- |
-| `config show` / `config set --email --name --role --team T ...` | Identity and preferences |
-| `vault init --type path\|git --url URL --org NAME` | Create the manifest and readers file if absent, record the vault in config |
-| `vault join --type --url` | Record an existing vault in config, add self to roster, pin readers |
-| `vault status` | Roster, readers, who has published, whether the pin matches |
-| `readers keygen` | Create `keys/reader.key` if absent, print the public key |
-| `readers add --name --email --key --scope all\|team1,team2` / `readers remove --email` / `readers list` | Edit `readers.json` in the vault |
-| `readers confirm` | Pin the current readers fingerprint in config |
-| `collect --days N [--sources a,b]` | Run the collector into `local/` |
-| `batches` | (Re)write `local/batches/NNN.json` for analysis |
-| `episodes build` | Merge `local/analysis/episodes.jsonl` with threads into `local/episodes.jsonl` with computed stats |
-| `summary build --period YYYY-MM` | Write `local/summaries/{period}.json` |
-| `stats --period YYYY-MM` | Print the deterministic numbers the `me` report uses |
-| `share build [--period P]` | Write the shareable plaintext to `local/shared/` |
-| `validate` | Schema + privacy gate over `local/shared/` |
-| `share publish --yes` | Validate, encrypt, write to the vault, commit, audit |
-| `sync` | Reader: pull the vault, decrypt what the key opens into `cache/reader/` |
-| `query people\|coverage\|episodes\|usage\|summaries [--since Nd] [--person P] [--team T] [--by week\|month\|person\|source\|work_type]` | Reader: JSON over the decrypted cache |
-| `report inputs --since Nd [--team T]` / `report save --dir DIR` | Reader: deterministic report inputs; encrypt and store a finished report |
-| `memory add\|list\|forget` , `trends add\|list\|set-status` | Reader: durable facts and trends |
-| `doctor` | Check binaries, config, vault reachability, pin, layer boundaries |
+| `config show` | Print the config, plus `person` (the slug) and `path`. |
+| `config set [--email E] [--name N] [--role R] [--team T ...] [--share-projects on\|off]` | Identity and preferences. `--team` replaces the list and may be repeated or comma-separated. The email cannot change once a vault is configured. |
+| `vault init --type path\|git --url URL [--org NAME]` | Create the manifest and readers file if absent (`--org` required then), add self to the roster, record the vault in config. For git also write `.github/CODEOWNERS` and `.gitattributes`. Pins the readers list only when it is empty; with existing readers the pin is cleared and the user confirms through `readers confirm`. |
+| `vault join --type path\|git --url URL` | Record an existing vault in config, add self to the roster, pin the current readers list. Output includes `readers_who_can_read_you`. |
+| `vault status` | Roster, readers, `published` (person, last_published, periods), `not_published`, `pin_matches`. |
+| `doctor` | Checks `python`, `config`, `binary:age`, `binary:age-keygen`, `binary:git`, `identity`, `reader-key`, `vault`, `readers-pin`, `layers`; each `ok`, `warn` or `fail`. |
+| `collect [--days N] [--sources a,b] [--list-sources]` | Run the collector into `local/` (default 30 days, all sources). `--list-sources` prints the source ids and whether each store is on this machine. |
+| `batches [--since Nd]` | (Re)write `local/batches/NNN.json` from the human threads, optionally only those active in the last N days. |
+| `episodes build [--since Nd]` | Check `local/analysis/episodes.jsonl` and merge it with the threads into `local/episodes.jsonl`. Reports `unanalyzed` and `partial` sessions; `--since` limits those two lists to recently active threads (match `batches --since`). |
+| `summary build --period YYYY-MM` | Write `local/summaries/{period}.json`. |
+| `stats --period YYYY-MM` | Print `{period, person, summary, detail}`: the numbers the `me` report uses. Writes nothing. |
+| `share build [--period YYYY-MM]` | Write the shareable plaintext to `local/shared/`. Output: `files`, `removed`, `episodes`, `sensitive_held_back`, `projects_shared`, `periods`, `summary_periods`, `episode_months`. |
+| `validate` | Schema and privacy gate over `local/shared/`. Output: `ok`, `files_checked`, `findings`. |
+| `share show [--period YYYY-MM]` | Print exactly what would be shared (the one place objectives are printed) and which readers can open it. |
+| `share publish --yes` | Check the pin, run the gate, encrypt, write to the vault, commit, audit. Output: `written`, `removed`, `files_written`, `files_removed`, `reencrypted_all`, `encrypted`, `committed`, `periods`, `last_published`, `readers`. |
+| `readers keygen` | Create `keys/reader.key` if absent, print the public key. Never overwrites. |
+| `readers add --name N --email E --key age1... --scope all\|team1,team2` | Add or replace (by email) a reader in `readers.json`; audit, commit. |
+| `readers remove --email E` | Remove a reader; audit, commit. |
+| `readers list` | `readers`, `readers_fingerprint`, `pinned_readers`, `pin_matches`, `confirmed_readers`, `readers_who_can_read_you`. |
+| `readers confirm` | Pin the current readers fingerprint in config and keep a copy of the list. |
+
+Readers (all of these read `cache/reader/`, so `sync` comes first; `memory` and `trends` read the vault directly):
+
+| Command | Does |
+| --- | --- |
+| `sync` | Pull the vault, rebuild `cache/reader/` from what the key opens. Output: `counts`, `people` (state `published`, `unreadable` or `missing`), `shared`, `reader_key`, and a `note` when there is no key. |
+| `query people\|coverage\|episodes\|usage\|summaries\|augmentations\|habits` | JSON over the cache. Every result but `people` carries `scope` (`published`, `unreadable`, `missing`) and `filters`. |
+| `report inputs (--since Nd \| --period YYYY-MM) [--person P]... [--team T] [--recent N] [--top N]` | One document with every number the report mode uses: `period`, `coverage` (with `gaps`), `totals`, `usage`, `people`, `augmentations`, `habits`, `token_data`, `private`. |
+| `report save --dir DIR [--team-md]` | Validate `DIR/report.json`, fill `id`, `generated_at`, `generated_by`, encrypt it and `DIR/report.md`, store them, audit, commit. `--team-md` also stores `DIR/team.md` unencrypted and refuses it when it names a person. |
+| `report list` / `report show ID` | Reports in the cache; one report as `{report, markdown, team_markdown}`. |
+| `memory add --subject-type org\|team\|person [--subject S] --fact TEXT [--source S]` | Append a fact (default source `chat`). |
+| `memory list [--subject-type T] [--subject S] [--all]` / `memory forget ID` | Current facts (`--all` includes forgotten ones); mark one forgotten. |
+| `trends add --title T --description D --category C --confidence X --period-start D --period-end D [--data JSON]` | Record a trend with status `detected`. |
+| `trends list [--status S] [--min-confidence X]` / `trends set-status ID detected\|notified\|dismissed` | Current trends; change one's status. |
+
+`query` flags:
+
+| Flag | Applies to | Meaning |
+| --- | --- | --- |
+| `--since Nd` | all but it changes nothing for `people` | Episodes by `started`, coverage by window end, summaries by period. Not with `--period`. |
+| `--period YYYY-MM` | same | One calendar month. `habits` without it uses the latest period that has a summary. |
+| `--person P` (repeatable), `--team T` | all | Person slug or email; people on a team. |
+| `--source S` | `episodes`, `usage`, `coverage` | Thread source name. |
+| `--work-type LABEL`, `--activity A` | `episodes`, `usage` | Exact match. |
+| `--by week\|month\|person\|source\|work_type\|activity\|team` | `usage` | Group key. A person on two teams counts in both teams. |
+| `--limit N`, `--fields a,b` | `episodes` | Most recent N (default 200), newest first; only these episode fields. |
+
+A flag used with a `query` it does not apply to is a handled failure (exit 1). Usage metrics are `episodes`, `sessions`, `tool_calls`, `tokens`, `active_minutes`, `people`. Lists of people are always sorted by person slug, never by a number.
+
+Phase 6, in progress (see `modes/schedule.md`, `modes/dashboard.md`, `modes/update.md`; flags as registered today):
+
+| Command | Does |
+| --- | --- |
+| `schedule install [--weekday mon..sun] [--hour H] [--days N] [--dry-run]` / `status` / `remove` / `run [--days N]` / `ack` | A weekly local collect through launchd or cron. It only collects. |
+| `dashboard build [--since Nd] [--period YYYY-MM] [--team T] [--out PATH] [--max-episodes N]` | Reader: one static HTML file over the cache. |
+| `update check` / `update apply` | Compare the tool's own checkout with origin; fast-forward it and run doctor. |
 
 ## Local layer (`AGENTSCAN_HOME`, default `~/.agentscan`)
+
+`paths.home()` is the data root as an absolute path (`~` expanded, a relative value resolved against the working directory). A data root inside this repository is refused with a `UserError` before anything is read or written.
 
 ```text
 config.json
@@ -79,11 +159,20 @@ local/analysis/episodes.jsonl         written by the analyze mode (see AnalysisE
 local/analysis/narrative/{period}.json  written by the analyze mode (see Narrative)
 local/episodes.jsonl                  built by `episodes build` (see Episode, plus local-only fields)
 local/summaries/{period}.json         built by `summary build`
-local/reports/                        the person's private reports (Markdown)
+local/reports/                        the person's private reports (Markdown), and report drafts
 local/shared/                         plaintext mirror of what is or will be in the vault under people/{person}/
-cache/vault-{hash}/                   git vault clone
+local/publish-state.json              what the last publish wrote: {version, vault, person, readers_fingerprint,
+                                      last_published, files: {rel: sha256 of the plaintext}}
+cache/vault-{hash}/                   git vault clone; cache/vault-{hash}.lock beside it
+cache/pinned-readers.json             the readers document the user last confirmed, kept to show a change as a difference
 cache/reader/                         decrypted view of the vault, same layout without `.age`
+cache/reader/index.json               what the last sync found (see below); written last
+cache/reader.building-{pid}/          where a sync builds the next cache before swapping it in
 ```
+
+`local/publish-state.json` is how a publish knows what changed: a file is written when its plaintext hash differs from the recorded one, when it is absent from the vault, or when the readers fingerprint differs from the recorded one (then every file is). A state recorded for another vault or person is ignored.
+
+`cache/reader/index.json`: `{schema_version, synced_at, vault: {type, url}, org, reader_key, readers_fingerprint, counts: {published, unreadable, missing}, people: [{person, name, email, role, teams, state, periods, last_published, files}], shared: {reports, reports_unreadable, facts: "ok"|"absent"|"unreadable", trends, trends_unreadable}, note?}`.
 
 `config.json`:
 
@@ -100,13 +189,18 @@ cache/reader/                         decrypted view of the vault, same layout w
 
 ## Records
 
-Every record has `"schema_version": 1`. Schemas live in `schemas/{name}.json` and are strict (`additionalProperties: false`) for everything that can enter a vault.
+Every record has `"schema_version": 1`. Schemas live in `schemas/{name}.json` and are strict (`additionalProperties: false`) at every object level for everything that can enter a vault. The exceptions, enforced by `tests/test_layers.py`:
 
-**Thread** (`local/threads`, local only, not schema-strict). The collector's normalized session:
+- free-form objects: `report.sections`, `report.totals`, `trend.supporting_data`, `audit.data`;
+- typed maps from a free key to a checked value: `episode.work_mix`, `episode.signals`, `summary.work_mix` (name -> count), `inventory.skills`, `inventory.commands`, `inventory.mcp_servers` (tool -> list of names).
+
+`report.coverage` is strict: three lists of person slugs. Every top-level property of every schema is required.
+
+**Thread** (`local/threads`, local only, no schema file). The collector's normalized session:
 
 ```json
-{"id": "<native session id>", "thread": "<sha256(salt + source + id)[:16]>", "source": "claude-code",
- "project": "billing-api", "started": "...Z", "ended": "...Z", "active_minutes": 42,
+{"schema_version": 1, "id": "<native session id>", "thread": "<sha256(salt + source + id)[:16]>",
+ "source": "claude-code", "project": "billing-api", "started": "...Z", "ended": "...Z", "active_minutes": 42,
  "models": ["..."], "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_create": 0},
  "prompts": [{"n": 1, "ts": "...Z", "text": "<redacted, clipped>", "work": {"edit:code": 3, "bash:test": 1}}],
  "subagents": [{"type": "", "goal": ""}], "tools": {"Edit": 3}, "skills": {"name": 1},
@@ -114,9 +208,11 @@ Every record has `"schema_version": 1`. Schemas live in `schemas/{name}.json` an
  "automated": false, "first_prompt_fingerprint": "<sha256>"}
 ```
 
-Work kinds: `edit:code|docs|config|data|other`, `bash`, `bash:test|build|commit|pr`, `read`, `skill`, `mcp`, `subagent`, `plan`, `todo`, `other`; a `sub:` prefix means a sub-agent did it.
+Work kinds: `edit:code|docs|config|data|other`, `bash`, `bash:test|build|commit|pr`, `read`, `skill`, `mcp`, `subagent`, `plan`, `todo`, `other`; a `sub:` prefix means a sub-agent did it. A thread is `automated` when its first prompt appears five or more times across the collected threads; automated threads are kept, counted in coverage and left out of batches and analysis.
 
-**Coverage** (`coverage`): `{schema_version, person, source, captured_start, captured_end, sessions, automated_sessions, scanned_at}`.
+**Coverage** (`coverage`): `{schema_version, person, source, captured_start, captured_end, sessions, automated_sessions, scanned_at}`. `source` is a thread source name (one collector source id can write several: `copilot` writes `copilot-cli`, `copilot-vscode`, `copilot-chat`).
+
+`collect` may run before an identity is set. The local `coverage.jsonl` and `inventory.json` then carry `"person": ""`; `share build` overwrites `person` with the configured slug in every coverage line, the inventory, every episode and every summary, so nothing shared depends on when the identity was set.
 
 **AnalysisEpisode** (what the analyze mode writes, one per line):
 
@@ -126,7 +222,9 @@ Work kinds: `edit:code|docs|config|data|other`, `bash`, `bash:test|build|commit|
  "sensitivity": "ok", "work_type": "Feature work", "activity": "coding", "ticket": ""}
 ```
 
-`sensitivity` is `ok` or `sensitive`. `activity` is one of `coding, debugging, review, testing, planning, research, writing, data, ops, config, other`. Episodes of one thread must not overlap and ordinals start at 1.
+`sensitivity` is `ok` or `sensitive`. `activity` is one of `coding, debugging, review, testing, planning, research, writing, data, ops, config, other`. `ticket` is optional; no other keys are accepted. Episodes of one thread must not overlap and ordinals run 1, 2, 3 with no gap.
+
+**Narrative** (what the analyze mode writes per period): `{workflows: [{title, description, episodes}], patterns: [{name, evidence}], try_next: [{title, why}]}`. Exactly these keys, no empty strings, at most three `try_next`.
 
 **Episode** (`episode`, shareable form):
 
@@ -139,7 +237,18 @@ Work kinds: `edit:code|docs|config|data|other`, `bash`, `bash:test|build|commit|
  "signals": {"test": 2}}
 ```
 
-The local file `local/episodes.jsonl` holds the same shape for every episode including sensitive ones, plus local-only keys `session_id`, `first_prompt`, `last_prompt`. Sharing drops those keys, drops sensitive episodes, and blanks `project` and `ticket` unless `share.projects` is true in config and `policy.share_projects` is true in the manifest. `tokens` is the thread's total tokens apportioned by the episode's share of the thread's tool calls (0 when the source has no token data).
+The local file `local/episodes.jsonl` holds the same shape for every episode including sensitive ones, plus local-only keys `session_id`, `first_prompt`, `last_prompt`. Sharing drops those keys, drops sensitive episodes, and blanks `project` and `ticket` unless `share.projects` is true in config and `policy.share_projects` is true in the manifest. No command changes the manifest's policy yet; it is `false` in every vault `vault init` creates.
+
+### How an episode's numbers are computed (`scripts/episodes.py`)
+
+- **`tokens`** counts input plus output tokens only. Cache reads and cache writes are excluded: cache reads dominate the total and only some tools report them, which would make sources incomparable. The thread keeps all four counts. A thread's input + output total is split over its episodes by each episode's share of the thread's tool calls; by prompt share when the thread recorded no tool calls. 0 when the source has no token data.
+- Every split is in whole units by largest remainder (ties to the earlier episode), so the episodes of a fully analysed thread sum to the thread total exactly. Prompts no episode covers keep their share: a partly analysed thread does not push its totals onto the covered part.
+- **`active_minutes`** is the thread's `active_minutes` split in tenths of a minute by time weight. A prompt's weight is the gap to the next prompt (to the thread's end for the last), capped at 15 minutes, the collector's idle cap. Without usable timestamps the split is by prompt share.
+- **`started`** is the timestamp of the episode's first prompt; **`ended`** is the first prompt of the thread's next episode, or the thread's `ended` for the last one.
+- **`prompts`**, **`tool_calls`**, **`work_mix`** are counted from the prompts in `[first_prompt, last_prompt]`. `tool_calls` is the sum of every work count. `work_mix` folds `sub:` into the base kind.
+- **`signals`**: `test`, `build`, `commit`, `pr`, `subagent`, `plan_mode`, `todo` are recounted from the episode's work kinds; `clear` and `compact` from its own slash commands. `interrupt`, and any `clear` or `compact` the thread recorded outside a prompt, cannot be placed on a prompt and go to the thread's first episode.
+- **`subagents`** is the number of sub-agent launches in the episode's work. **`models`** is the thread's list.
+- **`skills`**, **`mcp_servers`**: the thread has names per thread, not per prompt. An episode gets the thread's names only when its own work includes that kind of call. When a sensitive episode of the same thread also made that kind of call the names cannot be told apart, so the `ok` episodes get an empty list.
 
 **Summary** (`summary`), one per person and period (`YYYY-MM`):
 
@@ -159,23 +268,42 @@ The local file `local/episodes.jsonl` holds the same shape for every episode inc
                "patterns": [{"name": "", "evidence": ""}], "try_next": [{"title": "", "why": ""}]}}
 ```
 
-All numbers except `private` count only `ok` episodes. `narrative` comes from `local/analysis/narrative/{period}.json` when the mode wrote one, else empty lists. `augmentations.kind` is `skill`, `mcp` or `agent`. `verified_edit_share` is the share of prompts with an edit that also ran a test or build, or null when there are no edit prompts.
+### How a summary's numbers are computed (`scripts/summary.py`)
+
+- An episode belongs to the month of its `started`. Every number outside `private` counts `ok` episodes only; `private` counts the period's sensitive episodes, the sessions they are in and their tool calls.
+- `tokens` are sums of episode `tokens`, so they are input + output as well. `sources[].has_token_data` is true when any counted thread of that source recorded input or output tokens; false means "not recorded", not "none used".
+- `sessions` is the number of distinct threads with a counted episode in the period. `active_days` is the number of distinct UTC dates on which a prompt of a counted episode was sent.
+- `habits.verified_edit_share`: of the prompts in counted episodes whose work includes an edit, the share whose work also includes a test or build run, to three decimals; null when no prompt has an edit.
+- `habits.peak_parallel_sessions`: the largest number of counted threads whose `started..ended` intervals overlap; an interval ending at the instant another starts does not overlap it.
+- `augmentations`: `kind` is `skill`, `mcp` or `agent`. Names come from the episodes, so the withholding rule above applies. `sessions` is the number of threads in the period with a counted episode listing the name. `calls` is the thread's own count, counted once, in the period of the thread's first counted episode listing the name. `agent` entries are sub-agent types, from threads with no sensitive episode that has sub-agent work.
+- `narrative` comes from `local/analysis/narrative/{period}.json` when the mode wrote one, else empty lists. A malformed file is a handled failure and nothing is written.
+- `generated_at` is the time the summary last changed. A rebuild that changes nothing else keeps the earlier value, so the file is byte-identical and the next publish has nothing to send for the period.
 
 **Inventory** (`inventory`): `{schema_version, person, skills: {tool: [names]}, commands: {tool: [names]}, agents: [names], mcp_servers: {tool: [names]}}`.
 
-**Status** (`status`, clear): `{schema_version, person, last_published, periods: ["2026-11"]}`.
+**Status** (`status`, clear): `{schema_version, person, last_published, periods: ["2026-11"]}`. `periods` is every month that has shared episodes or a shared summary. A month with episodes and no summary yet is listed (the reader derives the same list from file names when a status file is absent); a month that only a scan window touches is not. Before the first publish the local copy carries `last_published: "1970-01-01T00:00:00Z"`.
 
-**Manifest** (`manifest`, `agentscan.json`, clear): `{schema_version, org, created, roster: [{email, name, role, teams: []}], policy: {share_projects: false}}`.
+**Manifest** (`manifest`, `agentscan.json`, clear): `{schema_version, org, created, roster: [{email, name, role, teams: []}], policy: {share_projects: false}}`. `vault init` and `vault join` add the acting person to the roster, readers included. A roster member with nothing in the vault is `missing` to a reader, so a reader who only reads is listed as missing too.
 
 **Readers** (`readers`, `readers.json`, clear): `{schema_version, readers: [{name, email, key: "age1...", scope: "all" | ["team"]}]}`. Fingerprint = sha256 of `canonical_json(readers.json)`.
 
-**Report** (`report`): `{schema_version, id, title, focus, period_start, period_end, generated_at, generated_by, people: [person], coverage: {published: [person], missing: [person], unreadable: [person]}, totals: {...}, sections: {...}}`. `sections` is free-form. Stored with `report.md`.
+**Report** (`report`): `{schema_version, id, title, focus, period_start, period_end, generated_at, generated_by, people: [person], coverage: {published: [person], missing: [person], unreadable: [person]}, totals: {...}, sections: {...}}`. `totals` and `sections` are free-form. `id` is `{period_end date}-{slug of title}` unless given. Stored with `report.md`.
 
-**Fact** (`fact`): `{schema_version, id, subject_type: org|team|person, subject, fact, source, created, created_by, deleted: false}`. Forgetting appends the same id with `deleted: true`.
+**Fact** (`fact`): `{schema_version, id, subject_type: org|team|person, subject, fact, source, created, created_by, deleted: false}`. `id` is `f-` plus eight hex characters; a person subject is stored as the slug. Forgetting appends a line with the same id and `deleted: true`; the last line for an id wins.
 
-**Trend** (`trend`): `{schema_version, id, title, description, category, confidence (0..1), period_start, period_end, supporting_data: {}, status: detected|notified|dismissed, created}`. A status change appends a new line with the same id; the last line wins.
+**Trend** (`trend`): `{schema_version, id, title, description, category, confidence (0..1), period_start, period_end, supporting_data: {}, status: detected|notified|dismissed, created}`. `id` is `t-` plus eight hex characters. A status change appends a new line with the same id; the last line wins.
 
-**Audit** (`audit`, clear): `{ts, actor, event, target, data: {}}`. Events: `vault.init`, `vault.join`, `readers.add`, `readers.remove`, `share.publish`, `report.save`, `memory.add`, `memory.forget`, `trend.add`.
+**Audit** (`audit`, clear): `{ts, actor, event, target, data: {}}`. `data` holds counts and names, never content.
+
+| Event | Written by | Target | Data |
+| --- | --- | --- | --- |
+| `vault.init`, `vault.join` | `vault init`, `vault join` | org | `person` |
+| `readers.add`, `readers.remove` | `readers add`, `readers remove` | reader email | `readers` (count) |
+| `share.publish` | `share publish` | person | `files`, `periods` |
+| `report.save` | `report save` | report id | `people` (count), `team_md` |
+| `memory.add`, `memory.forget` | `memory add`, `memory forget` | fact id | `subject_type`, `lines` |
+| `trend.add` | `trends add` | trend id | `category`, `confidence` |
+| `trend.status` | `trends set-status` | trend id | `category`, `status` |
 
 ## Vault layer
 
@@ -183,52 +311,79 @@ All numbers except `private` count only `ok` episodes. `narrative` comes from `l
 agentscan.json                       manifest                                   [clear]
 readers.json                         readers                                    [clear, protected by CODEOWNERS]
 people/{person}/status.json                                                     [clear]
-people/{person}/coverage/YYYY-MM.jsonl.age
+people/{person}/coverage/YYYY-MM.jsonl.age      month = the window's `captured_end`
 people/{person}/episodes/YYYY-MM.jsonl.age      month = the episode's `started`
 people/{person}/summaries/{period}.json.age
 people/{person}/inventory.json.age
 reports/{id}/report.json.age  report.md.age  [team.md clear, optional]
 memory/facts.jsonl.age
-trends/YYYY-MM.jsonl.age
-.agentscan/audit/YYYY-MM.jsonl                                                   [clear]
-.github/CODEOWNERS                   written by `vault init` for git vaults
+trends/YYYY-MM.jsonl.age             month = the trend's `created`; its status changes go to the same file
+.agentscan/audit/YYYY-MM.jsonl       month = the event's `ts`                   [clear]
+.github/CODEOWNERS                   written by `vault init` for git vaults, as a commented template
 .gitattributes                       `.agentscan/audit/*.jsonl merge=union`
 ```
+
+A report's coverage lives inside `report.json`; there is no separate coverage file.
 
 `vault/base.py`:
 
 ```python
 class Vault:
     root: str                      # local directory holding the working copy
-    def sync(self) -> None         # path: no-op. git: clone or pull.
+    kind: str                      # "path" or "git"
+    def sync(self) -> None         # path: create the folder if absent. git: clone, or fetch and rebase.
     def read(self, rel) -> bytes   # FileNotFoundError when absent
     def write(self, rel, data: bytes) -> None
     def exists(self, rel) -> bool
     def list(self, rel_dir) -> list[str]          # names, sorted; [] when absent
     def remove(self, rel) -> None
-    def commit(self, message, paths) -> None      # path: no-op. git: add paths, commit, push; on rejection pull --rebase and push once more.
+    def commit(self, message, paths) -> None      # path: no-op. git: stage only `paths`, commit, push; on rejection fetch, rebase and push once more.
     def actor(self) -> str                         # config identity email, else `git config user.email`
 ```
 
-The git backend shells out to `git`, keeps its clone in `cache/vault-{sha256(url)[:12]}`, and holds an exclusive `fcntl` lock on `cache/vault-{hash}.lock` around clone, pull, commit and push. An empty remote is valid: `vault init` makes the first commit.
+The git backend shells out to `git`, keeps its clone in `cache/vault-{sha256(url)[:12]}`, and holds an exclusive `fcntl` lock on `cache/vault-{hash}.lock` around clone, fetch, commit and push. An empty remote is valid: `vault init` makes the first commit. A rebase that conflicts resets the clone and raises `vault.base.Conflict`; every command that writes runs its sync-edit-commit step once more on a `Conflict`. A path vault inside this repository is refused.
 
 ## Encryption
 
-- `crypt.encrypt` runs `age -r KEY ... -o -` over stdin; `decrypt` runs `age -d -i IDENTITY`. Binary (non-armored) output.
-- Recipients for a person's files: every reader whose scope is `all` or includes one of that person's teams (from config identity). Zero recipients is an error for a `git` vault; for a `path` vault with no readers the files are written unencrypted without the `.age` suffix (single-person local use).
-- Recipients for reports, facts and trends: every reader with scope `all`, plus the author's own reader key.
-- A publish rewrites whole files from `local/shared/`. It never appends to ciphertext.
-- Before a publish: compute the readers fingerprint; if it differs from `config.pinned_readers`, exit 2 and print the old and new reader lists. `readers confirm` updates the pin.
-- When the fingerprint changed since the last publish, the next publish re-encrypts every file in `local/shared/`, not only the current period.
+- `agecrypt.encrypt` runs `age -r KEY ... -o -` over stdin; `decrypt` runs `age -d -i IDENTITY`. Binary (non-armored) output.
+- Recipients for a person's files: every reader whose scope is `all` or includes one of that person's teams (from config identity). Zero recipients is an error for a `git` vault and for a `path` vault that has any reader.
+- Clear files exist in exactly one case: a `path` vault whose readers list is empty. Files are then written unencrypted without the `.age` suffix (single-person local use). The same rule applies to reports, facts and trends. Writing one form of a file removes the other.
+- Recipients for reports, facts and trends: every reader with scope `all`, plus the author's own reader key. A team-scoped reader therefore cannot open facts or trends others wrote, and cannot rewrite them: the command stops with exit 1.
+- A publish rewrites whole files from `local/shared/`. It never appends to ciphertext. `memory` and `trends` likewise read, append a line and re-encrypt the whole file.
+- Before any write that encrypts (`share publish`, `report save`, `memory`, `trends`): compute the readers fingerprint; if it differs from `config.pinned_readers`, exit 2 and print the confirmed and the current reader lists. `readers confirm` updates the pin. No readers and nothing pinned counts as a match.
+- When the fingerprint changed since the last publish, the next publish re-encrypts every file in `local/shared/`, not only what changed (`reencrypted_all`).
+
+## Reader cache (`sync`)
+
+- The cache is rebuilt from scratch on every sync, in a side folder that replaces the old cache at the end.
+- **Unreadable is all-or-nothing per person.** If any one of a person's data files does not open with the reader key, the person's state is `unreadable` and none of their records enter the cache. Only the clear `status.json` is copied. This keeps every number in a query either complete for a person or absent.
+- `missing` is a roster member with no status file and no data files. `published` means every file opened.
+- Without a reader key only unencrypted files are read, and the index carries a `note`.
+- A report is cached only when `report.json` opens; otherwise its id is listed under `shared.reports_unreadable`.
+
+`report inputs` lists `coverage.gaps` as `{person, kind, detail}`. Kinds: `missing`, `unreadable`, `months_not_published` (a month of the window that is not in the person's status `periods` and that none of their scan windows reaches into), `no_coverage_in_window`, `coverage_ends_before_period_end` (per source).
+
+## Memory and trends
+
+- Forgetting a fact appends a tombstone. `memory list` leaves it out and `--all` shows it, but the earlier lines stay in the encrypted file and earlier versions of that file stay in the repository history, readable by readers. Forgetting is not erasure.
+- A trend lives in the month file of its `created` timestamp, whatever period it describes. `trends set-status` appends to that same file.
+- Both commands sync, edit, audit and commit in one step, and write the audit line listed above.
 
 ## Privacy gate (`validate`)
 
-Fails (exit 2) when any file under `local/shared/`:
+Runs over every file under `local/shared/`, and again inside `share publish`. Each finding is `{file, line, rule, excerpt}`; the excerpt shows at most the first four characters of the offending text. Rules:
 
-- fails its schema;
-- contains an episode whose local counterpart is `sensitive`, or any `sensitivity` other than `ok`;
-- contains a local-only key (`session_id`, `first_prompt`, `last_prompt`, `text`);
-- matches a secret pattern (the collector's redaction patterns), an email address other than the person's own, an absolute file path (`/Users/`, `/home/`, `C:\`), or a URL with credentials;
-- has a non-empty `project` or `ticket` while project sharing is off.
+| Rule | Fires when |
+| --- | --- |
+| `schema` | A record fails its schema, is not valid JSON or is not UTF-8. |
+| `unexpected-file` | A file under `local/shared/` is not at a path a record kind is stored at. |
+| `sensitive-episode` | A shared episode's id is `sensitive` in `local/episodes.jsonl` (or that file cannot be read). |
+| `sensitivity` | A shared episode's `sensitivity` is anything other than `ok`. |
+| `local-only-key` | A key named `session_id`, `first_prompt`, `last_prompt` or `text` appears at any depth. |
+| `secret:<name>` | A string matches one of the collector's redaction patterns: `private-key-block`, `sk-key`, `github-token`, `aws-access-key-id`, `slack-token`, `google-api-key`, `jwt`, `bearer-token`, `secret-assignment-json`, `secret-assignment-env`. Token patterns count only when they do not continue a longer word. |
+| `url-credentials` | A URL with a user and password. |
+| `email` | Any email address, the person's own included. |
+| `absolute-path` | A path starting `/Users/`, `/home/` or a drive letter. |
+| `project`, `ticket` | A non-empty `project` or `ticket` while project sharing is off. |
 
-It reports every finding as `{file, line, rule, excerpt}` with the excerpt masked.
+Text rules scan every string in a record, dictionary keys included.

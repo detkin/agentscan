@@ -68,12 +68,21 @@ def read_shared(rel):
 def months_in(folder, suffix):
     """The YYYY-MM names present in one folder of local/shared/."""
     return sorted(rel.split("/")[1][:-len(suffix)] for rel in shared_files()
-                  if rel.startswith(folder + "/") and kind_of(rel))
+                  if rel.split("/")[0] == folder and kind_of(rel))
 
 
 def shared_periods():
     """Every period that has a shared summary."""
     return months_in(layout.REL_SUMMARIES_DIR, ".json")
+
+
+def status_periods():
+    """The periods status.json lists: every month that has shared episodes or a shared summary.
+
+    A month with episodes and no summary yet is still published, so it is listed; the reader works
+    out the same list from the file names when a status file is absent. Coverage months are not
+    counted: a scan window says what was looked at, not that anything was shared for the month."""
+    return sorted(set(shared_periods()) | set(months_in(layout.REL_EPISODES_DIR, ".jsonl")))
 
 
 # ---------------------------------------------------------------- project sharing
@@ -151,11 +160,18 @@ def _coverage_by_month(person):
 
 
 def _local_summary_periods():
-    folder = os.path.dirname(paths.summary_file("0000-00"))
+    folder = paths.summaries_dir()
     if not os.path.isdir(folder):
         return []
     return sorted(name[:-5] for name in os.listdir(folder)
-                  if name.endswith(".json") and kind_of(layout.REL_SUMMARIES_DIR + "/" + name))
+                  if name.endswith(".json") and _is_month(name[:-5]))
+
+
+def _is_month(text):
+    try:
+        return len(text) == 7 and bool(layout.rel_summary(text))
+    except ValueError:
+        return False
 
 
 def _summary(period, person):
@@ -216,12 +232,12 @@ def read_state():
 
 
 def state_file():
-    return paths.local("publish-state.json")
+    return paths.publish_state_file()
 
 
 def write_status(person, last_published=None):
-    """(Re)write local/shared/status.json from the shared summaries. Returns the record."""
-    record = {"schema_version": 1, "person": person, "periods": shared_periods(),
+    """(Re)write local/shared/status.json from the shared episodes and summaries. Returns the record."""
+    record = {"schema_version": 1, "person": person, "periods": status_periods(),
               "last_published": last_published or read_state()["last_published"] or NEVER_PUBLISHED}
     jsonio.write_json(shared_path(layout.REL_STATUS), record)
     return record
@@ -279,7 +295,8 @@ def build(period=None):
             "projects_shared": keep_projects, "files": files,
             "removed": sorted(removed),
             "episode_months": months_in(layout.REL_EPISODES_DIR, ".jsonl"),
-            "periods": shared_periods(),
+            "periods": status_periods(),
+            "summary_periods": shared_periods(),
             "episodes": sum(n for rel, n in files.items() if kind_of(rel) == "episode"),
             "sensitive_held_back": sum(n for m, n in held.items() if period is None or m == period)}
 

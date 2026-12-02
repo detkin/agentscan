@@ -1,11 +1,34 @@
-"""Every local path agentscan uses. Nothing else builds a path under the data root."""
+"""Every local path agentscan uses. Nothing else builds a path under the data root.
+
+The data root is `AGENTSCAN_HOME`, or `~/.agentscan` when that is unset. It can never be inside
+this repository: `home()` refuses, so no command can write user data into the system layer.
+"""
 
 import os
 import re
 
+from errors import UserError
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_checked = {}
+
+
+def inside(child, parent):
+    """True when `child` is `parent` or lies under it, with symlinks resolved."""
+    child, parent = os.path.realpath(child), os.path.realpath(parent)
+    return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
+
 
 def home():
-    return os.environ.get("AGENTSCAN_HOME") or os.path.join(os.path.expanduser("~"), ".agentscan")
+    """The data root as an absolute path. Raises UserError when it would be inside the repository."""
+    raw = os.environ.get("AGENTSCAN_HOME") or os.path.join(os.path.expanduser("~"), ".agentscan")
+    root = os.path.abspath(os.path.expanduser(raw))
+    if root not in _checked:
+        _checked[root] = inside(root, REPO)
+    if _checked[root]:
+        raise UserError("the data root %s is inside the agentscan repository; point AGENTSCAN_HOME at a "
+                        "folder outside it (the default is ~/.agentscan)" % root)
+    return root
 
 
 def _p(*parts):
@@ -28,6 +51,10 @@ def threads_dir():
     return local("threads")
 
 
+def thread_file(source, thread):
+    return local("threads", source, thread + ".json")
+
+
 def coverage_file():
     return local("coverage.jsonl")
 
@@ -38,6 +65,10 @@ def inventory_file():
 
 def batches_dir():
     return local("batches")
+
+
+def batch_file(number):
+    return local("batches", "%03d.json" % number)
 
 
 def analysis_episodes():
@@ -52,6 +83,10 @@ def episodes_file():
     return local("episodes.jsonl")
 
 
+def summaries_dir():
+    return local("summaries")
+
+
 def summary_file(period):
     return local("summaries", period + ".json")
 
@@ -64,12 +99,31 @@ def shared_dir(*parts):
     return local("shared", *parts)
 
 
+def publish_state_file():
+    """What the last publish from this data root wrote (plaintext hashes, readers fingerprint)."""
+    return local("publish-state.json")
+
+
 def cache(*parts):
     return _p("cache", *parts)
 
 
+def pinned_readers_file():
+    """The readers document the user last confirmed, kept so a change can be shown as a difference."""
+    return cache("pinned-readers.json")
+
+
 def reader_cache(*parts):
     return cache("reader", *parts)
+
+
+def reader_cache_building():
+    """Where `sync` builds the next reader cache before swapping it in."""
+    return cache("reader.building-%d" % os.getpid())
+
+
+def reader_index_file():
+    return reader_cache("index.json")
 
 
 def person_slug(email):

@@ -8,7 +8,7 @@ from tests.vault_support import EXAMPLES, make_identity, needs_age
 import agentscan
 import audit
 import config
-import crypt
+import agecrypt
 import jsonio
 import readers
 import schema
@@ -136,7 +136,7 @@ class PathVaultTest(PathVaultCase):
 @needs_age
 class PathVaultEncryptedTest(PathVaultCase):
     def test_round_trip_through_the_store(self):
-        public = crypt.keygen()
+        public = agecrypt.keygen()
         self.add_reader("rae@example.com", public, "all")
         rel = store.write_person_file(self.vault, self.cfg, layout.rel_episodes("2026-11"), EPISODES)
         self.assertEqual(rel, layout.episodes(self.person, "2026-11"))
@@ -146,8 +146,8 @@ class PathVaultEncryptedTest(PathVaultCase):
         self.assertEqual(store.read_decrypted(self.vault, layout.clear(rel)), EPISODES)
 
         outsider = os.path.join(self.tmp, "outsider.key")
-        crypt.keygen(outsider)
-        with self.assertRaises(crypt.CryptError):
+        agecrypt.keygen(outsider)
+        with self.assertRaises(agecrypt.CryptError):
             store.read_decrypted(self.vault, rel, outsider)
         with self.assertRaises(FileNotFoundError):
             store.read_decrypted(self.vault, layout.episodes(self.person, "2026-10"))
@@ -156,7 +156,7 @@ class PathVaultEncryptedTest(PathVaultCase):
         rel_name = layout.rel_summary("2026-11")
         body = jsonio.dumps_json(EXAMPLES["summary"]).encode("utf-8")
         clear = store.write_person_file(self.vault, self.cfg, rel_name, body)
-        self.add_reader("rae@example.com", crypt.keygen(), "all")
+        self.add_reader("rae@example.com", agecrypt.keygen(), "all")
         sealed = store.write_person_file(self.vault, self.cfg, rel_name, body)
         self.assertEqual(sealed, clear + ".age")
         self.assertFalse(self.vault.exists(clear))
@@ -165,8 +165,8 @@ class PathVaultEncryptedTest(PathVaultCase):
         self.assertFalse(self.vault.exists(sealed))
 
     def test_changed_readers_list_blocks_a_write(self):
-        self.add_reader("rae@example.com", crypt.keygen(), "all")
-        other = crypt.keygen(os.path.join(self.tmp, "other.key"))
+        self.add_reader("rae@example.com", agecrypt.keygen(), "all")
+        other = agecrypt.keygen(os.path.join(self.tmp, "other.key"))
         readers.save(self.vault, readers.add(readers.load(self.vault), "Mallory", "mallory@example.com", other, "all"))
         with self.assertRaises(agentscan.Blocked) as caught:
             store.write_person_file(self.vault, self.cfg, layout.rel_episodes("2026-11"), EPISODES)
@@ -178,18 +178,18 @@ class PathVaultEncryptedTest(PathVaultCase):
     def test_team_scope_picks_recipients(self):
         platform_key = os.path.join(self.tmp, "platform.key")
         data_key = os.path.join(self.tmp, "data.key")
-        self.add_reader("tom@example.com", crypt.keygen(platform_key), "platform")
-        self.add_reader("uma@example.com", crypt.keygen(data_key), "data")
-        self.assertEqual(store.person_recipients(self.vault, self.cfg), [crypt.public_key(platform_key)])
+        self.add_reader("tom@example.com", agecrypt.keygen(platform_key), "platform")
+        self.add_reader("uma@example.com", agecrypt.keygen(data_key), "data")
+        self.assertEqual(store.person_recipients(self.vault, self.cfg), [agecrypt.public_key(platform_key)])
         rel = store.write_person_file(self.vault, self.cfg, layout.REL_INVENTORY,
                                       jsonio.dumps_json(EXAMPLES["inventory"]).encode("utf-8"))
         self.assertEqual(json.loads(store.read_decrypted(self.vault, rel, platform_key).decode("utf-8")),
                          EXAMPLES["inventory"])
-        with self.assertRaises(crypt.CryptError):
+        with self.assertRaises(agecrypt.CryptError):
             store.read_decrypted(self.vault, rel, data_key)
 
     def test_readers_exist_but_none_covers_the_person_is_an_error_not_a_clear_file(self):
-        self.add_reader("uma@example.com", crypt.keygen(os.path.join(self.tmp, "data.key")), "data")
+        self.add_reader("uma@example.com", agecrypt.keygen(os.path.join(self.tmp, "data.key")), "data")
         with self.assertRaises(agentscan.UserError):
             store.write_person_file(self.vault, self.cfg, layout.rel_episodes("2026-11"), EPISODES)
         self.assertEqual(self.vault.list(layout.person_dir(self.person)), [])
@@ -197,17 +197,17 @@ class PathVaultEncryptedTest(PathVaultCase):
     def test_shared_records_go_to_all_readers_and_the_author(self):
         all_key = os.path.join(self.tmp, "all.key")
         team_key = os.path.join(self.tmp, "team.key")
-        self.add_reader("rae@example.com", crypt.keygen(all_key), "all")
-        self.add_reader("tom@example.com", crypt.keygen(team_key), "platform")
-        author = crypt.keygen()
+        self.add_reader("rae@example.com", agecrypt.keygen(all_key), "all")
+        self.add_reader("tom@example.com", agecrypt.keygen(team_key), "platform")
+        author = agecrypt.keygen()
         self.assertEqual(store.shared_recipients(self.vault, self.cfg),
-                         sorted([crypt.public_key(all_key), author]))
+                         sorted([agecrypt.public_key(all_key), author]))
         body = (jsonio.canonical_json(EXAMPLES["fact"]) + "\n").encode("utf-8")
         rel = store.write_shared_record(self.vault, self.cfg, layout.facts(), body)
         self.assertEqual(rel, "memory/facts.jsonl.age")
         self.assertEqual(store.read_decrypted(self.vault, rel, all_key), body)
         self.assertEqual(store.read_decrypted(self.vault, rel), body)
-        with self.assertRaises(crypt.CryptError):
+        with self.assertRaises(agecrypt.CryptError):
             store.read_decrypted(self.vault, rel, team_key)
 
 

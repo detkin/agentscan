@@ -56,8 +56,9 @@ def _check(trend):
     return trend
 
 
-def _commit(event, build, audited):
-    """Sync, let `build(vault) -> (month, rows, trend)` decide the new file content, write, commit."""
+def _commit(event, build, audit_data):
+    """Sync, let `build(vault) -> (month, rows, trend)` decide the new file content, write, audit
+    (`audit_data(trend)` gives the event's data: names and numbers, never text) and commit."""
     cfg = config_mod.load()
     config_mod.identity(cfg)
     vault = open_vault(cfg)
@@ -67,9 +68,7 @@ def _commit(event, build, audited):
         vault.sync()
         month, rows, trend = build(vault)
         changed = memory.write_lines(vault, cfg, layout.trends(month), rows)
-        if audited:
-            changed.append(audit.append(vault, event, trend["id"],
-                                        {"category": trend["category"], "confidence": trend["confidence"]}))
+        changed.append(audit.append(vault, event, trend["id"], audit_data(trend)))
         vault.commit("chore: %s %s" % (event, trend["id"]), changed)
         state["trend"] = trend
 
@@ -102,7 +101,8 @@ def add(title, description, category, confidence, period_start, period_end, data
     def build(vault):
         return month, memory.read_lines(vault, layout.trends(month)) + [trend], trend
 
-    return _commit("trend.add", build, audited=True)
+    return _commit("trend.add", build,
+                   lambda t: {"category": t["category"], "confidence": t["confidence"]})
 
 
 def set_status(trend_id, status):
@@ -118,7 +118,7 @@ def set_status(trend_id, status):
                 return month, rows + [trend], trend
         raise UserError("no trend with id %s (see: agentscan.py trends list)" % trend_id)
 
-    return _commit("trend.set-status", build, audited=False)
+    return _commit("trend.status", build, lambda t: {"category": t["category"], "status": t["status"]})
 
 
 def listing(status=None, min_confidence=None):

@@ -12,6 +12,11 @@ import jsonio  # noqa: E402
 import paths  # noqa: E402
 import schema  # noqa: E402
 
+
+def io_tokens(thread):
+    """What an episode's `tokens` are apportioned from: input + output, cache reads and writes left out."""
+    return thread["tokens"]["input"] + thread["tokens"]["output"]
+
 EMAIL = "ann.lee@example.com"
 PERSON = "ann-lee-example-com"
 
@@ -105,7 +110,7 @@ class HappyPathTest(EpisodesCase):
         self.assertEqual(e["mcp_servers"], [])
         self.assertEqual(e["ticket"], "BILL-412")
         self.assertEqual(e["project"], "billing-api")
-        self.assertEqual(e["tokens"], sum(thread["tokens"].values()))
+        self.assertEqual(e["tokens"], io_tokens(thread))
         self.assertEqual(e["active_minutes"], thread["active_minutes"])
 
     def test_signals_follow_the_prompts_and_interrupts_go_to_the_first_episode(self):
@@ -127,17 +132,30 @@ class HappyPathTest(EpisodesCase):
             calls = sum(sum(p["work"].values()) for p in thread["prompts"])
             self.assertEqual(sum(e["tool_calls"] for e in eps), calls, thread["id"])
             self.assertEqual(sum(e["prompts"] for e in eps), len(thread["prompts"]), thread["id"])
-            self.assertEqual(sum(e["tokens"] for e in eps), sum(thread["tokens"].values()), thread["id"])
+            self.assertEqual(sum(e["tokens"] for e in eps), io_tokens(thread), thread["id"])
             self.assertAlmostEqual(sum(e["active_minutes"] for e in eps), thread["active_minutes"], places=6)
             for name, count in thread["signals"].items():
                 self.assertEqual(sum(e["signals"].get(name, 0) for e in eps), count, (thread["id"], name))
             for e in eps:
                 self.assertIsInstance(e["tokens"], int)
 
+    def test_tokens_are_input_plus_output_and_leave_cache_out(self):
+        # The Claude Code fixture reports 1200 input, 400 output, 20000 cache read and 300 cache
+        # write tokens per assistant message; only the first two are counted.
+        self.build()
+        thread = self.native("s-feature")
+        self.assertGreater(thread["tokens"]["cache_read"], thread["tokens"]["input"])
+        self.assertGreater(thread["tokens"]["cache_create"], 0)
+        (e,) = [e for e in self.built() if e["session_id"] == "s-feature"]
+        self.assertEqual(e["tokens"], thread["tokens"]["input"] + thread["tokens"]["output"])
+        self.assertEqual(episodes.thread_tokens({"tokens": {"input": 5, "output": 7, "cache_read": 1000,
+                                                            "cache_create": 100}}), 12)
+        self.assertEqual(episodes.thread_tokens({"tokens": {"cache_read": 1000}}), 0)
+
     def test_tokens_follow_tool_call_share(self):
         self.build()
         thread = self.native("s-long")
-        total = sum(thread["tokens"].values())
+        total = io_tokens(thread)
         eps = [e for e in self.built() if e["session_id"] == "s-long"]
         self.assertEqual([e["tool_calls"] for e in eps], [80, 60, 50])
         for e in eps:
@@ -187,7 +205,7 @@ class HappyPathTest(EpisodesCase):
         self.assertEqual([(p["thread"], p["covered"], p["prompts"]) for p in doc["partial"]],
                          [(thread["thread"], 70, 95)])
         eps = [e for e in self.built() if e["thread"] == thread["thread"]]
-        self.assertLess(sum(e["tokens"] for e in eps), sum(thread["tokens"].values()))
+        self.assertLess(sum(e["tokens"] for e in eps), io_tokens(thread))
         self.assertLess(sum(e["active_minutes"] for e in eps), thread["active_minutes"])
 
     def test_plain_output_has_no_json_and_no_prompt_text(self):

@@ -8,7 +8,7 @@ import json
 import os
 
 import config as config_mod
-import crypt
+import agecrypt
 import jsonio
 import paths
 import readers
@@ -28,7 +28,7 @@ def shared_recipients(vault, cfg, readers_doc=None):
     doc = readers_doc if readers_doc is not None else readers.load(vault)
     keys = set(readers.recipients_all(doc))
     if os.path.isfile(paths.reader_key()):
-        keys.add(crypt.public_key())
+        keys.add(agecrypt.public_key())
     return sorted(keys)
 
 
@@ -39,7 +39,7 @@ def _write(vault, rel, plaintext, recipients, readers_doc):
         raise TypeError("plaintext must be bytes")
     clear_rel, age_rel = layout.clear(rel), layout.encrypted(rel)
     if recipients:
-        vault.write(age_rel, crypt.encrypt(bytes(plaintext), recipients))
+        vault.write(age_rel, agecrypt.encrypt(bytes(plaintext), recipients))
         vault.remove(clear_rel)
         return age_rel
     if vault.kind != "path" or readers_doc.get("readers"):
@@ -99,13 +99,13 @@ def read_decrypted(vault, rel, identity_path=None):
 
     A path ending `.age` is decrypted with the identity file (default keys/reader.key). A clear path
     is returned as is; when it is absent but `{rel}.age` exists, that one is decrypted. Raises
-    FileNotFoundError when neither exists and crypt.CryptError when the key does not open the file.
+    FileNotFoundError when neither exists and agecrypt.CryptError when the key does not open the file.
     """
     if rel.endswith(layout.AGE):
-        return crypt.decrypt(vault.read(rel), identity_path)
+        return agecrypt.decrypt(vault.read(rel), identity_path)
     if vault.exists(rel) or not vault.exists(layout.encrypted(rel)):
         return vault.read(rel)
-    return crypt.decrypt(vault.read(layout.encrypted(rel)), identity_path)
+    return agecrypt.decrypt(vault.read(layout.encrypted(rel)), identity_path)
 
 
 def write_status(vault, cfg, periods, last_published=None):

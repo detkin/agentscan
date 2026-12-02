@@ -19,7 +19,8 @@
     "report.save",
     "memory.add",
     "memory.forget",
-    "trend.add"
+    "trend.add",
+    "trend.status"
    ],
    "type": "string"
   },

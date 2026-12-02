@@ -251,8 +251,20 @@ class Period:
 
 
 def build(period, write=True):
-    """Compute the period's Summary and, unless write is False, save it. Returns the Summary."""
+    """Compute the period's Summary and, unless write is False, save it. Returns the Summary.
+
+    `generated_at` is the time the summary last changed, not the time of the last build."""
     doc = Period(period).summary()
     if write:
-        jsonio.write_json(paths.summary_file(period), doc)
+        path = paths.summary_file(period)
+        try:
+            old = jsonio.read_json(path)
+        except (FileNotFoundError, ValueError):
+            old = None
+        # Rebuilding from unchanged data keeps the earlier `generated_at`, so the file is byte for
+        # byte the same and the next publish has nothing to send for this period.
+        if (isinstance(old, dict) and old.get("generated_at")
+                and dict(old, generated_at="") == dict(doc, generated_at="")):
+            doc["generated_at"] = old["generated_at"]
+        jsonio.write_json(path, doc)
     return doc

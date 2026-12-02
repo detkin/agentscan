@@ -11,7 +11,7 @@ import re
 import shutil
 
 import config as config_mod
-import crypt
+import agecrypt
 import jsonio
 import paths
 import readers
@@ -55,21 +55,21 @@ def _person_files(vault, person):
         name = top[layout.REL_INVENTORY]
         found.append(layout.person_file(person, name, encrypt=name.endswith(layout.AGE)))
     for sub, ext in _PERSON_DIRS:
-        for plain, name in sorted(_pick(vault.list("%s/%s" % (base, sub))).items()):
+        for plain, name in sorted(_pick(vault.list(layout.join(base, sub))).items()):
             match = _MONTH_FILE.match(plain)
             if match and match.group(2) == ext:
-                found.append(layout.person_file(person, "%s/%s" % (sub, name), encrypt=name.endswith(layout.AGE)))
+                found.append(layout.person_file(person, layout.join(sub, name), encrypt=name.endswith(layout.AGE)))
     return found
 
 
 def _open(vault, rel, key):
-    """Plaintext of a vault file. Raises crypt.CryptError when it is encrypted and the key does not open it."""
+    """Plaintext of a vault file. Raises agecrypt.CryptError when it is encrypted and the key does not open it."""
     data = vault.read(rel)
     if not rel.endswith(layout.AGE):
         return data
     if not key:
-        raise crypt.CryptError("no reader key")
-    return crypt.decrypt(data, key)
+        raise agecrypt.CryptError("no reader key")
+    return agecrypt.decrypt(data, key)
 
 
 def _put(root, rel, data):
@@ -114,12 +114,12 @@ def _sync_person(vault, person, entry, key, root):
         record["periods"] = sorted(p for p in status.get("periods") or [] if isinstance(p, str))
         _put(root, layout.status(person), status_raw)
     else:
-        record["periods"] = _months_of(r for r in rels if "/%s/" % layout.REL_COVERAGE_DIR not in r)
+        record["periods"] = _months_of(r for r in rels if r.split("/")[-2:-1] != [layout.REL_COVERAGE_DIR])
     opened = []
     try:
         for rel in rels:
             opened.append((rel, _open(vault, rel, key)))
-    except crypt.CryptError:
+    except agecrypt.CryptError:
         record["state"] = UNREADABLE
         return record
     for rel, data in opened:
@@ -141,9 +141,9 @@ def _sync_shared(vault, key, root):
         if "report.json" not in names:
             continue
         try:
-            opened = [(base + "/" + names[plain], _open(vault, base + "/" + names[plain], key))
+            opened = [(layout.join(base, names[plain]), _open(vault, layout.join(base, names[plain]), key))
                       for plain in ("report.json", "report.md") if plain in names]
-        except crypt.CryptError:
+        except agecrypt.CryptError:
             result["reports_unreadable"].append(report_id)
             continue
         for rel, data in opened:
@@ -156,7 +156,7 @@ def _sync_shared(vault, key, root):
             try:
                 _put(root, rel, _open(vault, rel, key))
                 result["facts"] = "ok"
-            except crypt.CryptError:
+            except agecrypt.CryptError:
                 result["facts"] = UNREADABLE
             break
     for plain, name in sorted(_pick(vault.list(layout.TRENDS_DIR)).items()):
@@ -168,7 +168,7 @@ def _sync_shared(vault, key, root):
         try:
             _put(root, rel, _open(vault, rel, key))
             result["trends"].append(match.group(1))
-        except crypt.CryptError:
+        except agecrypt.CryptError:
             result["trends_unreadable"].append(match.group(1))
     return result
 
@@ -203,7 +203,7 @@ def sync():
     persons.update(name for name in vault.list(layout.PEOPLE_DIR) if _SLUG.match(name))
 
     final = paths.reader_cache()
-    building = paths.cache("reader.building-%d" % os.getpid())
+    building = paths.reader_cache_building()
     shutil.rmtree(building, ignore_errors=True)
     os.makedirs(building)
     try:
@@ -239,7 +239,7 @@ def cache_path(rel):
 
 def load_index():
     try:
-        index = jsonio.read_json(paths.reader_cache(INDEX))
+        index = jsonio.read_json(paths.reader_index_file())
     except FileNotFoundError:
         raise UserError("no reader cache yet; run: agentscan.py sync")
     except ValueError as exc:

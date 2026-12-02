@@ -11,19 +11,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-VERSION = "0.1.0"
+# When this file runs as a script it is the module `__main__`. Registering it under its own name
+# makes `import agentscan` from a command module return this running module, not a second copy.
+sys.modules.setdefault("agentscan", sys.modules[__name__])
+
+from errors import VERSION, Blocked, UserError  # noqa: E402,F401  (canonical home: scripts/errors.py; re-exported)
 
 
-class UserError(Exception):
-    """A handled failure: message to stderr, exit code 1."""
+class Parser(argparse.ArgumentParser):
+    """argparse exits with 2 on a usage error. Here 2 means a privacy or validation block, which a
+    mode must never work around, so a mistyped command is reported as a handled failure (1) instead.
+    Sub-parsers are created from this class too."""
 
-
-class Blocked(Exception):
-    """A privacy or validation block: message to stderr, exit code 2."""
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(1, "%s: error: %s\n" % (self.prog, message))
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="agentscan", description=__doc__)
+    parser = Parser(prog="agentscan", description=__doc__)
     parser.add_argument("--version", action="version", version=VERSION)
     sub = parser.add_subparsers(dest="command")
     import commands  # noqa: PLC0415

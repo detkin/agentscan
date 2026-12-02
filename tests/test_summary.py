@@ -1,7 +1,9 @@
 """`summary build`: hand-computed totals over a hand-built data root, schema, narrative merge."""
 
+import itertools
 import json
 import os
+from unittest import mock
 
 from tests.fixtures.case import FixtureHomeCase
 from tests.fixtures.analysis import write_analysis, write_narrative
@@ -37,7 +39,8 @@ def _line(thread, ordinal, first, last, work_type, activity, sensitivity="ok", t
 class HandBuiltCase(TempHomeCase):
     """Three November threads, one December thread and one automated thread, written by hand.
 
-    A (claude-code, alpha, 10:00-10:30 on the 10th, 20 active minutes, 1100 tokens), five prompts:
+    A (claude-code, alpha, 10:00-10:30 on the 10th, 20 active minutes, 1100 input + output tokens and
+    200 cache-read tokens that are not counted), five prompts:
         1 10:00  edit:code 2, bash:test 1, skill 1      4 calls
         2 10:05  edit:code 1                            1
         3 10:10  read 2, sub:read 1, subagent 1         4
@@ -66,7 +69,7 @@ class HandBuiltCase(TempHomeCase):
                 (day + "10:10:00Z", "look around", {"read": 2, "sub:read": 1, "subagent": 1}),
                 (day + "10:20:00Z", "/clear", {}),
                 (day + "10:21:00Z", "write it up", {"edit:docs": 1, "bash:build": 1})],
-                tokens={"input": 600, "output": 300, "cache_read": 200, "cache_create": 0},
+                tokens={"input": 700, "output": 400, "cache_read": 200, "cache_create": 0},
                 skills={"deploy-check": 2}, subagents=[{"type": "explorer", "goal": ""}],
                 signals={"test": 1, "build": 1, "subagent": 1, "clear": 1, "interrupt": 2},
                 tools={"Edit": 4, "Bash": 2, "Read": 3}, slash={"/clear": 1}),
@@ -178,15 +181,28 @@ class HandComputedTest(HandBuiltCase):
         self.assertIsNone(doc["habits"]["verified_edit_share"])
         self.assertEqual(doc["habits"]["tool_calls_per_prompt"], 0.0)
 
-    def test_rebuilding_changes_only_generated_at(self):
-        first, _r = self.summary()
-        with open(paths.summary_file("2026-11"), encoding="utf-8") as f:
-            text_one = f.read()
-        self.cli("episodes", "build", "--json")
-        second, _r = self.summary()
-        with open(paths.summary_file("2026-11"), encoding="utf-8") as f:
-            text_two = f.read()
-        self.assertEqual(text_one.replace(first["generated_at"], "T"), text_two.replace(second["generated_at"], "T"))
+    def test_rebuilding_unchanged_data_keeps_the_file_and_a_change_restamps_it(self):
+        ticks = itertools.count(10)                       # every call to now_iso() is an hour later
+        with mock.patch.object(jsonio, "now_iso", side_effect=lambda: "2026-12-01T%02d:00:00Z" % next(ticks)):
+            first, _r = self.summary()
+            with open(paths.summary_file("2026-11"), encoding="utf-8") as f:
+                text_one = f.read()
+            self.cli("episodes", "build", "--json")
+            self.summary()
+            with open(paths.summary_file("2026-11"), encoding="utf-8") as f:
+                text_two = f.read()
+            # Nothing changed, so the file is byte for byte the same and a publish has nothing to send.
+            self.assertEqual(text_one, text_two)
+            self.assertEqual(json.loads(text_two)["generated_at"], "2026-12-01T10:00:00Z")
+            # A real change gets the time of the build that made it.
+            jsonio.write_json(paths.narrative_file("2026-11"),
+                              {"workflows": [], "patterns": [{"name": "Small steps", "evidence": "Short episodes."}],
+                               "try_next": []})
+            self.summary()
+            changed = jsonio.read_json(paths.summary_file("2026-11"))
+            self.assertGreater(changed["generated_at"], "2026-12-01T10:00:00Z")
+            self.assertEqual(dict(changed, generated_at="", narrative=None),
+                             dict(json.loads(text_one), generated_at="", narrative=None))
 
     def test_bad_period_and_missing_episodes(self):
         code, _out, err = self.cli("summary", "build", "--period", "2026-13")

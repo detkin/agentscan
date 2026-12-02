@@ -5,7 +5,7 @@ from tests.vault_support import as_home, needs_age
 
 import audit
 import config
-import crypt
+import agecrypt
 import jsonio
 import schema
 import store
@@ -46,7 +46,7 @@ class TrendsTest(rs.ReaderCase):
         vault = self.vault()
         self.assertEqual(vault.list(layout.TRENDS_DIR), ["2026-11.jsonl.age", "2026-12.jsonl.age"])
         self.assertNotIn(b"test runs", vault.read(layout.trends("2026-11")))
-        with self.assertRaises(crypt.CryptError):
+        with self.assertRaises(agecrypt.CryptError):
             store.read_decrypted(vault, layout.trends("2026-11"), self.made["outsider_key"])
 
         self.assertEqual(self.run_json("trends", "list")["trends"], [first, second])
@@ -70,7 +70,11 @@ class TrendsTest(rs.ReaderCase):
 
         events = audit.read(vault, "2026-11") + audit.read(vault, "2026-12")
         self.assertEqual([(e["event"], e["target"]) for e in events],
-                         [("trend.add", first["id"]), ("trend.add", second["id"])])
+                         [("trend.add", first["id"]), ("trend.add", second["id"]),
+                          ("trend.status", first["id"]), ("trend.status", first["id"])])
+        self.assertEqual([e["data"] for e in events if e["event"] == "trend.status"],
+                         [{"category": first["category"], "status": "notified"},
+                          {"category": first["category"], "status": "dismissed"}])
 
         synced = self.run_json("sync")
         self.assertEqual(synced["shared"]["trends"], ["2026-11", "2026-12"])

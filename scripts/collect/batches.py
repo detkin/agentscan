@@ -92,6 +92,6 @@ def write_batches(since=None):
         if _BATCH_FILE.match(name):
             os.remove(os.path.join(bdir, name))
     for i, b in enumerate(batches, 1):
-        _write_json(os.path.join(bdir, "%03d.json" % i), {"batch": i, "of": len(batches), "sessions": b})
+        _write_json(paths.batch_file(i), {"batch": i, "of": len(batches), "sessions": b})
     return {"batches": len(batches), "sessions": len(threads), "windows": len(items),
             "prompts": sum(len(t.get("prompts") or []) for t in threads), "batches_dir": bdir}

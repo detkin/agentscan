@@ -10,7 +10,7 @@ from tests.helpers import TempHomeCase
 from tests.vault_support import EXAMPLES, needs_age
 
 import config
-import crypt
+import agecrypt
 import jsonio
 import paths
 import schema
@@ -199,6 +199,21 @@ class ShareBuildTest(ShareCase):
                                                 "inventory.json", "status.json", "summaries/2026-11.json"])
         self.assertEqual(shared("status.json")["periods"], ["2026-11"])
 
+    def test_status_lists_a_month_that_has_episodes_and_no_summary_yet(self):
+        # November has shared episodes; only October has a summary. Both months are published.
+        os.remove(paths.summary_file("2026-11"))
+        result = share.build()
+        self.assertIn("episodes/2026-11.jsonl", share.shared_files())
+        self.assertNotIn("summaries/2026-11.json", share.shared_files())
+        self.assertEqual((result["periods"], result["summary_periods"]), (["2026-10", "2026-11"], ["2026-10"]))
+        self.assertEqual(shared("status.json")["periods"], ["2026-10", "2026-11"])
+        self.assertEqual(self.cli("validate")[0], 0)
+        self.path_vault()
+        published = self.run_json("share", "publish", "--yes")
+        self.assertEqual(published["periods"], ["2026-10", "2026-11"])
+        with open(os.path.join(self.vault_dir, "people", PERSON, "status.json"), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["periods"], ["2026-10", "2026-11"])
+
     def test_a_month_left_with_only_sensitive_episodes_is_removed(self):
         share.build()
         rows = [dict(r, sensitivity="sensitive") if r["started"].startswith("2026-11") else r
@@ -274,7 +289,7 @@ class ShareShowTest(ShareCase):
     @needs_age
     def test_show_lists_only_readers_whose_scope_covers_the_person(self):
         self.path_vault()
-        keys = [crypt.keygen(os.path.join(self.tmp, "k%d.key" % n)) for n in range(3)]
+        keys = [agecrypt.keygen(os.path.join(self.tmp, "k%d.key" % n)) for n in range(3)]
         for name, key, scope in (("Rae Diaz", keys[0], "all"), ("Tom Ito", keys[1], "platform,web"),
                                  ("Uma Roy", keys[2], "data")):
             self.run_json("readers", "add", "--name", name, "--email", name.split()[0].lower() + "@example.com",
@@ -396,8 +411,8 @@ class SharePublishPathTest(ShareCase):
     def test_with_a_reader_files_are_encrypted_to_that_reader_only(self):
         reader_key = os.path.join(self.tmp, "reader.key")
         other_key = os.path.join(self.tmp, "other.key")
-        public = crypt.keygen(reader_key)
-        crypt.keygen(other_key)
+        public = agecrypt.keygen(reader_key)
+        agecrypt.keygen(other_key)
         share.build()
         self.run_json("share", "publish", "--yes")                      # clear files, no readers yet
         self.run_json("readers", "add", "--name", "Rae Diaz", "--email", "rae@example.com", "--key", public,
@@ -424,14 +439,14 @@ class SharePublishPathTest(ShareCase):
             plain = share.read_shared(layout.clear(name))
             self.assertNotEqual(vault_tree[name], plain)
             self.assertNotIn(b"CSV export", vault_tree[name])
-            self.assertEqual(crypt.decrypt(vault_tree[name], reader_key), plain)
-            with self.assertRaises(crypt.CryptError):
-                crypt.decrypt(vault_tree[name], other_key)
+            self.assertEqual(agecrypt.decrypt(vault_tree[name], reader_key), plain)
+            with self.assertRaises(agecrypt.CryptError):
+                agecrypt.decrypt(vault_tree[name], other_key)
         self.assertFalse(self.run_json("share", "publish", "--yes")["committed"])
 
     @needs_age
     def test_readers_exist_but_none_covers_the_person(self):
-        public = crypt.keygen(os.path.join(self.tmp, "reader.key"))
+        public = agecrypt.keygen(os.path.join(self.tmp, "reader.key"))
         self.run_json("readers", "add", "--name", "Uma Roy", "--email", "uma@example.com", "--key", public,
                       "--scope", "data")
         self.run_json("readers", "confirm")

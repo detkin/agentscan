@@ -14,14 +14,16 @@ Lives under the data root, `~/.agentscan/` by default (`AGENTSCAN_HOME` override
 | --- | --- |
 | `config.json` | Profiles: vault type and location, identity, pinned readers fingerprint |
 | `local/threads/` | Normalized, redacted sessions, including prompt text |
-| `local/coverage.jsonl`, `local/batches/` | Scan windows; analysis input regenerated from threads |
-| `local/analysis/` | Episodes, including sensitive ones, and working notes |
+| `local/coverage.jsonl`, `local/inventory.json`, `local/batches/` | Scan windows; names of installed skills, commands, agents and MCP servers; analysis input regenerated from threads |
+| `local/analysis/` | The analyze mode's judgments: episodes, including sensitive ones, and the per-month narrative |
+| `local/episodes.jsonl`, `local/summaries/` | Episodes with computed numbers, including sensitive ones; per-month summaries |
 | `local/reports/` | The person's private reports |
-| `local/shared/` | Plaintext of exactly what has been published, kept so it can be re-encrypted |
+| `local/shared/` | Plaintext of exactly what has been or will be published, kept so it can be re-encrypted |
+| `local/publish-state.json` | Hashes of what the last publish wrote and the readers fingerprint it was encrypted for |
 | `keys/` | A reader's private key, if this person is a reader |
-| `cache/` | Clones of git vaults and decrypted reader caches |
+| `cache/` | Clones of git vaults, the decrypted reader cache, the last confirmed readers list |
 
-Nothing in this layer is ever written to a vault except the contents of `local/shared/`, and only after encryption.
+Nothing in this layer is ever written to a vault except the contents of `local/shared/`, and only after encryption. The one exception to encryption is a folder vault with no readers at all (single-person local use), where the files are written in the clear. A reader also writes reports, facts and trends to the vault; those never contain anything from the local layer of the people they describe.
 
 ## 3. Vault layer (shared)
 
@@ -31,16 +33,24 @@ A folder or a private git repository. See `docs/PLAN.md` for the full layout.
 | --- | --- | --- | --- |
 | `agentscan.json` | No | Org name, roster, policy | Anything about a person's work |
 | `readers.json` | No | Reader names, emails, public keys, scope | Private keys |
-| `people/{person}/status.json` | No | Last published, periods covered | Counts or content |
+| `people/{person}/status.json` | No | Last published, months that have episodes or a summary | Counts or content |
 | `people/{person}/coverage` | Yes | Source, window, session counts | Session content |
 | `people/{person}/episodes` | Yes | Objective, summary, stats, tools, skills, MCP server names | Prompt text, file paths, secrets, sensitive episodes |
 | `people/{person}/summaries` | Yes | Per-period summary document | The same exclusions |
+| `people/{person}/inventory.json` | Yes | Names of installed skills, commands, agents, MCP servers | Their contents or configuration |
 | `reports/` | Yes, except an optional `team.md` | Cross-person analysis | Rankings of people |
 | `memory/`, `trends/` | Yes | Durable facts, detected trends | Raw prompt text |
 | `.agentscan/audit/` | No | Who published or generated what, when | Content |
 
 ## Enforcement
 
-- `scripts/validate.py` rejects a publish that fails a schema, includes a sensitive episode, or matches a secret, email or file-path pattern.
-- A test asserts that no path in the system layer overlaps the local or vault layers.
-- Neither exists yet. They are phase 1 and phase 4 deliverables.
+What exists today, and the test that holds it in place:
+
+- **The privacy gate.** `scripts/validate.py` (`agentscan.py validate`, and again inside `share publish`) rejects a publish when any file under `local/shared/` fails its schema, includes a sensitive episode or a local-only key, matches a secret, email, credential-URL or file-path pattern, or names a project or ticket while project sharing is off. The rule names are listed in `docs/SPEC.md`. Tested in `tests/test_validate.py` and `tests/test_share.py`.
+- **The data root cannot be inside this repository.** `scripts/paths.py` refuses such a data root (including a relative `AGENTSCAN_HOME` that resolves into the checkout, or a symlink into it) before any command reads or writes. A folder vault inside this repository is refused the same way. Tested in `tests/test_layers.py`.
+- **One module per layer builds paths.** `scripts/paths.py` is the only module that builds a path under the data root, and `scripts/vault/layout.py` is the only module that builds a vault-relative path. `tests/test_layers.py` reads every script's syntax tree and fails on a literal data-root or vault path, or on path arithmetic, anywhere else. It also checks that the repository's top level holds nothing named like a local-layer or vault-layer entry.
+- **Schemas are strict.** Every object level of every schema rejects unknown keys, apart from the free-form fields `docs/SPEC.md` lists (`report.sections`, `report.totals`, `trend.supporting_data`, `audit.data`) and a few typed maps. Tested in `tests/test_layers.py`.
+- **The whole pipeline, end to end.** `tests/test_e2e.py` drives the real commands as several simulated users on synthetic session logs and asserts that planted secrets, prompt text, local-only keys, project names and the sensitive session reach neither a vault nor a reader's cache; that a colleague's clone holds only ciphertext it cannot open; that each publish commit touches only that person's folder and the audit log; and that a team-scoped reader can open exactly their team.
+- **`doctor`** reports at run time what the tests cannot know about a machine: a vault inside the data root, a repository inside the data root, a reader key readable by others, a readers list that is not the confirmed one.
+
+What is not enforced by code: a team's choice of who is a reader, protection of `readers.json` on the git host (see `docs/PLAN.md`), and what a mode writes into an objective or summary beyond the patterns the gate knows. All of the above has run on synthetic data only.

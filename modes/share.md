@@ -17,7 +17,7 @@ Check all four. If one fails, say which and stop; point the user to the mode tha
 
 - Run `share build --json` (add `--period YYYY-MM` to rebuild one month only).
 - It writes `local/shared/`, the plaintext mirror of the user's folder in the vault. It drops sensitive episodes, removes local-only fields, and blanks project and ticket names unless the user turned project sharing on and the vault's policy allows it (`projects_shared` in the output).
-- The output has counts only: `files` (records per file), `removed`, `episodes`, `sensitive_held_back`, `periods`. Report those numbers. Do not open the files to recount.
+- The output has counts only: `files` (records per file), `removed`, `episodes`, `sensitive_held_back`, `periods` (every month with shared episodes or a summary) and `summary_periods` (the months that have a summary). Report those numbers. A month in `periods` and not in `summary_periods` has episodes and no summary yet: offer `summary build --period` for it before publishing. Do not open the files to recount.
 
 ## 3. Run the privacy gate
 

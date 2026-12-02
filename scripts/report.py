@@ -73,7 +73,12 @@ def _coverage(index, sc, cov_rows, ep_rows, months, end):
                                    "scans": len(lines)})
         row["sources"] = sorted(set(by_source) | set(r.get("source") or "?" for r in ep_rows
                                                      if r["person"] == person))
-        not_published = [m for m in months if m not in row["periods_in_window"]]
+        # A month with nothing published is a gap only when no scan window of this person reaches
+        # into it. Scanned and nothing shareable found is not a publication gap; how far each scan
+        # goes is reported per source below.
+        scanned = set(m for m in months for r in mine
+                      if (r.get("captured_start") or "")[:7] <= m <= (r.get("captured_end") or "")[:7])
+        not_published = [m for m in months if m not in row["periods_in_window"] and m not in scanned]
         if not_published:
             gaps.append({"person": person, "kind": "months_not_published", "detail": ",".join(not_published)})
         if not mine:
