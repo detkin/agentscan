@@ -98,7 +98,7 @@ People who are not readers get it with `sync --json` and then `report show ID --
 python3 scripts/agentscan.py report save --dir DIR --json            # add --team-md to store DIR/team.md in clear
 ```
 
-- Exit 2 is a block: `report.json` failed its schema, `team.md` names someone, too few people published for a team version, or the vault's readers list is not the one the user confirmed. For the readers case go to `modes/readers.md`, "Review a changed list". Do not retry around a block.
+- Exit 2 is a block: `report.json` failed its schema, `team.md` names someone, too few people published for a team version, or a key the report would be encrypted to changed and the user has to confirm it. For that case go to `modes/readers.md`, "Review a change that needs a confirmation". Do not retry around a block.
 - On success show `id` and `written`. Run `sync --json`, then `report list --json` to confirm the report is there. `report show ID --json` returns it.
 - Offer to record durable facts the user stated along the way (`memory add`, see `modes/ask.md`) and to check trends (`modes/trends.md`).
 

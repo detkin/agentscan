@@ -25,10 +25,13 @@ Once per session, before routing, run from `PROJECT_ROOT`:
 python3 scripts/agentscan.py auto status --json
 ```
 
-If `enabled` is true, automatic mode is on (`modes/auto.md`): sessions are collected, analyzed and, when `share` is true, published without anyone running a command.
+Then, whether automatic mode is on or off:
 
-- Run `python3 scripts/agentscan.py auto notice`. It prints at most one line. If it prints one, show it to the user once, as it is, and offer the `auto` mode to deal with it. If it prints nothing, say nothing.
-- Do not start `analyze` or `share` as a reaction to it, and never clear what a notice is about by other means: a stopped publish waits for the user.
+- Run `python3 scripts/agentscan.py auto notice`. It prints at most one line. If it prints one, show it to the user once, in full and as it is. If it prints nothing, say nothing.
+- A line that says "the readers of your data changed" is news the user is owed and is printed once: a reader was added or removed, or a key was replaced, with who did it. Read it out even when the user asked for something else. `modes/readers.md` explains it.
+- For any other line, offer the `auto` mode to deal with it. Do not start `analyze` or `share` as a reaction to it, and never clear what a notice is about by other means: a stopped publish waits for the user.
+
+If `enabled` is true, automatic mode is on (`modes/auto.md`): sessions are collected, analyzed and, when `share` is true, published without anyone running a command.
 
 If `enabled` is false, check the weekly collect instead:
 

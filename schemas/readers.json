@@ -17,23 +17,19 @@
      "name": {
       "type": "string"
      },
-     "scope": {
+     "scopes": {
       "items": {
        "minLength": 1,
        "type": "string"
       },
-      "pattern": "^all$",
-      "type": [
-       "string",
-       "array"
-      ]
+      "type": "array"
      }
     },
     "required": [
      "email",
      "key",
      "name",
-     "scope"
+     "scopes"
     ],
     "type": "object"
    },

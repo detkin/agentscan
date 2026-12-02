@@ -8,6 +8,7 @@ from tests.vault_support import as_home, needs_age, needs_git, remote_files
 import audit
 import config
 import agecrypt
+import grants
 import jsonio
 import schema
 import store
@@ -373,17 +374,34 @@ class ReportSaveTest(ReportCase):
         self.assertEqual(self.cli("report", "save", "--dir", os.path.join(self.tmp, "absent"))[0], 1)
         self.assertEqual(self.vault().list(layout.REPORTS_DIR), [])
 
-    def test_a_changed_readers_list_blocks_the_save(self):
+    def test_an_added_reader_opens_an_old_report_and_blocks_no_save(self):
+        saved = self.run_json("report", "save", "--dir", self.write_dir())
         with as_home(self.data):
-            other = agecrypt.keygen(os.path.join(self.tmp, "other.key"))
+            other_path = os.path.join(self.tmp, "other.key")
+            other = agecrypt.keygen(other_path)
+            vault = open_vault(config.load())
+            rel = layout.report_json(saved["id"])
+            before = vault.read(rel)
+            with self.assertRaises(agecrypt.CryptError):
+                store.read_decrypted(vault, rel, other_path)
         self.run_json("readers", "add", "--name", "Sam Roe", "--email", "sam@example.com", "--key", other,
                       "--scope", "all")
+        with as_home(self.data):
+            self.assertEqual(vault.read(rel), before)                        # nothing was re-encrypted
+            self.assertEqual(json.loads(store.read_decrypted(vault, rel, other_path).decode("utf-8"))["id"],
+                             saved["id"])
+        again = self.run_json("report", "save", "--dir", self.write_dir())
+        self.assertEqual(again["recipients"], 1)                             # the `all` scope key, as before
+
+    def test_a_rotation_someone_else_made_blocks_the_save_under_the_confirm_policy(self):
+        self.run_json("vault", "policy", "--readers-changes", "confirm")
+        with as_home(self.data):
+            grants.rotate(open_vault(config.load()), "all")
         code, _, err = self.cli("report", "save", "--dir", self.write_dir())
         self.assertEqual(code, 2)
-        self.assertIn("sam@example.com", err)
+        self.assertIn("rotated from generation 1 to 2", err)
         self.run_json("readers", "confirm")
-        saved = self.run_json("report", "save", "--dir", self.write_dir())
-        self.assertEqual(saved["recipients"], 2)
+        self.assertEqual(self.run_json("report", "save", "--dir", self.write_dir())["recipients"], 1)
 
 
 @needs_git

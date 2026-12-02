@@ -7,7 +7,7 @@ from tests.vault_support import EXAMPLES
 import schema
 
 KINDS = ("coverage", "episode", "summary", "inventory", "status", "manifest", "readers", "report", "fact",
-         "trend", "audit")
+         "trend", "audit", "scopes", "holders")
 
 
 class ValidatorTest(unittest.TestCase):
@@ -116,13 +116,36 @@ class RecordSchemaTest(unittest.TestCase):
                 record[key] = value
                 self.assertTrue(schema.validate(record, schema.load(kind)))
 
-    def test_reader_scope_is_all_or_a_team_list(self):
-        for scope, ok in (("all", True), (["platform", "web"], True), ("platform", False), ([1], False),
-                          (None, False)):
-            with self.subTest(scope=scope):
+    def test_reader_scopes_is_a_list_of_names(self):
+        for scopes, ok in ((["all"], True), (["platform", "web"], True), ("all", False), ([1], False),
+                           ([""], False), (None, False)):
+            with self.subTest(scopes=scopes):
                 record = copy.deepcopy(EXAMPLES["readers"])
-                record["readers"][0]["scope"] = scope
+                record["readers"][0]["scopes"] = scopes
                 self.assertEqual(schema.validate(record, schema.load("readers")) == [], ok)
+        # The earlier `scope` key is not part of the format any more (readers.load converts it).
+        record = copy.deepcopy(EXAMPLES["readers"])
+        record["readers"][0]["scope"] = "all"
+        self.assertTrue(schema.validate(record, schema.load("readers")))
+
+    def test_scope_keys_and_holder_lists(self):
+        for kind, path, value in (("scopes", ("scopes", 0, "generation"), 0),
+                                  ("scopes", ("scopes", 0, "public_key"), "AGE-SECRET-KEY-1ABC"),
+                                  ("scopes", ("scopes", 1, "retired"), "yesterday"),
+                                  ("holders", ("holders", 0, "reader"), "Rae@Example.com"),
+                                  ("holders", ("mac",), "abc"), ("holders", ("generation",), "2")):
+            with self.subTest(kind=kind, path=path):
+                record = copy.deepcopy(EXAMPLES[kind])
+                self.assertEqual(schema.validate(record, schema.load(kind)), [])
+                node = record
+                for step in path[:-1]:
+                    node = node[step]
+                node[path[-1]] = value
+                self.assertTrue(schema.validate(record, schema.load(kind)))
+        manifest = copy.deepcopy(EXAMPLES["manifest"])
+        for value, ok in (("notify", True), ("confirm", True), ("ask", False)):
+            manifest["policy"]["readers_changes"] = value
+            self.assertEqual(schema.validate(manifest, schema.load("manifest")) == [], ok)
 
     def test_verified_edit_share_may_be_null_or_a_share(self):
         record = copy.deepcopy(EXAMPLES["summary"])

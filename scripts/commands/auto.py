@@ -160,6 +160,8 @@ def status(args):
     if result["notices"]:
         lines.append("Needs you:")
         lines += ["  " + row["message"] for row in result["notices"] if not row.get("once")] or ["  nothing"]
+        lines += ["For you to know: " + row["message"] for row in result["notices"]
+                  if row["kind"] == "readers-changed"]
     lines += ["Waiting for: %s" % result["waiting_for"], "Log: %s" % result["log"]]
     output.emit(args, result, lines)
     return 0
@@ -183,6 +185,8 @@ def _tick(args, force):
         lines = ["%s: %s%s" % (name, step["status"], " (%s)" % step["reason"] if step.get("reason") else "")
                  for name, step in result["steps"].items()]
         lines += ["Needs you: " + row["message"] for row in result["notices"] if not row.get("once")]
+        lines += ["For you to know: " + row["message"] for row in result["notices"]
+                  if row["kind"] == "readers-changed"]
     output.emit(args, result, lines)
     return 0
 
@@ -212,7 +216,7 @@ def log(args):
         for row in result["publishes"]:
             lines.append("%s: sent %d file(s) to %s%s" % (
                 row.get("at"), row.get("files_written", 0), ", ".join(row.get("readers") or []) or "no readers",
-                "; every file re-encrypted for a changed readers list" if row.get("reencrypted_all") else ""))
+                "; every file re-encrypted to changed keys" if row.get("reencrypted_all") else ""))
             lines += shareview.changes_lines(row.get("changes") or {"nothing": True}, "  ")
         if not result["publishes"]:
             lines.append("  none yet")

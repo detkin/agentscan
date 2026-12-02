@@ -28,6 +28,13 @@ class Vault(object):
     def commit(self, message, paths):
         """Record and publish the given vault-relative paths. path: no-op."""
 
+    def introduced(self, rel, text):
+        """Who first committed `text` into the file `rel`: {"name", "email", "date", "commit"}, or None
+        when the backend keeps no history (a folder vault) or the text was never committed. The name
+        and email are what the commit says about itself; a host's push log is the authority on who
+        pushed it."""
+        return None
+
     # --- file access, shared by every backend ---
 
     def _abs(self, rel):

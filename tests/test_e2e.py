@@ -32,6 +32,7 @@ from tests.fixtures.make_fixtures import (AUTOMATED_PROMPT, DUPLICATE_MARKERS, O
 from tests.vault_support import bare_repo, needs_age, needs_git, remote_git
 
 import schema  # noqa: E402  (tests.helpers puts scripts/ on the path)
+from errors import UserError  # noqa: E402
 
 ENV_KEYS = ("AGENTSCAN_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "APPDATA", "CODEX_HOME")
 LOCAL_ONLY_KEYS = ("session_id", "first_prompt", "last_prompt", "text")
@@ -85,6 +86,17 @@ def run(user, *argv):
     if code != 0:
         raise AssertionError("%s: `%s` exited %s: %s" % (user.slug, " ".join(argv), code, err.strip()))
     return json.loads(out)
+
+
+def ring_of(user):
+    """The scope keys `user`'s reader key unwraps from the vault as it is now."""
+    import config  # noqa: PLC0415
+    import scopekeys  # noqa: PLC0415
+    from vault import open_vault  # noqa: PLC0415
+    with acting_as(user):
+        vault = open_vault(config.load())
+        vault.sync()
+        return scopekeys.Keyring(vault)
 
 
 def read_jsonl(path):
@@ -476,10 +488,11 @@ class TeamGitVaultTest(unittest.TestCase):
         self.assertEqual(persons, [self.rae.person])
 
     def republish_everyone(self):
-        """Bring every engineer back to a published, pinned state (after a readers change)."""
+        """Bring every engineer back to a published state on the vault's current keys (after a rotation).
+        The vault's policy is `notify`, so nobody has to confirm; the confirm also clears the notice."""
         for user in self.engineers:
-            run(user, "readers", "confirm")
             run(user, "share", "publish", "--yes")
+            run(user, "readers", "confirm")
 
     # --- the story so far ---
 
@@ -502,7 +515,8 @@ class TeamGitVaultTest(unittest.TestCase):
             self.assertEqual(done["validate"]["findings"], [])
             published = self.published[user.slug]
             self.assertTrue(published["committed"] and published["encrypted"])
-            self.assertEqual(published["readers"], [{"name": self.rae.name, "email": self.rae.email, "scope": "all"}])
+            self.assertEqual(published["readers"],
+                             [{"name": self.rae.name, "email": self.rae.email, "scopes": ["all"]}])
             self.assertTrue(all(rel.startswith("people/%s/" % user.person) and rel.endswith(".age")
                                 for rel in published["written"]), published["written"])
             sessions[user.slug] = done["collect"]["human_sessions"]
@@ -705,13 +719,24 @@ class TeamGitVaultTest(unittest.TestCase):
 
         outsider = os.path.join(self.root, "outsider-%s.key" % self.id().rsplit(".", 1)[-1])
         subprocess.run(["age-keygen", "-o", outsider], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+        # The files are encrypted to the vault's scope keys. No personal key opens them directly, the
+        # manager's included; the manager's key unwraps the scope key, and that opens them.
+        ring = ring_of(self.rae)
         for rel in encrypted:
-            for key, opens in ((outsider, False), (self.rae.path("keys", "reader.key"), True)):
+            for key in (outsider, self.rae.path("keys", "reader.key")):
                 proc = subprocess.run(["age", "-d", "-i", key], input=theirs[rel], stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, check=False)
-                self.assertEqual(proc.returncode == 0, opens, (rel, key))
-                if not opens:
-                    self.assertEqual(proc.stdout, b"")
+                self.assertNotEqual(proc.returncode, 0, (rel, key))
+                self.assertEqual(proc.stdout, b"")
+            self.assertTrue(ring.decrypt(theirs[rel]))
+        # The wrapped scope keys are in Ann's clone too, and are no use to her or to the outsider.
+        wrapped = sorted(rel for rel in clone if rel.startswith("keys/") and rel.endswith(".age"))
+        self.assertTrue(wrapped)
+        for rel in wrapped:
+            proc = subprocess.run(["age", "-d", "-i", outsider], input=clone[rel], stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, check=False)
+            self.assertNotEqual(proc.returncode, 0, rel)
+        assert_absent(self, ["AGE-SECRET-KEY"], clone, "Ann's clone of the vault")
 
         # Through the tool it is the same: Ann has no reader key, so a sync opens nobody's records.
         self.assertFalse(os.path.exists(ann.path("keys", "reader.key")))
@@ -938,29 +963,25 @@ class TeamGitVaultTest(unittest.TestCase):
         try:
             added = run(rae, "readers", "add", "--name", tom.name, "--email", tom.email, "--key", key,
                         "--scope", "platform")
-            self.assertEqual([(r["email"], r["scope"]) for r in added["readers"]],
-                             [(rae.email, "all"), (tom.email, ["platform"])])
-            self.assertFalse(added["pin_matches"])
-            run(rae, "readers", "confirm")
+            self.assertEqual([(r["email"], r["scopes"]) for r in added["readers"]],
+                             [(rae.email, ["all"]), (tom.email, ["platform"])])
+            self.assertEqual(added["created"], [{"scope": "platform", "generation": 1}])
+            self.assertTrue(added["pin_matches"])
 
-            # Everyone who pinned the old list is stopped, shown the change, and nothing is written.
-            head = self.head()
-            code, out, err = cli(ann, "share", "publish", "--yes", "--json")
-            self.assertEqual((code, out), (2, ""))
-            confirmed, current = err.split("Current readers")
-            self.assertNotIn(tom.email, confirmed)
-            self.assertIn(tom.email, current)
-            self.assertEqual(self.head(), head)
-            self.assertFalse(run(ann, "vault", "status")["pin_matches"])
-
-            # Ann reviews and confirms; her next publish re-encrypts her whole history for both readers.
-            self.assertTrue(run(ann, "readers", "confirm")["changed"])
+            # Nobody is stopped and nobody confirms anything. The platform team got its first key, so
+            # Ann's next publish re-encrypts her whole history to it and tells her why.
             again = run(ann, "share", "publish", "--yes")
             self.assertTrue(again["committed"] and again["reencrypted_all"])
             self.assertEqual(again["written"], self.published["ann"]["written"])
             self.assertEqual([r["email"] for r in again["readers"]], [rae.email, tom.email])
+            self.assertEqual([(e["kind"], e.get("scope") or e.get("email")) for e in again["reader_changes"]],
+                             [("created", "platform"), ("added", tom.email)])
+            # Cy is on another team: nothing changes for her.
+            hers = run(cy, "share", "publish", "--yes")
+            self.assertEqual((hers["committed"], hers["reader_changes"]), (False, []))
+            self.assertEqual([r["email"] for r in hers["readers"]], [rae.email])
 
-            # Tom joins. Only Ann has re-encrypted so far.
+            # Tom joins. A team's first reader sees a person from that person's next publish: only Ann so far.
             joined = run(tom, "vault", "join", *self.git)
             self.assertTrue(joined["pin_matches"])
             states = dict((p["person"], p["state"]) for p in run(tom, "sync")["people"])
@@ -977,17 +998,15 @@ class TeamGitVaultTest(unittest.TestCase):
             self.assertEqual(coverage["readers"], sorted([rae.person, tom.person]))
             self.assertEqual([g for g in coverage["gaps"] if g["person"] in (rae.person, tom.person)], [])
 
-            # Bo and Cy confirm and publish. Cy is on another team: still closed to Tom.
-            for user in (bo, cy):
-                run(user, "readers", "confirm")
-                result = run(user, "share", "publish", "--yes")
-                self.assertTrue(result["reencrypted_all"])
-                self.assertEqual([r["email"] for r in result["readers"]],
-                                 [rae.email, tom.email] if user is bo else [rae.email])
+            # Bo publishes. Cy is on another team: still closed to Tom.
+            result = run(bo, "share", "publish", "--yes")
+            self.assertTrue(result["reencrypted_all"])
+            self.assertEqual([r["email"] for r in result["readers"]], [rae.email, tom.email])
             synced = run(tom, "sync")
             states = dict((p["person"], p["state"]) for p in synced["people"])
             self.assertEqual([states[u.person] for u in (ann, bo, cy, self.dee)],
                              ["published", "published", "unreadable", "missing"])
+            self.assertEqual(synced["scope_keys"], [{"scope": "platform", "generation": 1}])
             self.assertEqual(synced["shared"]["facts"], "unreadable")       # facts are for scope `all` only
             groups, doc = self.by_person(tom)
             self.assertEqual(sorted(groups), [ann.person, bo.person])
@@ -1002,23 +1021,31 @@ class TeamGitVaultTest(unittest.TestCase):
             strings = set(e["objective"] for e in shared_episodes(cy)) - set(
                 e["objective"] for user in (ann, bo) for e in shared_episodes(user))
             assert_absent(self, strings | set(e["id"] for e in shared_episodes(cy)), cache, "Tom's cache")
+            ring = ring_of(tom)
             for rel, data in self.remote_tree().items():
                 if rel.startswith("people/") and rel.endswith(".age"):
-                    proc = subprocess.run(["age", "-d", "-i", tom.path("keys", "reader.key")], input=data,
-                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-                    self.assertEqual(proc.returncode == 0, not rel.startswith("people/%s/" % cy.person), rel)
+                    try:
+                        ring.decrypt(data)
+                        opened = True
+                    except UserError:
+                        opened = False
+                    self.assertEqual(opened, not rel.startswith("people/%s/" % cy.person), rel)
             code, _, err = cli(tom, "memory", "list")
             self.assertEqual(code, 1)
             self.assertIn("cannot open", err)
+            # Tom holds `platform` and nothing else: he cannot give anyone, himself included, `all`.
+            code, _, err = cli(tom, "readers", "add", "--name", tom.name, "--email", tom.email, "--key", key,
+                               "--scope", "all")
+            self.assertEqual(code, 1)
+            self.assertIn("only a current reader of `all` can grant it", err)
 
             # The manager still reads everyone, and nothing was lost on the way.
             groups, _ = self.by_person()
             self.assertEqual(dict((p, g["episodes"]) for p, g in groups.items()),
                              dict((u.person, self.ok_count(u)) for u in self.engineers))
         finally:
-            # Leave the vault as the other tests expect it: one reader, everyone confirmed and published.
+            # Leave the vault as the other tests expect it: one reader, everyone published to the current keys.
             run(rae, "readers", "remove", "--email", tom.email)
-            run(rae, "readers", "confirm")
             self.republish_everyone()
         states = dict((p["person"], p["state"]) for p in run(tom, "sync")["people"])
         self.assertEqual([states[u.person] for u in self.engineers], ["unreadable"] * 3)
@@ -1059,6 +1086,122 @@ class TeamGitVaultTest(unittest.TestCase):
         self.assertEqual(first[1], second[1])
         self.assertTrue([rel for rel in first[0] if "/episodes/" in rel])
         self.assertEqual(self.head(), heads[0])
+
+
+
+@needs_git
+@needs_age
+class SecondManagerTest(unittest.TestCase):
+    """The same team, some weeks in: the engineers have published more than once and the manager has
+    saved a report, a fact and a trend. Then a second manager is added."""
+
+    setUpClass = classmethod(lambda cls: TeamGitVaultTest.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: TeamGitVaultTest.tearDownClass.__func__(cls))
+    _story = classmethod(lambda cls: TeamGitVaultTest._story.__func__(cls))
+    head = TeamGitVaultTest.head
+    remote_tree = TeamGitVaultTest.remote_tree
+
+    def people_files(self, commit="main"):
+        names = remote_git(self.remote, "ls-tree", "-r", "--name-only", commit).split()
+        return dict((name, subprocess.run(["git", "--git-dir", self.remote, "show", "%s:%s" % (commit, name)],
+                                          stdout=subprocess.PIPE, check=True).stdout)
+                    for name in names if name.startswith("people/") and name.endswith(".age"))
+
+    def test_a_second_manager_syncs_at_once_with_the_full_history(self):
+        rae, ann, bo, cy = self.rae, self.ann, self.bo, self.cy
+        first_round = self.head()
+
+        # Time passes. The vault's owner allows project names and Ann turns hers on: a second publish
+        # that changes her files. Rae saves a report from what she has read, and a fact and a trend.
+        run(rae, "vault", "policy", "--share-projects", "on")
+        run(ann, "config", "set", "--share-projects", "on")
+        run(ann, "share", "build")
+        self.assertTrue(run(ann, "share", "publish", "--yes")["committed"])
+        run(rae, "sync")
+        inputs = run(rae, "report", "inputs", "--since", "30d")
+        draft = rae.path("local", "reports", "draft")
+        os.makedirs(draft)
+        report = {"schema_version": 1, "title": "Team report", "focus": "", "period_start": inputs["period"]["start"],
+                  "period_end": inputs["period"]["end"], "people": inputs["coverage"]["published"],
+                  "coverage": dict((k, inputs["coverage"][k]) for k in ("published", "missing", "unreadable",
+                                                                        "readers")),
+                  "totals": inputs["totals"], "sections": {"covered": "Three of four people published."}}
+        with open(os.path.join(draft, "report.json"), "w", encoding="utf-8") as handle:
+            json.dump(report, handle)
+        with open(os.path.join(draft, "report.md"), "w", encoding="utf-8") as handle:
+            handle.write("# Team report\n\nWritten before the second manager arrived.\n")
+        saved = run(rae, "report", "save", "--dir", draft)
+        run(rae, "memory", "add", "--subject-type", "team", "--subject", "platform", "--fact", "Ships on Thursdays.")
+        run(rae, "trends", "add", "--title", "More test runs", "--description", "Up month over month.",
+            "--category", "habits", "--confidence", "0.6", "--period-start", "2026-10-01T00:00:00Z",
+            "--period-end", "2026-11-30T23:59:59Z")
+        hers = run(rae, "sync")
+        theirs = run(rae, "query", "usage", "--by", "person")
+
+        # Mia, the second manager, makes a key and joins. Rae adds her: one command, one commit.
+        mia = User(self.root, "mia", "mia.wu@example.com", "Mia Wu", role="manager")
+        run(mia, "config", "set", "--email", mia.email, "--name", mia.name, "--role", mia.role)
+        key = run(mia, "readers", "keygen")["public_key"]
+        run(mia, "vault", "join", *self.git)
+        self.assertEqual(run(mia, "sync")["counts"]["unreadable"], 3)
+        before_files, before = self.people_files(), self.head()
+        added = run(rae, "readers", "add", "--name", mia.name, "--email", mia.email, "--key", key, "--scope", "all")
+        self.assertEqual((added["granted"], added["created"]), (["all"], []))
+        self.assertEqual(remote_git(self.remote, "rev-list", "--count", "%s..main" % before).strip(), "1")
+        changed = sorted(remote_git(self.remote, "show", "--name-only", "--format=", "main").split())
+        self.assertEqual([name for name in changed if not name.startswith(".agentscan/audit/")],
+                         ["keys/all/1/holders.json", "keys/all/1/%s.age" % mia.person, "readers.json"])
+        self.assertEqual(self.people_files(), before_files)             # no engineer's file was touched
+
+        # She syncs immediately. No engineer has run anything since she was added.
+        synced = run(mia, "sync")
+        self.assertEqual((synced["counts"]["published"], synced["counts"]["unreadable"]), (3, 0))
+        self.assertEqual(synced["shared"], hers["shared"])
+        self.assertEqual(synced["shared"]["reports"], [saved["id"]])
+        mine = run(mia, "query", "usage", "--by", "person")
+        self.assertEqual(mine["groups"], theirs["groups"])
+        self.assertEqual(mine["totals"], theirs["totals"])
+        self.assertEqual(mine["scope"]["published"], [u.person for u in (ann, bo, cy)])
+        self.assertIn("Written before the second manager arrived.", run(mia, "report", "show", saved["id"])["markdown"])
+        self.assertEqual([f["fact"] for f in run(mia, "memory", "list")["facts"]], ["Ships on Thursdays."])
+        self.assertEqual([t["title"] for t in run(mia, "trends", "list")["trends"]], ["More test runs"])
+        # The full history: every version of every file anyone ever published opens with what she holds.
+        ring = ring_of(mia)
+        versions = 0
+        for commit in (first_round, before, "main"):
+            for name, data in self.people_files(commit).items():
+                self.assertTrue(ring.decrypt(data), (commit, name))
+                versions += 1
+        self.assertGreater(versions, 30)
+        self.assertNotEqual(self.people_files(first_round), self.people_files())     # Ann's files did change
+
+        # The engineers find out at their next publish or session, and are stopped by nothing.
+        for user in (ann, bo, cy):
+            result = run(user, "share", "publish", "--yes")
+            self.assertEqual((result["committed"], result["reencrypted_all"]), (False, False), user.slug)
+            self.assertEqual([(e["kind"], e["email"]) for e in result["reader_changes"]], [("added", mia.email)])
+            self.assertEqual([r["email"] for r in result["readers"]], [mia.email, rae.email])
+            code, out, _err = cli(user, "auto", "notice")
+            self.assertIn("%s <%s> was added as a reader (all)" % (mia.name, mia.email), out)
+            self.assertEqual(cli(user, "auto", "notice"), (0, "", ""))
+        # She can add the next reader herself, and write where Rae writes.
+        run(mia, "memory", "add", "--subject-type", "org", "--fact", "Second manager was here.")
+        self.assertEqual(len(run(rae, "memory", "list")["facts"]), 2)
+
+        # Later she moves on. Rae removes her: the key rotates, people keep publishing and are told.
+        removed = run(rae, "readers", "remove", "--email", mia.email)
+        self.assertEqual([(r["scope"], r["generation"]) for r in removed["rotated"]], [("all", 2)])
+        for user in (ann, bo, cy):
+            result = run(user, "share", "publish", "--yes")
+            self.assertTrue(result["committed"] and result["reencrypted_all"], user.slug)
+            self.assertEqual([e["kind"] for e in result["reader_changes"]], ["rotated", "removed"])
+            self.assertIn("rotated from generation 1 to 2 by %s <%s>" % (rae.name, rae.email),
+                          cli(user, "auto", "notice")[1])
+        self.assertEqual(run(mia, "sync")["counts"]["unreadable"], 3)
+        after = run(rae, "sync")
+        self.assertEqual((after["counts"]["published"], after["counts"]["unreadable"]), (3, 0))
+        self.assertEqual(after["shared"]["reports"], [saved["id"]])     # written under generation 1, still hers
+        self.assertTrue(run(rae, "doctor")["ok"])
 
 
 if __name__ == "__main__":

@@ -9,9 +9,11 @@ on with `auto enable`, recorded in config `auto`:
 - `analyze`: a tick may run their coding agent unattended (it uses their model quota);
 - `share`: standing consent. A tick may publish without a per-publish yes.
 
-Safeguards a tick never skips, whatever is turned on: the privacy gate runs before every publish; a
-readers list that is not the confirmed one stops the publish until the person confirms; any gate
-finding stops the publish; sensitive episodes never leave. A stop is written to
+Safeguards a tick never skips, whatever is turned on: the privacy gate runs before every publish; any
+gate finding stops the publish; sensitive episodes never leave. A reader being added does not stop
+a publish, and the person is told at their next session start. A rotated scope key is accepted
+with a notice or stops the publish until the person confirms, as the vault's `readers_changes`
+policy says; a key that changed without a new generation always stops it. A stop is written to
 local/auto-notice.json and shown at the person's next session start. It is never dropped silently
 and there is no flag that bypasses it.
 
@@ -25,14 +27,15 @@ import math
 import os
 import subprocess
 
+import access
 import config
 import episodes
 import headless
 import hooks
 import jsonio
+import notices as notice_store
 import paths
 import publish
-import readers
 import schedule
 import share
 import shareview
@@ -55,7 +58,7 @@ MAX_COLLECT_DAYS = 30
 COLLECT_MARGIN_DAYS = 1
 MIN_COLLECT_DAYS = 2
 COVERAGE_EVERY_HOURS = 24      # a scan window is recorded (and so published) once a day, not once a tick
-NOTICE_ORDER = ("readers", "gate", "conflict", "publish", "analysis", "enabled")
+NOTICE_ORDER = notice_store.ORDER
 ON_OFF = ("on", "off")
 
 
@@ -101,58 +104,26 @@ def log(message):
 
 
 def notices():
-    try:
-        doc = jsonio.read_json(paths.auto_notice_file())
-    except (FileNotFoundError, ValueError):
-        return []
-    rows = doc.get("notices") if isinstance(doc, dict) else None
-    rows = [row for row in rows or [] if isinstance(row, dict) and row.get("kind")]
-    rank = dict((kind, index) for index, kind in enumerate(NOTICE_ORDER))
-    return sorted(rows, key=lambda row: rank.get(row["kind"], len(rank)))
+    return notice_store.read()
 
 
 def _write_notices(rows):
-    path = paths.auto_notice_file()
-    if rows:
-        jsonio.write_json(path, {"schema_version": 1, "notices": rows})
-        return
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
+    notice_store.write(rows)
 
 
 def set_notice(kind, message, detail=None, once=False):
     """Record something the person has to see. Keeps the time it first appeared."""
-    rows = notices()
-    since = next((row.get("since") for row in rows if row["kind"] == kind), None) or iso(now())
-    rows = [row for row in rows if row["kind"] != kind]
-    rows.append({"kind": kind, "since": since, "message": message, "detail": detail or {}, "once": bool(once)})
-    _write_notices(rows)
+    notice_store.put(kind, message, detail, once, since=iso(now()))
 
 
 def clear_notice(*kinds):
-    rows = notices()
-    kept = [row for row in rows if row["kind"] not in kinds]
-    if len(kept) != len(rows):
-        _write_notices(kept)
-        return True
-    return False
+    return notice_store.clear(*kinds)
 
 
 def notice_line(consume=True):
     """At most one short line for the person, "" when there is nothing. A one-time note is dropped
     once it has been given."""
-    rows = notices()
-    if not rows:
-        return ""
-    first = rows[0]
-    line = "agentscan: %s" % first["message"]
-    if len(rows) > 1:
-        line += " (and %d more: agentscan.py auto status)" % (len(rows) - 1)
-    if consume and first.get("once"):
-        _write_notices([row for row in rows if row is not first])
-    return line
+    return notice_store.line(consume)
 
 
 # ---------------------------------------------------------------- lock and throttle
@@ -480,6 +451,17 @@ def _publish_failed(state, record, kind, reason):
     return record
 
 
+def _watch_readers(cfg):
+    """A tick with nothing to publish still looks at who can read the person's files, so an added
+    reader or a rotated key reaches them at their next session start and not at their next publish."""
+    try:
+        vault = open_vault(cfg)
+        vault.sync()
+        access.review(vault, cfg, record=True)
+    except (UserError, OSError) as exc:
+        log("readers: could not check the vault (%s)" % (str(exc).splitlines() or ["?"])[0])
+
+
 def _publish(cfg, auto, state, built):
     at = iso(now())
     record = {"at": at, "status": "skipped", "reason": ""}
@@ -492,18 +474,20 @@ def _publish(cfg, auto, state, built):
 
     if not auto["share"]:
         return done("skipped", "automatic sharing is off; publishing waits for your yes in the share mode")
-    if built["status"] != "ok":
-        return done("skipped", "nothing was built in this tick")
     if not (cfg.get("vault") or {}).get("type"):
         return done("skipped", "no vault is configured")
+    if built["status"] != "ok":
+        _watch_readers(cfg)
+        return done("skipped", "nothing was built in this tick")
     try:
         changed = shareview.changes()
         result = publish.publish(publish.STANDING)
-    except publish.ReadersChanged:
-        set_notice("readers", "automatic sharing is paused: the vault's readers list changed. Review it "
-                              "(agentscan.py readers list) and confirm (agentscan.py readers confirm); nothing "
-                              "is published until you do.")
-        return done("blocked", "the readers list is not the one you confirmed")
+    except publish.ReadersChanged as exc:
+        why = [line.strip() for line in str(exc).splitlines()[1:] if line.startswith("  ")]
+        set_notice("readers", "automatic sharing is paused: the keys your files are encrypted to changed%s. "
+                              "Review (agentscan.py readers list) and confirm (agentscan.py readers confirm); "
+                              "nothing is published until you do." % (": " + "; ".join(why[:3]) if why else ""))
+        return done("blocked", "the keys your files are encrypted to are not the ones you confirmed")
     except publish.GateFindings as exc:
         counts = publish.rule_counts(exc.findings)
         said = ", ".join("%s %d" % (rule, count) for rule, count in counts.items())
@@ -521,7 +505,8 @@ def _publish(cfg, auto, state, built):
     clear_notice("readers", "gate", "conflict", "publish")
     record.update(status="ok", committed=result["committed"], files_written=result["files_written"],
                   files_removed=result["files_removed"], reencrypted_all=result["reencrypted_all"],
-                  readers=len(result["readers"]), consent=result["consent"],
+                  readers=len(result["readers"]), reader_changes=len(result["reader_changes"]),
+                  consent=result["consent"],
                   reason="published %d file(s)" % result["files_written"] if result["committed"]
                   else "the vault already holds everything")
     state["publish"] = {"last": record, "failures": 0,
@@ -610,21 +595,21 @@ def _on_off(value, flag):
 
 def _readers_for_consent(cfg):
     """The readers who will be able to open automatic publishes. Raises UserError when sharing cannot
-    be turned on yet: no identity, no vault, an unconfirmed readers list, or nobody to encrypt to."""
+    be turned on yet: no identity, no vault, keys the person has not confirmed, or nobody to encrypt to."""
     config.identity(cfg)
     config.vault_settings(cfg)
     vault = open_vault(cfg)
     vault.sync()
-    doc = readers.load(vault)
-    if not readers.pin_matches(doc, cfg):
-        raise UserError("the vault's readers list is not the one you confirmed. Automatic sharing publishes to "
-                        "those readers without asking each time, so review the list first (agentscan.py readers "
-                        "list), confirm it (agentscan.py readers confirm), then run this again.")
-    covering = readers.readers_for(doc, config.teams(cfg))
-    if not covering and (vault.kind != "path" or doc.get("readers")):
-        raise UserError("no reader in the vault covers you, so there is nobody to publish to; a vault owner has "
-                        "to add a reader first (agentscan.py readers add)")
-    return [publish.reader_view(r) for r in covering], vault.kind
+    try:
+        found = access.check(vault, cfg)
+    except Blocked as exc:
+        raise UserError("%s\nAutomatic sharing publishes to whoever holds those keys without asking each time, so "
+                        "review them first (agentscan.py readers list), confirm (agentscan.py readers confirm), "
+                        "then run this again." % exc)
+    nobody = access.no_recipient_error(found, vault)
+    if nobody:
+        raise UserError(nobody)
+    return (found["readers"] if found["encrypt_set"] else []), vault.kind
 
 
 def explain(share_on, analyze_on, reader_views, harness_name):
@@ -643,7 +628,10 @@ def explain(share_on, analyze_on, reader_views, harness_name):
         lines += ["Publishes on its own, after the same privacy gate, to: %s." % who,
                   "Nobody reviews each publish. Sensitive sessions are held back by the agent's judgment, with "
                   "\"when unsure, sensitive\"; you are trusting that judgment.",
-                  "A readers change or a gate finding stops publishing; it waits and is shown to you at your "
+                  "The vault's owners can add a reader without asking you: a new reader can open everything you "
+                  "have published, and you are told at your next session start.",
+                  "A gate finding stops publishing. So does a rotated key when the vault's policy asks for your "
+                  "confirmation; otherwise you are told who rotated it. A stop waits and is shown to you at your "
                   "next session start.",
                   "Teammates with access to the vault can see that you publish, and when."]
     else:
@@ -716,7 +704,8 @@ def disable():
     config.save(cfg)
     state["hooks"] = {"created": []}
     write_state(state)
-    _write_notices([])
+    # What automatic mode was waiting for is moot. A change of readers is news either way: keep it.
+    _write_notices([row for row in notices() if row["kind"] == notice_store.READERS_CHANGED])
     log("disabled: removed hooks from %s; schedule %s" % (
         ", ".join(c["harness"] for c in removed) or "nothing", "removed" if fallback.get("removed") else "not present"))
     return {"enabled": False, "was_enabled": was, "changes": removed, "schedule": fallback,
@@ -730,7 +719,7 @@ def waiting_for(auto, state, plan, notes):
         return "nothing: automatic mode is off"
     kinds = [row["kind"] for row in notes]
     if "readers" in kinds:
-        return "you: confirm the vault's readers list (agentscan.py readers confirm)"
+        return "you: confirm the keys your files are encrypted to (agentscan.py readers confirm)"
     if "gate" in kinds:
         return "you: the privacy gate found problems (agentscan.py validate)"
     retry = parse_ts((state.get("analysis") or {}).get("retry_after"))

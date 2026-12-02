@@ -28,8 +28,8 @@ def read_lines(vault, rel):
     except FileNotFoundError:
         return []
     except agecrypt.CryptError as exc:
-        raise UserError("your reader key cannot open %s (%s). It is encrypted to readers with scope `all` "
-                        "and to the reader who wrote it." % (rel, exc))
+        raise UserError("your reader key cannot open %s (%s). It is encrypted to the `all` scope key, "
+                        "and to the reader who wrote it when they do not hold `all`." % (rel, exc))
     try:
         return jsonio.loads_jsonl(raw.decode("utf-8"))
     except ValueError as exc:

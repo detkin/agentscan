@@ -1,6 +1,7 @@
 """A vault that is a git repository. The working copy is a clone under the local cache directory."""
 
 import contextlib
+import datetime
 import fcntl
 import hashlib
 import os
@@ -99,6 +100,21 @@ class GitVault(Vault):
         if self._remote_has(branch) and not self._rebase(branch):
             raise UserError("the vault clone at %s has local commits that conflict with the remote; "
                             "delete that folder and run the command again" % self.root)
+
+    def introduced(self, rel, text):
+        self._abs(rel)
+        if not os.path.isdir(os.path.join(self.root, ".git")) or not self._has_commits():
+            return None
+        code, out, _ = self._git("log", "--format=%H%x1f%an%x1f%ae%x1f%at", "-S" + text, "--", rel, check=False)
+        rows = [line.split("\x1f") for line in out.splitlines() if line.count("\x1f") == 3]
+        if code != 0 or not rows:
+            return None
+        commit, name, email, stamp = rows[-1]
+        try:
+            date = datetime.datetime.fromtimestamp(int(stamp), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            date = ""
+        return {"commit": commit, "name": name, "email": email, "date": date}
 
     # --- Vault interface ---
 

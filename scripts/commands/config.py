@@ -28,7 +28,8 @@ def _lines(cfg):
         "person:   %s" % (paths.person_slug(ident.get("email")) or "(not set)"),
         "vault:    %s" % ("%s %s" % (vault.get("type"), vault.get("url")) if vault.get("type") else "(none)"),
         "share project names: %s" % ("on" if (cfg.get("share") or {}).get("projects") else "off"),
-        "pinned readers: %s" % (cfg.get("pinned_readers") or "(none)"),
+        "pinned scope keys: %s" % (", ".join("%s (generation %d)" % (e["scope"], e["generation"])
+                                                for e in cfg.get("pinned_scopes") or []) or "(none)"),
     ]
 
 

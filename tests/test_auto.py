@@ -321,50 +321,119 @@ class SafeguardTest(AutoCase):
     def published(self):
         return [n for n in self.remote_files() if n.startswith("people/%s/" % self.ann.person)]
 
-    def test_a_readers_change_stops_publishing_until_confirmed(self):
-        self.enable("--share", "on")
-        self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
-        cli(self.ann, "auto", "notice")                                # the one-time "it is on" note is read
-        head = self.remote_head()
-        # A second reader is added to the vault.
+    def add_tom(self):
         tom = self.rae.__class__(self.root, "tom", "tom.ito@example.com", "Tom Ito")
         run(tom, "config", "set", "--email", tom.email, "--name", tom.name)
         key = run(tom, "readers", "keygen")["public_key"]
         run(tom, "vault", "join", *self.git)
         run(self.rae, "readers", "add", "--name", tom.name, "--email", tom.email, "--key", key, "--scope", "all")
-        after_add = self.remote_head()
-        self.assertNotEqual(after_add, head)
+        return tom, key
 
-        stopped = self.tick()
-        self.assertEqual(stopped["steps"]["publish"]["status"], "blocked")
-        self.assertIn("readers list", stopped["steps"]["publish"]["reason"])
-        self.assertEqual(self.remote_head(), after_add)                # nothing was written
-        self.assertEqual([n["kind"] for n in stopped["notices"]], ["readers"])
+    def test_an_added_reader_stops_nothing_reads_at_once_and_is_announced_once(self):
+        self.enable("--share", "on")
+        self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
+        cli(self.ann, "auto", "notice")                                # the one-time "it is on" note is read
+        tom, key = self.add_tom()
+        after_add = self.remote_head()
+        # Tom opens what Ann sent before he was added, before Ann's machine has done anything.
+        synced = run(tom, "sync")
+        self.assertEqual((synced["counts"]["published"], synced["counts"]["unreadable"]), (1, 0))
+
+        went = self.tick()
+        self.assertEqual(went["steps"]["publish"]["status"], "ok")
+        self.assertEqual(went["steps"]["publish"]["reader_changes"], 1)
+        self.assertFalse(went["steps"]["publish"]["reencrypted_all"])
+        self.assertEqual(self.remote_head(), after_add)                # nothing was re-encrypted or re-sent
+        self.assertEqual([n["kind"] for n in went["notices"]], ["readers-changed"])
+        status = self.auto("status")
+        self.assertEqual([n["kind"] for n in status["notices"]], ["readers-changed"])
+        self.assertNotIn("you:", status["waiting_for"])                # nothing is asked of Ann
+        self.assertIn("For you to know: the readers of your data changed", cli(self.ann, "auto", "status")[1])
         code, out, err = cli(self.ann, "auto", "notice")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(len(out.splitlines()), 1)
-        self.assertIn("automatic sharing is paused: the vault's readers list changed", out)
+        self.assertIn("the readers of your data changed: Tom Ito <tom.ito@example.com> was added as a reader (all) "
+                      "and can open what you publish, including what is already in the vault", out)
+        self.assertNotIn(key, out)
+        self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))  # told once
+        again = self.tick()
+        self.assertEqual((again["steps"]["publish"]["status"], again["notices"]), ("ok", []))
+        self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))
+
+    def test_a_tick_with_nothing_to_publish_still_notices_a_new_reader(self):
+        self.enable("--share", "on", "--analyze", "off")               # nothing gets analyzed, so nothing is built
+        first = self.tick()
+        self.assertEqual(first["steps"]["publish"]["status"], "skipped")
+        cli(self.ann, "auto", "notice")
+        self.add_tom()
+        self.assertEqual([n["kind"] for n in self.tick()["notices"]], ["readers-changed"])
+        # Turning automatic mode off clears what it was waiting for. News about who can read is kept.
+        self.auto("disable")
+        self.assertEqual([n["kind"] for n in self.auto("status")["notices"]], ["readers-changed"])
+        self.assertIn("Tom Ito <tom.ito@example.com> was added as a reader", cli(self.ann, "auto", "notice")[1])
+        self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))
+
+    def test_a_rotation_under_notify_keeps_publishing_and_says_who_rotated(self):
+        self.enable("--share", "on")
+        self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
+        cli(self.ann, "auto", "notice")
+        rotated = run(self.rae, "readers", "rotate", "--scope", "all")["rotated"]
+        self.assertEqual([(r["scope"], r["from_generation"], r["generation"]) for r in rotated], [("all", 1, 2)])
+        went = self.tick()["steps"]["publish"]
+        self.assertEqual((went["status"], went["reencrypted_all"], went["committed"]), ("ok", True, True))
+        code, out, _err = cli(self.ann, "auto", "notice", "--trigger", "claude")
+        message = json.loads(out)["systemMessage"]
+        self.assertIn("the key of scope `all` was rotated from generation 1 to 2 by Rae Diaz <rae.diaz@example.com> on "
+                      "20", message)
+        self.assertIn("(git author); the new key is held by Rae Diaz <rae.diaz@example.com>", message)
+        self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))  # one notice, shown once
+        self.assertEqual(self.tick()["notices"], [])
+        synced = run(self.rae, "sync")                                 # Rae reads the re-encrypted files
+        self.assertEqual((synced["counts"]["published"], synced["counts"]["unreadable"]), (1, 0))
+
+    def test_a_rotation_under_confirm_stops_publishing_until_confirmed(self):
+        run(self.rae, "vault", "policy", "--readers-changes", "confirm")
+        self.enable("--share", "on")
+        self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
+        cli(self.ann, "auto", "notice")                                # the one-time "it is on" note is read
+        tom, key = self.add_tom()                                      # an addition does not stop anything
+        self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
+        cli(self.ann, "auto", "notice")
+        run(self.rae, "readers", "remove", "--email", tom.email)       # rotates `all`
+        after_remove = self.remote_head()
+
+        stopped = self.tick()
+        self.assertEqual(stopped["steps"]["publish"]["status"], "blocked")
+        self.assertIn("not the ones you confirmed", stopped["steps"]["publish"]["reason"])
+        self.assertEqual(self.remote_head(), after_remove)             # nothing was written
+        # What stops the publish comes first; that Tom no longer reads is news beside it.
+        self.assertEqual([n["kind"] for n in stopped["notices"]], ["readers", "readers-changed"])
+        code, out, err = cli(self.ann, "auto", "notice")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertIn("automatic sharing is paused: the keys your files are encrypted to changed", out)
+        self.assertIn("(and 1 more: agentscan.py auto status)", out)
+        self.assertIn("rotated from generation 1 to 2 by Rae Diaz", out)
         self.assertNotIn(key, out)
         shown = json.loads(cli(self.ann, "auto", "notice", "--trigger", "claude")[1])
         self.assertEqual(list(shown), ["systemMessage"])
         self.assertEqual(json.loads(cli(self.ann, "auto", "notice", "--trigger", "copilot")[1]),
                          {"additionalContext": out.strip()})
         self.assertEqual(cli(self.ann, "auto", "notice", "--trigger", "cursor")[1], "{}\n")
-        self.assertIn("confirm the vault's readers list", self.auto("status")["waiting_for"])
+        self.assertIn("confirm the keys your files are encrypted to", self.auto("status")["waiting_for"])
         self.assertEqual(self.tick()["steps"]["publish"]["status"], "blocked")       # still stopped, still told
         self.assertEqual(len(cli(self.ann, "auto", "notice")[1].splitlines()), 1)
-        self.assertEqual(run(tom, "sync")["counts"]["unreadable"], 1)  # Tom cannot open what was sent before him
         # Turning sharing on again does not get around it either.
         code, _out, err = cli(self.ann, "auto", "enable", "--share", "on")
         self.assertEqual(code, 1)
-        self.assertIn("not the one you confirmed", err)
+        self.assertIn("not the ones you confirmed", err)
 
         run(self.ann, "readers", "confirm")
         self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))  # answered, so the note is gone at once
         resumed = self.tick()["steps"]["publish"]
-        self.assertEqual((resumed["status"], resumed["reencrypted_all"], resumed["readers"]), ("ok", True, 2))
+        self.assertEqual((resumed["status"], resumed["reencrypted_all"], resumed["readers"]), ("ok", True, 1))
         self.assertEqual(self.tick()["notices"], [])
-        synced = run(tom, "sync")
+        synced = run(self.rae, "sync")
         self.assertEqual((synced["counts"]["published"], synced["counts"]["unreadable"]), (1, 0))
         self.assertEqual([e["data"]["consent"] for e in self.audit() if e["event"] == "share.publish"],
                          ["standing", "standing"])

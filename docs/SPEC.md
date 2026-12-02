@@ -29,7 +29,15 @@ scripts/
   agecrypt.py           age wrappers: keygen, public_key, encrypt(bytes, recipients) -> bytes,
                         decrypt(bytes, identity_path) -> bytes. CryptError is a UserError.
                         (Not `crypt.py`: that name shadows a standard-library module on Python 3.9 to 3.12.)
-  readers.py            readers.json: load, add, remove, fingerprint, recipients_for(teams), pin check.
+  readers.py            readers.json, the directory of readers: load (reads the earlier `scope` format too), save,
+                        parse_scopes, upsert, remove.
+  scopekeys.py          Scope keys: keys/scopes.json, wrapped copies, the sealed holder list, and Keyring (what
+                        this machine's reader key unwraps, held in memory).
+  grants.py             Change who holds which key: add, remove, rotate, add_scope, migrate. Edits are staged in
+                        memory and written together, or not at all.
+  access.py             A person's side: who can read them, the pinned scope keys, the vault's `readers_changes`
+                        policy, and the events that become a notice.
+  notices.py            local/auto-notice.json: what a person has to be told at their next session start.
   store.py              Write and read vault records with the right recipients (person files, shared records, status).
   audit.py              Append audit events.
   vault/
@@ -55,6 +63,7 @@ schemas/*.json          One JSON Schema per record kind.
 tests/test_*.py         unittest. Run: python3 -m unittest discover -s tests -t . -v   (or: make test)
 tests/test_e2e.py       The whole pipeline through the CLI, as several simulated users.
 tests/test_layers.py    The data contract as tests (see DATA_CONTRACT.md, Enforcement).
+tests/test_scope_keys.py  Scope keys through the CLI on a git vault: adding, granting, removing, rotating, the pin.
 tests/test_auto.py      Automatic mode against a git vault, with a stub coding agent on PATH and fake HOMEs.
 tests/test_hooks.py     Every harness hook module: install, status, remove, in a fake HOME.
 tests/fixtures/         Generators for synthetic data. Never real data.
@@ -83,16 +92,17 @@ Which commands return what beyond 0 and 1-for-a-handled-failure:
 | Command | 1 | 2 |
 | --- | --- | --- |
 | `validate` | Nothing under `local/shared/`. | Findings. The findings document is still printed to stdout. |
-| `share publish` | No `--yes`; nothing built; no reader covers the person (git vault, or a path vault that has readers). | The readers list is not the pinned one; the privacy gate has findings. |
-| `report save` | `report.json` or `report.md` missing or not JSON; not a folder. | `report.json` fails its schema or has no usable `period_end`; `report.md` is empty; `team.md` names a person; `--team-md` with fewer than four people published in the period and no `--allow-small-team`; readers list not the pinned one. |
-| `auto enable` | `--share on` without an identity, a vault, a confirmed readers list or a reader who covers the person; an unknown `--harness`. | Never. |
+| `share publish` | No `--yes`; nothing built; no reader holds a key that covers the person (git vault, or a path vault that has readers); a vault still in the earlier readers format. | The scope keys the files would be encrypted to are not the pinned ones and the policy asks for a confirmation, or a key changed without a new generation; the privacy gate has findings. |
+| `report save` | `report.json` or `report.md` missing or not JSON; not a folder. | `report.json` fails its schema or has no usable `period_end`; `report.md` is empty; `team.md` names a person; `--team-md` with fewer than four people published in the period and no `--allow-small-team`; scope keys not the pinned ones (as `share publish`). |
+| `auto enable` | `--share on` without an identity, a vault, scope keys the person's tool accepts or a reader who covers the person; an unknown `--harness`. | Never. |
 | `auto tick`, `auto run`, `auto notice` | Never for something a step can record: a failed or blocked step is in the result document, the state file and the log, and the exit code is 0. | Never. A stopped publish is a notice, not an exit code, because nobody is there to read one. |
-| `memory add`, `memory forget` | Unknown id; missing subject; the reader key cannot open the facts file. | The fact fails its schema (an empty fact); readers list not the pinned one. |
-| `trends add`, `trends set-status` | Unknown id; `--data` is not a JSON object; the key cannot open the file. | The trend fails its schema (confidence outside 0..1, a bad date); readers list not the pinned one. |
+| `memory add`, `memory forget` | Unknown id; missing subject; the reader key cannot open the facts file. | The fact fails its schema (an empty fact); scope keys not the pinned ones (as `share publish`). |
+| `trends add`, `trends set-status` | Unknown id; `--data` is not a JSON object; the key cannot open the file. | The trend fails its schema (confidence outside 0..1, a bad date); scope keys not the pinned ones (as `share publish`). |
 | `episodes build` | The analysis file has problems. Nothing is written; with `--json` the document listing `problems` is still printed. | Never. |
-| `doctor` | At least one check failed. The document is still printed. | Never. |
+| `doctor` | Checks `python`, `config`, `binary:age`, `binary:age-keygen`, `binary:git`, `identity`, `reader-key`, `vault`, `readers-pin` (the pinned scope keys: `ok` on a match, `warn` when they differ and the policy lets the change through, `fail` when a confirmation is needed), `scope-keys` (`fail` when a current generation has no holder in `readers.json`, when a wrapped copy filed under this machine's reader does not open or holds another key, when a holder list this machine can check does not verify, or when the vault is still in the earlier readers format; `warn` for a key file with no readers entry or an entry with no key; the check carries `history`, every generation ever made), `layers`; each `ok`, `warn` or `fail`. |
 | `update apply` | Doctor failed after the update (and the usual handled failures). | Never. |
 | `schedule run` | The collect raised. The failure is recorded in `local/schedule.json` and the document is still printed. | Never. |
+| `readers add`, `readers remove`, `readers rotate`, `readers add-scope` | The caller does not hold the scope's current key, or does not hold `all` when creating a scope; a holder list that does not verify; a reader re-added with a different key; an unknown reader. Nothing is written. | Never. |
 | everything else | Handled failures only. | Never. |
 
 A group command with no sub-command (`episodes`, `summary`, `share`, `dashboard`) prints its help and exits 0. `config`, `vault`, `readers`, `report`, `memory`, `trends`, `schedule`, `auto` and `update` with no sub-command run their read-only default (`show`, `status`, `list`, `list`, `list`, `list`, `status`, `status`, `check`).
@@ -105,11 +115,11 @@ Everyone:
 | --- | --- |
 | `config show` | Print the config, plus `person` (the slug) and `path`. |
 | `config set [--email E] [--name N] [--role R] [--team T ...] [--share-projects on\|off]` | Identity and preferences. `--team` replaces the list and may be repeated or comma-separated. The email cannot change once a vault is configured. |
-| `vault init --type path\|git --url URL [--org NAME]` | Create the manifest and readers file if absent (`--org` required then), add self to the roster, record the vault in config. For git also write `.github/CODEOWNERS` and `.gitattributes`. Pins the readers list only when it is empty; with existing readers the pin is cleared and the user confirms through `readers confirm`. |
-| `vault join --type path\|git --url URL` | Record an existing vault in config, add self to the roster, pin the current readers list. Output includes `readers_who_can_read_you`. |
-| `vault status` | `policy`, `work_types` (the vault's shared labels, [] when none), roster, readers, `published` (person, last_published, periods), `not_published` (every roster member with no status file, readers included), `pin_matches`. |
+| `vault init --type path\|git --url URL [--org NAME]` | Create the manifest and readers file if absent (`--org` required then), add self to the roster, record the vault in config. For git also write `.github/CODEOWNERS` and `.gitattributes`, and print the advice to protect `readers.json` and `keys/`. No scope key is made here: the first `readers add --scope all` makes the `all` key. Pins the (empty) set of scope keys when the vault has no readers; with existing readers nothing is pinned and the user confirms through `readers confirm`. Output includes `scopes`, `readers_changes`, `legacy_readers`. |
+| `vault join --type path\|git --url URL` | Record an existing vault in config, add self to the roster, pin the scope keys the person will encrypt to and record the readers and the policy as seen. Output includes `readers_who_can_read_you`, `pinned_scopes`, `readers_changes`. |
+| `vault status` | `policy` (as stored), `readers_changes` (`notify` or `confirm`), `work_types` (the vault's shared labels, [] when none), roster, readers, `scopes` (each scope's current generation, `holders`, `unlisted_holders`, `held_through_all`), `key_history` (every generation: `created`, `created_by`, `committed_by`, `committed_at`, `retired`, `holders`), `listed_without_key`, `published` (person, last_published, periods), `not_published` (every roster member with no status file, readers included), `pin` (`match`, `accepted`, `blocked`, `unconfirmed`), `pin_matches`, `pin_changes`, `reader_changes` (changes recorded and not yet shown to this person). Reads only. |
 | `vault work-types [--set "A,B,C"]` | With no flag, show the work-type labels the vault asks everyone to use. With `--set`, replace the list (`policy.work_types` in the manifest), audit, commit; `--set ""` clears it; setting what is already there writes nothing. At most 20 labels of at most 60 characters, no repeats; "Other" is always allowed beside them and is not stored. Output: `org`, `work_types`, `other`, `changed`, `written`. A change needs an identity. |
-| `vault policy [--share-projects on\|off]` | With no flag, show the vault's policy. With the flag, set `policy.share_projects` in the manifest, audit, commit; setting it to what it already is writes nothing. Output: `org`, `policy`, `changed`, `written`, `your_share_projects` (this person's own `share.projects`), `projects_shared` (true only when both are on). A change needs an identity. |
+| `vault policy [--share-projects on\|off] [--readers-changes notify\|confirm]` | With no flag, show the vault's policy. `--share-projects` sets `policy.share_projects`; `--readers-changes` sets `policy.readers_changes`, what a person's tool does when a scope key is rotated or a scope gets its first key (see Readers). Each change is audited and committed; setting a value to what it already is writes nothing. Output: `org`, `policy` (as stored), `readers_changes`, `changed`, `written`, `your_share_projects` (this person's own `share.projects`), `projects_shared` (true only when both are on). A change needs an identity. |
 | `doctor` | Checks `python`, `config`, `binary:age`, `binary:age-keygen`, `binary:git`, `identity`, `reader-key`, `vault`, `readers-pin`, `layers`; each `ok`, `warn` or `fail`. |
 | `collect [--days N] [--sources a,b] [--list-sources]` | Run the collector into `local/` (default 30 days, all sources). `--list-sources` prints the source ids and whether each store is on this machine. |
 | `batches [--since Nd]` | (Re)write `local/batches/NNN.json` from the human threads, optionally only those active in the last N days. Output also carries `work_types` (the vault's shared labels, read from the copy of the vault on this machine) and `work_types_from` (`vault` or `starter-list`). |
@@ -118,19 +128,22 @@ Everyone:
 | `stats --period YYYY-MM` | Print `{period, person, summary, detail}`: the numbers the `me` report uses. Writes nothing. |
 | `share build [--period YYYY-MM]` | Write the shareable plaintext to `local/shared/`. Output: `files`, `removed`, `episodes`, `sensitive_held_back`, `projects_shared`, `periods`, `summary_periods`, `episode_months`. |
 | `validate` | Schema and privacy gate over `local/shared/`. Output: `ok`, `files_checked`, `findings`. |
-| `share show [--period YYYY-MM] [--since-last-publish]` | The consent screen: what would be shared and which readers can open it. See "What `share show` prints" below. `--since-last-publish` prints only what changed since the last publish and adds `changes` to the JSON. |
-| `share publish --yes` | Check the pin, run the gate, encrypt, write to the vault, commit, audit. Output: `written`, `removed`, `files_written`, `files_removed`, `reencrypted_all`, `encrypted`, `committed`, `periods`, `last_published`, `readers`, `consent` (`interactive`). |
+| `share show [--period YYYY-MM] [--since-last-publish]` | The consent screen: what would be shared and which readers can open it. See "What `share show` prints" below. `--since-last-publish` prints only what changed since the last publish and adds `changes` to the JSON. It also names every reader added or removed and every key rotated since the person last looked (`reader_changes`), and then takes those off the list. |
+| `share publish --yes` | Check the scope keys, run the gate, encrypt, write to the vault, commit, audit. Output: `written`, `removed`, `files_written`, `files_removed`, `reencrypted_all`, `encrypted`, `committed`, `periods`, `last_published`, `readers` (`name`, `email`, `scopes`: the scopes each reads this person through), `scopes` (what the files were encrypted to), `reader_changes` (readers added or removed and keys rotated since the person was last told), `consent` (`interactive`). |
 | `readers keygen` | Create `keys/reader.key` if absent, print the public key. Never overwrites. |
-| `readers add --name N --email E --key age1... --scope all\|team1,team2` | Add or replace (by email) a reader in `readers.json`; audit, commit. |
-| `readers remove --email E` | Remove a reader; audit, commit. |
-| `readers list` | `readers`, `readers_fingerprint`, `pinned_readers`, `pin_matches`, `confirmed_readers`, `readers_who_can_read_you`. |
-| `readers confirm` | Pin the current readers fingerprint in config and keep a copy of the list. |
+| `readers add --name N --email E --key age1... --scope all\|team1,team2` | Add a reader, or give an existing reader more scopes. A scope that has a key is wrapped to the new reader by the caller, who must hold it ("only a current reader of `S` can grant it"); every generation the caller holds is wrapped. A scope without a key gets one; once the vault has an `all` key the caller must hold `all` for that. One commit; nothing is re-encrypted. A reader cannot be re-added with a different key. Output: the `readers list` document plus `granted`, `created`, `notes`, `migrated`, `written`. |
+| `readers remove --email E [--no-rotate]` | Remove a reader's entry and wrapped copies and rotate every key they held (for a reader of `all`, every team key wrapped to `all` too). The caller must hold those keys. `--no-rotate` skips the rotation. Output adds `held`, `rotated` (`scope`, `from_generation`, `generation`, `retired`, `holders`), `rotate`. |
+| `readers rotate --scope S` | Give one scope a new key, wrapped to the sealed holder list of the generation it replaces. Rotating `all` rotates every team key wrapped to it. The caller must hold the scope. |
+| `readers add-scope --scope T[,T]` | Give teams a key before they have a reader of their own, wrapped to the `all` key only. The caller must hold `all`. |
+| `readers migrate` | For a vault in the earlier format (`scope` in `readers.json`, no `keys/`): make one key per scope named there, wrapped to the readers listed for it. `readers add` does this first when needed. |
+| `readers list` | `readers`, `scopes`, `history`, `listed_without_key`, `policy` (the vault's `readers_changes`), `your_policy`, `policy_downgraded`, `pinned_scopes`, `encrypt_to`, `pin`, `pin_matches`, `pin_changes`, `readers_who_can_read_you`, `pending_changes`. |
+| `readers confirm` | Pin the scope keys this person encrypts to now, record the readers and the vault's policy as seen, and clear the `readers` and `readers-changed` notices. Needed under the `confirm` policy, after a key changed without a new generation, and after `vault init` on a vault that already had readers. Output adds `previous_pin`, `changed`, `confirmed_changes`, `shown`. |
 
 Readers (all of these read `cache/reader/`, so `sync` comes first; `memory` and `trends` read the vault directly):
 
 | Command | Does |
 | --- | --- |
-| `sync` | Pull the vault, rebuild `cache/reader/` from what the key opens. Output: `counts` (`published`, `unreadable`, `missing`, `readers`), `people` (state `published`, `unreadable`, `missing` or `reader`), `shared`, `reader_key`, and a `note` when there is no key. |
+| `sync` | Pull the vault, unwrap the scope keys this reader holds, rebuild `cache/reader/` from what they open. Output: `counts` (`published`, `unreadable`, `missing`, `readers`), `people` (state `published`, `unreadable`, `missing` or `reader`), `shared`, `reader_key`, `scope_keys` (`scope`, `generation` of each key held), and a `note` when there is no key. |
 | `query people\|coverage\|episodes\|usage\|summaries\|augmentations\|habits` | JSON over the cache. `people` carries each person's `state` and `counts`; every other result carries `scope` (`published`, `unreadable`, `missing`, `readers`: lists of person slugs) and `filters`. |
 | `report inputs (--since Nd \| --period YYYY-MM) [--person P]... [--team T] [--recent N] [--top N]` | One document with every number the report mode uses: `period`, `coverage` (`published`, `missing`, `unreadable`, `readers`, `people`, `gaps`), `totals`, `usage`, `people`, `augmentations`, `habits`, `token_data`, `private`. |
 | `report save --dir DIR [--team-md] [--allow-small-team]` | Validate `DIR/report.json`, fill `id`, `generated_at`, `generated_by`, encrypt it and `DIR/report.md`, store them, audit, commit. `--team-md` also stores `DIR/team.md` unencrypted. It refuses the file when it names a person, and is blocked when fewer than four people published data in the report's period (`coverage.published`), because counts over so few people identify them; `--allow-small-team` accepts that and is recorded in the audit line. Output includes `small_team_accepted`. |
@@ -175,8 +188,8 @@ Automatic mode (see `modes/auto.md`, and "Automatic mode" below for what a tick 
 
 | Command | Does |
 | --- | --- |
-| `auto enable [--share on\|off] [--analyze on\|off] [--harness NAME] [--dry-run]` | Install a hook in every coding agent present that has one (see `docs/HOOKS.md`), make the scheduled entry the hourly tick, and record the choices and the time in config `auto`. Defaults: `--analyze on`, `--share off`; a flag left out keeps its value when automatic mode is already on. `--share on` is the standing consent to publish; it needs an identity, a vault, a readers list that matches the pin and a reader who covers the person. `--harness` names the adapter for the unattended analysis (`claude`, `codex`, `gemini`, `copilot`, `qwen`, `opencode`); without it the first one on PATH is used. `--dry-run` writes nothing. Output: `enabled`, `dry_run`, `share`, `analyze`, `harness`, `harness_used`, `harness_note`, `readers`, `changes` (per file: `harness`, `path`, `action` = `create`, `update`, `unchanged` or `refused`, `entries` = `[{event, command}]`, `backup`, `note`), `schedule` (as `schedule install`, with `kind`, `minute`, `changed`, `replaces_weekly_collect`, or `error`), `explain`, `consented_at`. |
-| `auto disable` | Remove our entries from every coding agent's config, remove the hourly entry (a weekly collect is left alone), set `auto.enabled`, `auto.share` and `auto.analyze` to false and clear `consented_at` and every notice. Output: `enabled`, `was_enabled`, `changes`, `schedule`, `note`. Nothing in the vault changes. |
+| `auto enable [--share on\|off] [--analyze on\|off] [--harness NAME] [--dry-run]` | Install a hook in every coding agent present that has one (see `docs/HOOKS.md`), make the scheduled entry the hourly tick, and record the choices and the time in config `auto`. Defaults: `--analyze on`, `--share off`; a flag left out keeps its value when automatic mode is already on. `--share on` is the standing consent to publish; it needs an identity, a vault, scope keys the person's tool accepts (a pending confirmation refuses it) and a reader who covers the person. `--harness` names the adapter for the unattended analysis (`claude`, `codex`, `gemini`, `copilot`, `qwen`, `opencode`); without it the first one on PATH is used. `--dry-run` writes nothing. Output: `enabled`, `dry_run`, `share`, `analyze`, `harness`, `harness_used`, `harness_note`, `readers`, `changes` (per file: `harness`, `path`, `action` = `create`, `update`, `unchanged` or `refused`, `entries` = `[{event, command}]`, `backup`, `note`), `schedule` (as `schedule install`, with `kind`, `minute`, `changed`, `replaces_weekly_collect`, or `error`), `explain`, `consented_at`. |
+| `auto disable` | Remove our entries from every coding agent's config, remove the hourly entry (a weekly collect is left alone), set `auto.enabled`, `auto.share` and `auto.analyze` to false and clear `consented_at` and every notice except `readers-changed` (news about who can read stays until it has been shown). Output: `enabled`, `was_enabled`, `changes`, `schedule`, `note`. Nothing in the vault changes. |
 | `auto status` | Output: `enabled`, `share`, `analyze`, `consented_at`, `harness`, `harness_used`, `harness_note`, `settings`, `harnesses` (one row per tool the collector reads: `harness`, `label`, `state` = `hooked`, `present`, `present, no hook mechanism` or `absent`, `path`, `events`, `note`), `schedule` (`installed`, `mechanism`, `kind`), `tick_running` (another process holds the tick lock), `last_tick`, `last_collect`, `last_analysis`, `last_build`, `last_publish`, `last_published`, `analysis_waiting`, `notices`, `waiting_for`, `log`. No network. |
 | `auto tick [--detach] [--trigger NAME] [--quiet]` | Do whatever is due, at most once per `min_interval_minutes`. `--detach` starts the tick as a detached background process (new session, output to `local/auto.log`) and returns at once; hooks always use it. `--trigger` is recorded (`claude`, `codex`, ..., `schedule`, `manual`) and decides what a hook prints (`{}` for the harnesses whose hooks must print JSON, nothing otherwise). Output: `ran`, and when it did: `trigger`, `at`, `steps` (`collect`, `analyze`, `build`, `publish`, each with `status` = `ok`, `skipped`, `failed` or `blocked`, and `reason`), `notices`; when it did not: `reason`. |
 | `auto run [--trigger NAME] [--quiet]` | A tick now, ignoring the minimum interval. Everything else is as `auto tick`. |
@@ -204,7 +217,7 @@ local/episodes.jsonl                  built by `episodes build` (see Episode, pl
 local/summaries/{period}.json         built by `summary build`
 local/reports/                        the person's private reports (Markdown), and report drafts
 local/shared/                         plaintext mirror of what is or will be in the vault under people/{person}/
-local/publish-state.json              what the last publish wrote: {version, vault, person, readers_fingerprint,
+local/publish-state.json              what the last publish wrote: {version, vault, person, scopes_fingerprint,
                                       last_published, files: {rel: sha256 of the plaintext}}
 local/published/                      plaintext copy of what the last publish sent (same layout as local/shared/, no status.json)
 local/auto.json                       automatic mode's state (see below)
@@ -218,20 +231,20 @@ local/schedule.log                    stdout and stderr of every scheduled run (
 local/schedule.json                   {schema_version, last_run}: the last `schedule run`, whether it succeeded or failed
 local/pending.json                    written by `schedule run`, deleted by `schedule ack`: collected, not yet analyzed
 cache/vault-{hash}/                   git vault clone; cache/vault-{hash}.lock beside it
-cache/pinned-readers.json             the readers document the user last confirmed, kept to show a change as a difference
+cache/seen-readers.json               who could read this person when they were last told: {vault, person, readers}
 cache/reader/                         decrypted view of the vault, same layout without `.age`
 cache/reader/index.json               what the last sync found (see below); written last
 cache/reader/dashboard.html           written by `dashboard build`; decrypted content, removed by the next sync
 cache/reader.building-{pid}/          where a sync builds the next cache before swapping it in
 ```
 
-`local/publish-state.json` is how a publish knows what changed: a file is written when its plaintext hash differs from the recorded one, when it is absent from the vault, or when the readers fingerprint differs from the recorded one (then every file is). A state recorded for another vault or person is ignored.
+`local/publish-state.json` is how a publish knows what changed: a file is written when its plaintext hash differs from the recorded one, when it is absent from the vault, or when the fingerprint of the scope keys the files are encrypted to differs from the recorded one (then every file is). A state recorded for another vault or person is ignored.
 
 `local/schedule.json`'s `last_run` is `{at, ok, days}` plus, on success, `sessions`, `human_sessions`, `automated_sessions`, `prompts`, `threads_written`, `secrets_redacted`, `sources` (source id to session count) and `notes`; on failure, `error`. `local/pending.json` holds the same counts with `schema_version`, `date` (local date of the latest run), `collected_at`, `days`, `captured_start`, `captured_end`, `sources`, `notes`, `first_collected_at` and `runs` (scheduled runs since the last `ack`). Neither file holds prompt text.
 
-`local/auto.json`: `{schema_version, last_tick: {at, trigger, finished, steps: {collect, analyze, build, publish: status}}, collect: {last_ok, last_coverage, last}, analysis: {last_ok, last, failures, retry_after, threads}, build: {last_ok, last}, publish: {last_ok, last, failures}, hooks: {created: [paths of config files an install created]}}`. Each `last` is that step's record from the latest tick: `at`, `status`, `reason` and counts. Notice kinds: `enabled` (shown once), `readers`, `gate` (`detail.rules` = rule name to count), `analysis`, `conflict`, `publish`. None of these files holds prompt text, the text a gate rule matched, or a reader's key. `local/auto-publishes.jsonl` does hold episode objectives and summaries: it is the person's own record of what was sent.
+`local/auto.json`: `{schema_version, last_tick: {at, trigger, finished, steps: {collect, analyze, build, publish: status}}, collect: {last_ok, last_coverage, last}, analysis: {last_ok, last, failures, retry_after, threads}, build: {last_ok, last}, publish: {last_ok, last, failures}, hooks: {created: [paths of config files an install created]}}`. Each `last` is that step's record from the latest tick: `at`, `status`, `reason` and counts. Notice kinds, in the order `auto notice` picks from: `readers` (a publish is waiting for `readers confirm`), `readers-changed` (shown once; `detail.events` = readers added or removed and keys rotated, see Readers; written by any command that checks the scope keys, automatic mode or not, and kept by `auto disable`), `gate` (`detail.rules` = rule name to count), `conflict`, `publish`, `analysis`, `enabled` (shown once). None of these files holds prompt text, the text a gate rule matched, or a reader's key. `local/auto-publishes.jsonl` does hold episode objectives and summaries: it is the person's own record of what was sent.
 
-`cache/reader/index.json`: `{schema_version, synced_at, vault: {type, url}, org, reader_key, readers_fingerprint, counts: {published, unreadable, missing, readers}, people: [{person, name, email, role, teams, state, periods, last_published, files}], shared: {reports, reports_unreadable, facts: "ok"|"absent"|"unreadable", trends, trends_unreadable}, note?}`.
+`cache/reader/index.json`: `{schema_version, synced_at, vault: {type, url}, org, reader_key, scope_keys: [{scope, generation}], counts: {published, unreadable, missing, readers}, people: [{person, name, email, role, teams, state, periods, last_published, files}], shared: {reports, reports_unreadable, facts: "ok"|"absent"|"unreadable", trends, trends_unreadable}, note?}`.
 
 `config.json`:
 
@@ -239,7 +252,8 @@ cache/reader.building-{pid}/          where a sync builds the next cache before 
 {"version": 1,
  "identity": {"email": "a@x.com", "name": "A", "role": "engineer", "teams": ["platform"]},
  "vault": {"type": "path", "url": "/abs/path"},
- "pinned_readers": "<sha256 or empty>",
+ "pinned_scopes": [{"scope": "all", "generation": 1, "public_key": "age1..."}],
+ "readers_changes": "notify",
  "share": {"projects": false},
  "auto": {"enabled": false, "share": false, "analyze": false, "consented_at": "", "harness": "",
           "min_interval_minutes": 60, "analyze_min_new_sessions": 3, "analyze_max_age_hours": 24,
@@ -247,7 +261,7 @@ cache/reader.building-{pid}/          where a sync builds the next cache before 
  "salt": "<32 hex, generated once>"}
 ```
 
-`auto` is written by `auto enable` and `auto disable` only. `share` true is the standing consent to publish; `consented_at` is when it (or the choice not to share) was last recorded. `harness` is the adapter the person chose for unattended analysis, "" for the first one found. The five numbers are defaults a person may change by hand: minutes between ticks, how many sessions must be waiting before an analysis starts, the age at which one waiting session is enough, the most sessions one run analyzes, and the hard timeout of a run.
+`pinned_scopes` is null until the person joins a vault or confirms; `readers_changes` is the vault policy they last agreed to ("" when none). `auto` is written by `auto enable` and `auto disable` only. `share` true is the standing consent to publish; `consented_at` is when it (or the choice not to share) was last recorded. `harness` is the adapter the person chose for unattended analysis, "" for the first one found. The five numbers are defaults a person may change by hand: minutes between ticks, how many sessions must be waiting before an analysis starts, the age at which one waiting session is enough, the most sessions one run analyzes, and the hard timeout of a run.
 
 `person` everywhere is the slug of the identity email: lowercase, every character outside `[a-z0-9]` replaced by `-`, runs collapsed, trimmed (`Ann.Lee@x.com` -> `ann-lee-x-com`).
 
@@ -349,9 +363,13 @@ The local file `local/episodes.jsonl` holds the same shape for every episode inc
 
 **Status** (`status`, clear): `{schema_version, person, last_published, periods: ["2026-11"]}`. `periods` is every month that has shared episodes or a shared summary. A month with episodes and no summary yet is listed (the reader derives the same list from file names when a status file is absent); a month that only a scan window touches is not. Before the first publish the local copy carries `last_published: "1970-01-01T00:00:00Z"`.
 
-**Manifest** (`manifest`, `agentscan.json`, clear): `{schema_version, org, created, roster: [{email, name, role, teams: []}], policy: {share_projects: false, work_types?: ["Feature work", ...]}}`. `policy.work_types` is optional (a vault made before it existed has none) and lives under `policy` because every top-level key of a schema is required. When it is set, the analyze mode uses exactly those labels plus "Other"; `vault work-types` is the only command that changes it. `vault init` and `vault join` add the acting person to the roster, readers included. A roster member with nothing in the vault is `missing` to a reader, unless their email is in `readers.json`: then their state is `reader` (see Reader cache). `vault policy` is the only command that changes `policy`. The manifest cannot be protected the way `readers.json` can, because everyone who joins writes their roster entry to it: anyone who can push can change the policy. Each change is in the audit log, and each person's own `share.projects` stays the second switch.
+**Manifest** (`manifest`, `agentscan.json`, clear): `{schema_version, org, created, roster: [{email, name, role, teams: []}], policy: {share_projects: false, work_types?: ["Feature work", ...], readers_changes?: "notify" | "confirm"}}`. `policy.readers_changes` is optional and means `notify` when absent (see Readers). `policy.work_types` is optional (a vault made before it existed has none) and lives under `policy` because every top-level key of a schema is required. When it is set, the analyze mode uses exactly those labels plus "Other"; `vault work-types` is the only command that changes it. `vault init` and `vault join` add the acting person to the roster, readers included. A roster member with nothing in the vault is `missing` to a reader, unless their email is in `readers.json`: then their state is `reader` (see Reader cache). `vault policy` is the only command that changes `policy`. The manifest cannot be protected the way `readers.json` and `keys/` can, because everyone who joins writes their roster entry to it: anyone who can push can change the policy. For `readers_changes` a person's tool therefore remembers `confirm` once it has seen it and keeps asking until the person confirms a change back to `notify`. Each change is in the audit log, and each person's own `share.projects` stays the second switch.
 
-**Readers** (`readers`, `readers.json`, clear): `{schema_version, readers: [{name, email, key: "age1...", scope: "all" | ["team"]}]}`. Fingerprint = sha256 of `canonical_json(readers.json)`.
+**Readers** (`readers`, `readers.json`, clear): `{schema_version, readers: [{name, email, key: "age1...", scopes: ["all" | team, ...]}]}`. `key` is the reader's personal public key. The file is a directory: it grants nothing by itself. A file in the earlier format (`scope`: `"all"` or a list of teams) is read as `scopes`.
+
+**Scopes** (`scopes`, `keys/scopes.json`, clear): `{schema_version, scopes: [{scope, generation, public_key, created, created_by, retired?}]}`, one entry per generation of each scope. A scope's current generation is its newest entry, unless that entry has `retired` (then the scope has no key and nobody encrypts to it).
+
+**Holders** (`holders`, `keys/{scope}/{generation}/holders.json`, clear): `{schema_version, scope, generation, holders: [{reader: person slug, key}], mac}`. `mac` is HMAC-SHA256 over the canonical JSON of `{scope, generation, holders}` (holders sorted by `reader`) with the key `sha256("agentscan holders v1\n" + the scope's private key text)`. Only a holder of that generation's key can write a list that verifies or check one.
 
 **Report** (`report`): `{schema_version, id, title, focus, period_start, period_end, generated_at, generated_by, people: [person], coverage: {published: [person], missing: [person], unreadable: [person], readers?: [person]}, totals: {...}, sections: {...}}`. `coverage.readers` is optional so that reports saved before it existed stay valid. `totals` and `sections` are free-form. `id` is `{period_end date}-{slug of title}` unless given. Stored with `report.md`.
 
@@ -364,9 +382,11 @@ The local file `local/episodes.jsonl` holds the same shape for every episode inc
 | Event | Written by | Target | Data |
 | --- | --- | --- | --- |
 | `vault.init`, `vault.join` | `vault init`, `vault join` | org | `person` |
-| `vault.policy` | `vault policy --share-projects` (only when the value changed) | org | `share_projects` (the new value) |
+| `vault.policy` | `vault policy` (only when a value changed) | org | `share_projects` and `readers_changes`, whichever changed (the new value) |
 | `vault.work_types` | `vault work-types --set` (only when the list changed) | org | `work_types` (how many labels) |
-| `readers.add`, `readers.remove` | `readers add`, `readers remove` | reader email | `readers` (count) |
+| `readers.add` | `readers add` | reader email | `scopes` (granted), `created` (scopes that got their first key) |
+| `readers.remove` | `readers remove` | reader email | `scopes` (held), `rotate`, `rotated` (scope names) |
+| `readers.rotate`, `readers.add_scope`, `readers.migrate` | `readers rotate`, `readers add-scope`, `readers migrate` | scope names, or `vault` | `rotated` or `created` (scope names) |
 | `share.publish` | `share publish`, and an automatic tick | person | `files`, `periods`, `consent` (`interactive` for `share publish --yes`, `standing` for a tick) |
 | `report.save` | `report save` | report id | `people` (count), `team_md`, and `small_team_accepted: true` when `--allow-small-team` was needed |
 | `memory.add`, `memory.forget` | `memory add`, `memory forget` | fact id | `subject_type`, `lines` |
@@ -377,7 +397,11 @@ The local file `local/episodes.jsonl` holds the same shape for every episode inc
 
 ```text
 agentscan.json                       manifest                                   [clear]
-readers.json                         readers                                    [clear, protected by CODEOWNERS]
+readers.json                         readers: who they are, their personal public key, their scopes   [clear, protect it]
+keys/scopes.json                     every generation of every scope's public key                     [clear, protect keys/]
+keys/{scope}/{generation}/{reader}.age    that generation's private key, wrapped to one reader's personal key
+keys/{scope}/{generation}/_all.age        a team scope's private key, wrapped to the `all` scope key
+keys/{scope}/{generation}/holders.json    who the generation was wrapped to, sealed with its key      [clear]
 people/{person}/status.json                                                     [clear]
 people/{person}/coverage/YYYY-MM.jsonl.age      month = the window's `captured_end`
 people/{person}/episodes/YYYY-MM.jsonl.age      month = the episode's `started`
@@ -387,9 +411,11 @@ reports/{id}/report.json.age  report.md.age  [team.md clear, optional]
 memory/facts.jsonl.age
 trends/YYYY-MM.jsonl.age             month = the trend's `created`; its status changes go to the same file
 .agentscan/audit/YYYY-MM.jsonl       month = the event's `ts`                   [clear]
-.github/CODEOWNERS                   written by `vault init` for git vaults, as a commented template
+.github/CODEOWNERS                   written by `vault init` for git vaults: how to protect readers.json and keys/, as comments
 .gitattributes                       `.agentscan/audit/*.jsonl merge=union`
 ```
+
+`{scope}` in a path is the scope's name in lowercase with every run of other characters as one dash (`Data Platform` -> `data-platform`); two scopes that would share a folder are refused. `{reader}` is the person slug of the reader's email.
 
 A report's coverage lives inside `report.json`; there is no separate coverage file.
 
@@ -407,27 +433,68 @@ class Vault:
     def remove(self, rel) -> None
     def commit(self, message, paths) -> None      # path: no-op. git: stage only `paths`, commit, push; on rejection fetch, rebase and push once more.
     def actor(self) -> str                         # config identity email, else `git config user.email`
+    def introduced(self, rel, text) -> dict | None # who first committed `text` into `rel`: {commit, name, email, date}; None for a path vault
 ```
 
 The git backend shells out to `git`, keeps its clone in `cache/vault-{sha256(url)[:12]}`, and holds an exclusive `fcntl` lock on `cache/vault-{hash}.lock` around clone, fetch, commit and push. An empty remote is valid: `vault init` makes the first commit. A rebase that conflicts resets the clone and raises `vault.base.Conflict`; every command that writes runs its sync-edit-commit step once more on a `Conflict`. A path vault inside this repository is refused.
 
 ## Encryption
 
-- `agecrypt.encrypt` runs `age -r KEY ... -o -` over stdin; `decrypt` runs `age -d -i IDENTITY`. Binary (non-armored) output.
-- Recipients for a person's files: every reader whose scope is `all` or includes one of that person's teams (from config identity). Zero recipients is an error for a `git` vault and for a `path` vault that has any reader.
+- `agecrypt.encrypt` runs `age -r KEY ... -o -` over stdin; `decrypt` runs `age -d -i IDENTITY`. Binary (non-armored) output. `agecrypt.generate()` makes a key pair in memory (`age-keygen` to stdout); `public_of(secret)` derives a public key.
+- **People encrypt to scope keys, never to a reader.** A scope is `all` or a team name, and each has its own age key pair. Recipients for a person's files: the current public key of `all` and of each of the person's teams (config identity) that has one. Zero recipients is an error for a `git` vault and for a `path` vault that has any reader. So is a set of keys that no reader in `readers.json` holds.
+- Recipients for reports, facts and trends: the current `all` key. An author who is not listed in `readers.json` as a reader of `all` (a team-scoped reader, or a vault with no `all` key) is added with their own reader key, so they can open what they wrote. A team-scoped reader therefore cannot open facts or trends others wrote, and cannot rewrite them: the command stops with exit 1.
 - Clear files exist in exactly one case: a `path` vault whose readers list is empty. Files are then written unencrypted without the `.age` suffix (single-person local use). The same rule applies to reports, facts and trends. Writing one form of a file removes the other.
-- Recipients for reports, facts and trends: every reader with scope `all`, plus the author's own reader key. A team-scoped reader therefore cannot open facts or trends others wrote, and cannot rewrite them: the command stops with exit 1.
+- **A scope's private key is never stored in clear.** The vault holds it once per reader of the scope, encrypted to that reader's personal public key (`keys/{scope}/{generation}/{reader}.age`), and for a team scope once more encrypted to the `all` key that was current when the generation was made (`_all.age`). Whoever holds `all` can so unwrap every team key.
+- **Decrypting** (`scopekeys.Keyring`): unwrap, with `keys/reader.key`, every wrapped copy filed under a `readers.json` entry that has this key or under this machine's own identity; then, with the `all` keys found, every `_all.age`. A copy counts only when the key inside it has the public key `keys/scopes.json` lists. Data is then decrypted with the reader key and every unwrapped key. A file encrypted directly to the reader's own key (a vault from before scope keys, or a team reader's own report) opens the same way.
+- **Unwrapped keys are held in memory, for one command.** `age` reads identities from a file only, so for each decryption they are written to a file `mkstemp` creates with mode 0600 under the data root's `keys/` folder, and the file is deleted when that one `age` call returns. There is no cache between commands, and nothing unwrapped is ever written to a vault.
 - A publish rewrites whole files from `local/shared/`. It never appends to ciphertext. `memory` and `trends` likewise read, append a line and re-encrypt the whole file.
-- Before any write that encrypts (`share publish`, an automatic tick's publish, `report save`, `memory`, `trends`): compute the readers fingerprint; if it differs from `config.pinned_readers`, exit 2 and print the confirmed and the current reader lists. `readers confirm` updates the pin. No readers and nothing pinned counts as a match.
-- When the fingerprint changed since the last publish, the next publish re-encrypts every file in `local/shared/`, not only what changed (`reencrypted_all`).
+- When the scope keys a person encrypts to changed since their last publish (a rotation, a team's first key, the person changing teams), the next publish re-encrypts every file in `local/shared/`, not only what changed (`reencrypted_all`). A reader being added changes no key and re-encrypts nothing.
+
+## Readers
+
+`scripts/grants.py` changes who holds what; `scripts/access.py` is the person's side. Every grant edits a staged copy and writes all of it or nothing, then the command audits and commits once.
+
+**Who can do what.**
+
+| Action | Needs | Does |
+| --- | --- | --- |
+| Give a scope that has a key to a reader (`readers add`) | That scope's current private key: a personal wrapped copy, or `all` for a team scope | Wraps every generation the caller holds to the new reader, adds them to each sealed holder list, writes the `readers.json` entry. The reader opens the scope's whole history at once. |
+| Create a scope (`readers add` for a scope with no key, `readers add-scope`) | The current `all` key, once the vault has one. Nothing in a vault with no `all` key yet (one being set up). | New key pair, generation 1 (or the next number after a retired one), wrapped to the reader being added and, for a team scope, to the `all` key. When `all` is created, team keys the caller holds are wrapped to it. |
+| Remove a reader (`readers remove`) | The current key of every scope they held | Deletes their wrapped copies and their entry, takes them off the holder lists the caller can re-seal, then rotates unless `--no-rotate`. |
+| Rotate (`readers rotate`, and inside `remove`) | The scope's current key | Verifies the sealed holder list of the current generation, marks it `retired`, makes the next generation and wraps it to that list and, for a team scope, to the current `all` key. Rotating `all` first rotates every team scope whose current generation is wrapped to `all`. A scope with no holder left and no `all` key above it is retired and gets no new generation. Older generations and their wrapped copies stay, so history stays readable. |
+
+Someone without a scope's key cannot grant it, to themselves or anyone else, and someone who does not read `all` cannot make a key for a team that has none and keep it: the commands stop with exit 1, and an entry typed into `readers.json` (with or without a made-up key file) opens nothing and receives nothing from a later rotation, because a rotation wraps to the sealed list only. A holder list that does not verify stops `add`, `remove` and `rotate`.
+
+A team's first reader is the one case where "at once" does not hold: what a person published before their team had a key is encrypted to `all` only, so that reader sees the person from the person's next publish (which re-encrypts everything). `readers add-scope` lets an owner create team keys ahead of time.
+
+A removed reader who kept a copy of the vault and their key can still open what was published before the rotation. They cannot open what is published after it.
+
+**What a person pins.** Config `pinned_scopes` holds the scope keys the person's tool encrypts to: `[{scope, generation, public_key}]`. `vault join` and `readers confirm` set it. `access.review()` compares it with the current keys and classifies each difference: `rotated` (a higher generation with another key), `created` (a scope the pin did not have), `retired` (a pinned scope with no key now), `replaced` (the key changed without a higher generation). The result is one of:
+
+| State | When | A write that encrypts |
+| --- | --- | --- |
+| `match` | Nothing differs. | Goes ahead. |
+| `accepted` | Differences, none `replaced`, and the policy is `notify`. | Goes ahead: the new keys become the pin and the person gets a `readers-changed` notice. |
+| `blocked` | Any `replaced`, or differences under `confirm`. | Exit 2 until `readers confirm`. |
+| `unconfirmed` | Nothing pinned yet in a vault that has keys. | Exit 2 until `readers confirm`. |
+
+The policy is `policy.readers_changes` in the manifest, `notify` when absent. A tool that has seen `confirm` records it in config `readers_changes` and follows `confirm` until its owner runs `readers confirm`, whatever the manifest says later.
+
+Adding a reader changes no key, so it is never one of these differences and never stops anything, under either policy. `share publish`, an automatic tick, `report save`, `memory` and `trends` all run this check; `share show`, `vault status`, `readers list` and `doctor` show its result.
+
+**What a person is told.** Every check that records (`share publish`, a tick, `share show`, the reader-side writes) also compares who holds the person's keys now with `cache/seen-readers.json` and produces events: `added` and `removed` (`name`, `email`, `scopes`), and for an accepted key change `rotated`, `created`, `retired` (`scope`, `from_generation`, `generation`, `by`, `at`, `by_source`, `holders`). `by` and `at` are the author and time of the commit that first put the new public key into `keys/scopes.json` (`by_source` = `git author`); in a path vault they are `created_by` and `created` from that file. `holders` are the readers with a wrapped copy of the new generation. The events go into the one-time `readers-changed` notice, which `auto notice` prints at the next session start, `auto status`, `vault status` and `readers list` show until then, and `share show` prints and clears. A person's own `readers` commands do not come back to them as a notice.
+
+**What `notify` does not protect against.** Someone who can push to the vault and is not a reader can add a generation with their own public key. A person's tool cannot tell: anyone can encrypt to a public key, so a wrapped copy for a real reader proves nothing to a non-reader, and the tool does not pretend it does. Under `notify` the person's next publish is encrypted to that key. What happens then: their notice names the commit's author and time; `vault status` and `doctor` list the generation; every real reader's `doctor` fails (their wrapped copy does not open) and their `sync` shows the person as unreadable. Under `confirm` the publish stops. A key swapped without a new generation is refused under both, and so is a generation no listed reader has a copy of. The trust boundary under `notify` is therefore push access to `keys/` and `readers.json`, which only readers ever write; `vault init` and `.github/CODEOWNERS` tell the owner to restrict those paths with a push ruleset. The commit author in a notice is self-declared; the host's push log says who pushed.
+
+**Earlier vaults.** `readers.json` with `scope` and no `keys/` is the format before scope keys. Files in such a vault are encrypted to the readers directly and still open with their personal keys. `readers migrate` (or the first `readers add`) writes the new format from the list as it stands; publishing is refused until then, and each person's next publish re-encrypts.
 
 ## Publishing and consent
 
-`scripts/publish.py` holds the one function that writes a person's files to a vault, `publish(consent)`. `consent` is `interactive` (`share publish --yes`: the person read `share show` and said yes) or `standing` (an automatic tick). `standing` raises `ConsentRefused` (a `Blocked`) unless config has `auto.enabled` and `auto.share` both true. After that the two are the same code: sync, readers pin (`ReadersChanged`), privacy gate (`GateFindings`, carrying the findings), recipients, write what changed, status, audit line with `consent`, commit, then the local state and a plaintext copy of what was sent under `local/published/`.
+`scripts/publish.py` holds the one function that writes a person's files to a vault, `publish(consent)`. `consent` is `interactive` (`share publish --yes`: the person read `share show` and said yes) or `standing` (an automatic tick). `standing` raises `ConsentRefused` (a `Blocked`) unless config has `auto.enabled` and `auto.share` both true. After that the two are the same code: sync, the scope-key check (`access.check`; `ReadersChanged` when it blocks), privacy gate (`GateFindings`, carrying the findings), recipients, write what changed, status, audit line with `consent`, commit, then the local state and a plaintext copy of what was sent under `local/published/`.
 
 ### What `share show` prints
 
-For a person, in this order: who can read it (each reader with what they read, and what everyone with vault access can see); what stays on the machine (the count of sensitive episodes held back, and for project and ticket names which of the two switches is off); totals; the episodes grouped by month and then by work type, two lines each (objective with date, activity, tool and compact numbers, then the summary); each month's summary including the narrative text; the scan windows as one line per tool with the range of dates; the inventory names. The JSON document keeps every key it had (`person`, `period`, `episodes`, `coverage`, `summaries`, `inventory`, `sensitive_held_back`, `projects_shared`, `readers`, `pin_matches`, `vault`, `files`) and adds `projects` (`shared`, `your_setting`, `vault_policy`), `totals` and `automatic_sharing`.
+For a person, in this order: who can read it (each reader who holds a key the files are encrypted to, with what they read; that the vault's owners can add a reader without asking; anything that changed since the person last looked; a pending confirmation; and what everyone with vault access can see); what stays on the machine (the count of sensitive episodes held back, and for project and ticket names which of the two switches is off); totals; the episodes grouped by month and then by work type, two lines each (objective with date, activity, tool and compact numbers, then the summary); each month's summary including the narrative text; the scan windows as one line per tool with the range of dates; the inventory names. The JSON document keeps every key it had (`person`, `period`, `episodes`, `coverage`, `summaries`, `inventory`, `sensitive_held_back`, `projects_shared`, `readers`, `pin_matches`, `vault`, `files`) and adds `projects` (`shared`, `your_setting`, `vault_policy`), `totals`, `automatic_sharing`, `scopes`, `pin`, `pin_changes`, `reader_changes`, `unlisted_holders`, `readers_changes_policy` and `publish_problem`. `readers` entries are `{name, email, scopes}`; `pin_matches` is true for `match` and `accepted`.
 
 `--since-last-publish` compares `local/shared/` with `local/published/` and adds `changes`: `last_published`, `never_published`, `nothing`, `files`, `episodes` (`new` and `changed` as brief episode records, `removed` as ids), `summaries` (periods), `scan_windows` (counts), `inventory_changed`, `compared_by_hash_only` (files published before the copy existed: when one differs, its records all count as new).
 
@@ -438,7 +505,7 @@ For a person, in this order: who can read it (each reader with what they read, a
 1. **collect.** Every source, over a window that reaches back to the last successful collect plus a day (at least 2 days, at most 30; 30 the first time). When `auto.analyze` is off it also writes `local/pending.json`, so the session-start reminder still works.
 2. **analyze**, when `auto.analyze` is on. Skipped (status `skipped`, with the reason) when: no identity; the last attempt failed and its retry time has not come; the analysis file already has problems; no human session is unanalyzed or partly analyzed; one of those was active in the last 30 minutes; fewer than `analyze_min_new_sessions` are waiting and none is older than `analyze_max_age_hours`; or no adapter's CLI is on PATH. Otherwise it writes batches for the oldest `analyze_max_sessions` waiting sessions only and a work order (`local/auto-analyze.json`), then runs the harness (`scripts/headless.py`) with cwd at the repository, `AGENTSCAN_HOME` and `AGENTSCAN_AUTO_CHILD=1` in its environment, its output discarded, and a hard timeout after which the whole process group is killed. Afterwards the tick, not the agent, decides: episode lines with problems are discarded and the file restored; so is any run that changed a session outside the work order; a malformed narrative file is put back as it was. Success is at least one session of the work order fully analyzed. A failure counts (`failures`), sets `retry_after` (60 minutes, doubled each time, at most a day) and from the third in a row leaves an `analysis` notice.
 3. **build.** `episodes build`, `summary build` for the months of the sessions just analyzed and for any month without a summary, `share build`.
-4. **publish**, when `auto.share` is on and step 3 succeeded: `publish("standing")`. `ReadersChanged` and `GateFindings` end the step as `blocked` and leave a `readers` or `gate` notice; the gate notice carries rule names and counts only. A second vault conflict leaves a `conflict` notice at once, any other handled failure a `publish` notice from the third in a row. A publish that committed is appended to `local/auto-publishes.jsonl` and clears those notices.
+4. **publish**, when `auto.share` is on and step 3 succeeded: `publish("standing")`. A reader who was added stops nothing: the step is `ok` and a `readers-changed` notice names them. A rotated key does the same under the `notify` policy. `ReadersChanged` (the `confirm` policy, or a key replaced without a new generation) and `GateFindings` end the step as `blocked` and leave a `readers` or `gate` notice; the gate notice carries rule names and counts only. A second vault conflict leaves a `conflict` notice at once, any other handled failure a `publish` notice from the third in a row. A publish that committed is appended to `local/auto-publishes.jsonl` and clears those notices. When step 3 built nothing, the tick still syncs the vault and runs the scope-key check, so a new reader or a rotation reaches the person at their next session start.
 
 The unattended agent's prompt is the fixed text of `modes/auto-analyze.md` plus the path of the work order. Its first line is the marker that makes the collector set the agent's own session aside.
 

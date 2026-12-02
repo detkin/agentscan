@@ -1,4 +1,4 @@
-"""doctor: check binaries, config, vault reachability, the readers pin and the layer boundaries."""
+"""doctor: check binaries, config, vault reachability, the scope keys and their pin, and the layer boundaries."""
 
 import os
 import shutil
@@ -8,7 +8,9 @@ import sys
 import config
 import output
 import paths
+import access
 import readers
+import scopekeys
 from errors import UserError
 from vault import layout, open_vault
 
@@ -85,15 +87,25 @@ def run_checks():
 
     if vault is not None:
         try:
-            doc = readers.load(vault)
-            if readers.pin_matches(doc, cfg):
-                add("readers-pin", OK, "%d readers, fingerprint %s" % (len(doc["readers"]),
-                                                                        readers.fingerprint(doc)[:12]))
+            found = access.review(vault, cfg)
+            said = "%d scope key(s) pinned; policy for changes: %s" % (len(found["encrypt_set"]), found["policy"])
+            if found["state"] == access.MATCH:
+                add("readers-pin", OK, said)
+            elif found["state"] == access.ACCEPTED:
+                add("readers-pin", WARN, "the keys your files are encrypted to changed; the vault's policy lets "
+                                         "them through at your next publish, and you are told then: "
+                                         + "; ".join(access.event_text(c) for c in found["changes"]))
             else:
-                add("readers-pin", FAIL, "the readers list changed since you confirmed it; "
-                                         "run the readers mode to review it")
+                add("readers-pin", FAIL, "the keys your files are encrypted to are not the ones you confirmed; "
+                                         "run the readers mode to review them")
         except UserError as exc:
             add("readers-pin", FAIL, str(exc))
+        try:
+            status, detail, view = scope_key_check(vault)
+            add("scope-keys", status, detail)
+            checks[-1]["history"] = view["history"]
+        except UserError as exc:
+            add("scope-keys", FAIL, str(exc))
         if vault.kind == "path":
             if _inside(vault.root, REPO):
                 problems.append("the vault %s is inside the agentscan repository" % vault.root)
@@ -101,11 +113,49 @@ def run_checks():
                 problems.append("the vault %s overlaps the data root %s" % (vault.root, data_root))
         elif not _inside(vault.root, paths.cache()):
             problems.append("the vault clone %s is outside the cache directory" % vault.root)
-        for name in ("local", "keys", "config.json"):
+        # A vault has its own keys/ folder (scope keys, wrapped); a reader's personal key never goes there.
+        for name in ("local", "config.json", layout.join(layout.KEYS_DIR, "reader.key")):
             if vault.exists(name):
                 problems.append("the vault holds `%s`, which belongs to the local layer" % name)
     add("layers", FAIL if problems else OK, "; ".join(problems) or "system, local and vault layers are separate")
     return checks
+
+
+def scope_key_check(vault):
+    """(status, detail, overview) for the vault's scope keys: every current generation needs a holder,
+    and the wrapped copies and holder lists this machine's reader key can check must check out."""
+    rdoc, legacy = readers.load_with_format(vault)
+    sdoc = scopekeys.load(vault)
+    view = access.overview(vault, rdoc, sdoc)
+    if legacy or (rdoc["readers"] and not sdoc["scopes"]):
+        return FAIL, ("the vault lists readers in the earlier format and has no scope keys; a reader runs: "
+                      "agentscan.py readers migrate"), view
+    problems, notes = [], []
+    top = next((row for row in view["scopes"] if row["scope"] == scopekeys.ALL), None)
+    for row in view["scopes"]:
+        through_all = row["held_through_all"] and top and (top["holders"] or top["unlisted_holders"])
+        if not row["holders"] and not through_all:
+            problems.append("scope `%s` generation %d has no holder in readers.json: nobody can open what is "
+                            "encrypted to it" % (row["scope"], row["generation"]))
+        notes += ["a key file for `%s` exists in scope `%s` and they are not in readers.json" % (s, row["scope"])
+                  for s in row["unlisted_holders"]]
+    notes += ["%s is listed for `%s` and holds no key for it" % (w["email"], w["scope"])
+              for w in view["listed_without_key"]]
+    ring = scopekeys.Keyring(vault, scopes_doc=sdoc, readers_doc=rdoc)
+    problems += ["your wrapped key does not open: %s" % text for text in ring.problems]
+    for (scope, generation), secret in sorted(ring.secrets.items()):
+        try:
+            scopekeys.verified_holders(vault, scope, generation, secret)
+        except UserError as exc:
+            problems.append(str(exc))
+    rotations = len([row for row in view["history"] if row["generation"] > 1])
+    said = "%d scope(s), %d rotation(s) so far; this machine's reader key opens %d key generation(s)" % (
+        len(view["scopes"]), rotations, len(ring.secrets))
+    if problems:
+        return FAIL, "; ".join(problems + notes), view
+    if notes:
+        return WARN, "%s; %s" % (said, "; ".join(notes)), view
+    return OK, said, view
 
 
 def doctor(args):
@@ -113,12 +163,15 @@ def doctor(args):
     failed = [c for c in checks if c["status"] == FAIL]
     result = {"ok": not failed, "checks": checks}
     lines = ["[%-4s] %-18s %s" % (c["status"], c["check"], c["detail"]) for c in checks]
+    history = next((c.get("history") for c in checks if c["check"] == "scope-keys"), None) or []
+    if any(row["generation"] > 1 or row["retired"] for row in history):
+        lines += access.overview_lines({"scopes": [], "history": history, "listed_without_key": []})[2:]
     lines.append("All checks passed." if not failed else "%d check(s) failed." % len(failed))
     output.emit(args, result, lines)
     return 1 if failed else 0
 
 
 def register(sub):
-    parser = sub.add_parser("doctor", help="check binaries, config, vault, readers pin and layer boundaries")
+    parser = sub.add_parser("doctor", help="check binaries, config, vault, scope keys and layer boundaries")
     output.add_json_flag(parser)
     parser.set_defaults(func=doctor)

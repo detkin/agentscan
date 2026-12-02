@@ -55,7 +55,7 @@ Most teams know how much they spend on AI coding agents and very little about ho
 
 - **No server.** A team vault is a private git repository you already know how to host. There is no service to deploy, no account to create and nothing that phones home.
 - **Raw prompts stay local.** Sessions and prompt text are read and analyzed on your laptop and are never written to a vault. A validator checks every publish for secrets, email addresses and file paths.
-- **Encrypted to named readers.** What you share is encrypted with [age](https://age-encryption.org) to the people in the vault's readers list. Teammates with access to the repository hold your files and cannot open them. If the list changes, your next publish stops and shows you the difference.
+- **Encrypted, and only named readers hold the key.** What you share is encrypted with [age](https://age-encryption.org) to the vault's keys, which only its readers hold. Teammates with access to the repository hold your files and cannot open them. A reader can only be added by someone who already is one, and you are told when that happens.
 - **Works across 15+ agent tools.** One collector reads Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, Kiro, OpenCode, Cline and more, so a person who uses three tools gets one picture.
 - **Set up once.** Session hooks in your agents keep the data current after that. You choose whether that includes sharing, and you can turn it off with one command.
 - **Describes, does not grade.** Reports say what people worked on and which habits show up. People are listed alphabetically and no output ranks them.
@@ -142,7 +142,7 @@ What turning it on does:
 
 - **It adds a session hook** to each coding agent on the machine that has a documented user-level hook, so a run starts when a session ends. One scheduled entry (launchd or cron) also runs every hour, which covers the tools without hooks and any hook that did not fire. Your existing settings are kept and a backup is made before the first change. [Supported tools](#supported-tools) says which tools get a hook.
 - **It collects, then analyzes** by running your coding agent in the background on new sessions. That uses your model quota without you watching. It waits for at least three new sessions and never touches a session that was active in the last 30 minutes.
-- **With sharing on, it publishes on its own** to the vault's readers. The privacy gate still runs before every publish. A gate finding or a changed readers list stops publishing until you have dealt with it, and you are told at the start of your next session. Sensitive episodes never leave.
+- **With sharing on, it publishes on its own** to the vault's readers. The privacy gate still runs before every publish. A gate finding stops publishing until you have dealt with it, and you are told at the start of your next session. You are told there too when a reader is added or a key is replaced. Sensitive episodes never leave.
 
 Turn it off, or see what it sent:
 
@@ -172,16 +172,28 @@ One or more people act as **readers**: whoever writes the team report. Everyone 
    ```bash
    python3 scripts/agentscan.py vault init --type git --url git@github.com:your-org/agentscan-vault.git --org "Your Org"
    python3 scripts/agentscan.py readers add --name "Your Name" --email you@example.com --key age1yourpublickey --scope all
-   python3 scripts/agentscan.py readers confirm
    ```
 
-   `--scope` is `all` or a comma-separated list of teams. A team-scoped reader can open only people on those teams.
+   That creates the vault's `all` key and gives you a copy locked to your own key. `--scope` is `all` or a comma-separated list of teams. A team-scoped reader can open only people on those teams.
 
-4. Protect `readers.json`. Whoever can change that file decides who can read everyone's records. On GitHub, add a push ruleset that restricts changes to the paths `readers.json` and `.github/CODEOWNERS` to the vault's owners, and fill in the `.github/CODEOWNERS` template that `vault init` wrote. Do not use a blanket "require a pull request" rule: each person publishes by pushing to their own folder, and that rule would block them. Each person's local pin of the list is a second guard and does not replace this one.
+4. Protect `readers.json` and `keys/`. Only readers ever write to those two places, and whoever can push a change to `keys/` decides who can read what people publish from then on. On GitHub, add a push ruleset that restricts changes to the paths `readers.json`, `keys/**` and `.github/CODEOWNERS` to the vault's owners. The `.github/CODEOWNERS` file that `vault init` wrote has the steps. Do not use a blanket "require a pull request" rule: each person publishes by pushing to their own folder, and that rule would block them.
+
+**Adding a manager is one command, and it works immediately.** The new reader runs `readers keygen` and sends you the public key. You, or anyone who already reads the vault, run:
+
+```bash
+python3 scripts/agentscan.py readers add --name "Mia Wu" --email mia@example.com --key age1miaspublickey --scope all
+```
+
+Mia runs `/agentscan sync` and can open everything, including what was published before she was added. Nobody on the team has to approve, publish again or do anything else, and nobody's sharing is interrupted. Each person is told, at the start of their next session and in `share show`, that Mia can now read their records.
+
+Two things to know:
+
+- A team lead who is the first reader of their team (`--scope platform`) sees each person on the team from that person's next publish. If you expect team leads later, give the teams a key on day one with `readers add-scope --scope platform,web`. A lead added after that reads everything published since.
+- `readers remove --email mia@example.com` takes a reader out and replaces the keys they held. Everyone's next publish moves their files to the new keys. People are told who did it.
 
 **Each engineer joins and shares.**
 
-1. `/agentscan setup`, choosing "my team already has a vault". It shows who the readers are, which of them can open your records, and pins that list:
+1. `/agentscan setup`, choosing "my team already has a vault". It shows who the readers are and which of them can open your records:
 
    ```bash
    python3 scripts/agentscan.py vault join --type git --url git@github.com:your-org/agentscan-vault.git
@@ -241,6 +253,8 @@ What would be shared for ann-lee-example-com
 Who can read it
   Rae Kim <rae.kim@example.com>, who reads everyone in the vault
   Nobody else can open the files, including teammates with access to the vault.
+  The vault's owners can add a reader without asking you. A new reader can open everything
+  you have published, and you are told here and at your next session.
   Everyone with access to the vault can also see, unencrypted: that you published, when,
   which months, and the number and size of your files.
 
@@ -292,14 +306,16 @@ Nothing leaves your laptop until you run `share` and say yes, or until you turn 
 | Where | What | Who can read it |
 | --- | --- | --- |
 | **Stays on your laptop** (`~/.agentscan/`, or `AGENTSCAN_HOME`) | Collected sessions with prompt text, the full analysis, your private reports, episodes marked sensitive, file paths | You |
-| **Goes to the vault, encrypted** | Episodes: a one-line objective and a short summary written for a manager to read, plus counts (minutes, prompts, tool calls, tokens), the tool used, and the names of skills and MCP servers. A monthly summary of those counts and your habits. Which tools were scanned over which dates. The names of your installed skills, commands, agents and MCP servers | The readers in `readers.json` whose scope covers you |
-| **In the vault, in the clear** | The roster (names, emails, roles, teams), the readers list, that you published and when and for which months, file sizes, and the audit log of who published or generated what | Everyone with access to the repository |
+| **Goes to the vault, encrypted** | Episodes: a one-line objective and a short summary written for a manager to read, plus counts (minutes, prompts, tool calls, tokens), the tool used, and the names of skills and MCP servers. A monthly summary of those counts and your habits. Which tools were scanned over which dates. The names of your installed skills, commands, agents and MCP servers | The readers who hold the vault's `all` key or the key of one of your teams. `share show` lists them by name |
+| **In the vault, in the clear** | The roster (names, emails, roles, teams), the readers list, the public half of each key, that you published and when and for which months, file sizes, and the audit log of who published or generated what | Everyone with access to the repository |
 
 Some points worth knowing before you share:
 
 - **Sensitive episodes are never published.** They contribute to a count and nothing else. Project and ticket names are left out unless you and the vault's owner both turn them on.
 - **A team vault is one git repository, and git has no per-folder read permission.** Teammates hold your ciphertext and cannot open it, but they can see that you publish, and roughly how much.
-- **Removing a reader protects new records only.** A leaked reader key exposes everything encrypted to it up to that point, to anyone with a clone.
+- **You do not approve each reader.** Your records are encrypted to the vault's keys. Someone who already holds a key can give it to a new reader, who can then open what you have already published. That is how a company adds a manager without waiting for everyone. You are always told who was added, and `share show` always lists who can read. Someone who does not hold a key cannot give it to anyone, themselves included.
+- **Removing a reader protects new records only.** Removal replaces the keys, and your next publish moves your files to the new ones. A removed reader who kept a copy of the repository and their key can still read what was published before. A leaked reader key exposes what its keys open, to anyone with a clone.
+- **Under the default policy, push access to the vault's `keys/` folder is the trust boundary for future data.** When a key is replaced, your tool accepts the new one and tells you who replaced it, when, and who holds it (`readers_changes: notify`). Someone who can push to the vault and is not a reader could replace a key with their own, and your next publish would be encrypted to it. agentscan cannot prevent that. It makes it loud: you get the notice, and the real readers' `doctor` and `sync` fail at once. So restrict who can push to `readers.json` and `keys/` (step 4 above), or set `vault policy --readers-changes confirm`, which stops each person's next publish until they have looked at the change and confirmed it.
 - **Automatic sharing is a trade.** With `auto enable --share on` you give standing consent: the validator still runs every time and a finding still stops the publish, but nobody reads the plaintext before it goes. What counts as sensitive is then decided by the agent that analyzes ("when unsure, sensitive") and by the validator's patterns. The validator catches secrets, addresses and paths. It does not catch a sentence that names a customer. If that trade is wrong for you, choose "collect and analyze only" and approve each publish yourself.
 
 The full boundary, and the tests that hold it in place, are in [DATA_CONTRACT.md](DATA_CONTRACT.md).
@@ -313,11 +329,11 @@ flowchart LR
     collect --> analyze["analyze<br/>your own coding agent"]
     analyze --> me["me<br/>private report"]
     analyze --> gate["privacy gate<br/>validate"]
-    gate --> encrypt["encrypt<br/>to named readers"]
+    gate --> encrypt["encrypt<br/>to the vault's keys"]
   end
   encrypt --> vault[("vault<br/>private git repo")]
   subgraph reader["A reader's laptop"]
-    sync["sync<br/>decrypt with reader key"] --> out["report<br/>dashboard"]
+    sync["sync<br/>unwrap the vault key, decrypt"] --> out["report<br/>dashboard"]
   end
   vault --> sync
 ```
@@ -332,13 +348,13 @@ Run a mode as `/agentscan <mode>` in the clone (`/agentscan:agentscan <mode>` wi
 
 | Mode | For | What it does |
 | --- | --- | --- |
-| `setup` | everyone | Profile, sharing preferences, create or join a vault, pin the readers list, ask once about automatic mode |
+| `setup` | everyone | Profile, sharing preferences, create or join a vault, show who can read, ask once about automatic mode |
 | `doctor` | everyone | Check the machine, the config, the keys and the vault |
 | `collect` | everyone | Read the session logs on this machine, redact them, record which tools and dates were scanned |
 | `analyze` | everyone | Split sessions into episodes, mark what is sensitive, summarize. Scripts compute the numbers |
 | `me` | everyone | Your private report for a month |
 | `share` | everyone | Validate, show the plaintext and the readers, encrypt and publish on your yes |
-| `readers` | readers | Generate a key, change the readers list, review a changed list |
+| `readers` | readers | Generate a key, add or remove a reader, replace a key, review a key change |
 | `sync` | readers | Pull the vault, decrypt into a local cache, report who has published |
 | `report` | readers | A period report across the people this reader can open |
 | `compare` | readers | Habits that strong users share and others lack, without ranking anyone |

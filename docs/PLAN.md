@@ -1,13 +1,13 @@
 # Build plan
 
-Decided Dec 2, 2026: storage is one private git repository per team, with each person's records encrypted to named readers.
+Decided Dec 2, 2026: storage is one private git repository per team, with each person's records encrypted to the team's scope keys, which named readers hold.
 
 ## Summary
 
 - **Skills carry the logic.** Analysis lives in Markdown mode files that any coding agent runs. Scripts do only the deterministic work: collection, redaction, stats, validation, encryption and vault I/O.
 - **One vault layout, two backends so far.** A local folder and a git repository share an identical directory layout behind one interface. A hosted backend can implement the same interface later.
 - **Raw sessions never leave the laptop.** The vault holds only manager-safe facts: episodes, per-person summaries, coverage windows and counts.
-- **Per-person encryption to named readers.** Git has no per-folder read permission, so anyone who can clone the vault holds every file. Each person's records are encrypted to the public keys of the readers. Peers hold ciphertext they cannot read.
+- **Encryption to scope keys that named readers hold.** Git has no per-folder read permission, so anyone who can clone the vault holds every file. Each person's records are encrypted to the vault's scope keys (`all`, and one per team). Readers hold wrapped copies of those keys. Peers hold ciphertext they cannot read.
 - **Files are canonical.** Decrypted, everything is JSON or JSONL. Any index or dashboard is derived.
 - **Each person writes only their own folder.**
 
@@ -16,7 +16,10 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
 ```text
 {vault}/
   agentscan.json                     schema_version, org name, roster, sharing policy            [clear]
-  readers.json                       name, email, age public key, scope (all or named teams)     [clear, protected]
+  readers.json                       name, email, age public key, scopes (all or named teams)    [clear, protected]
+  keys/scopes.json                   each scope's public key, generation by generation            [clear, protected]
+  keys/{scope}/{generation}/         that generation's private key, wrapped once per holder;
+                                     holders.json, the sealed list of who it was wrapped to
   people/{person}/
     status.json                      last published, months with episodes or a summary           [clear]
     coverage/YYYY-MM.jsonl.age       one line per (source, window) scanned
@@ -29,16 +32,22 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
   memory/facts.jsonl.age             durable facts about the org, a team or a person
   trends/YYYY-MM.jsonl.age           detected trends with confidence and status
   .agentscan/audit/YYYY-MM.jsonl     who published or generated what, and when                   [clear]
-  .github/CODEOWNERS                 template; see the note on protecting readers.json below
+  .github/CODEOWNERS                 how to protect readers.json and keys/; see the note below
 ```
 
 ## Encryption
 
-- Only readers need a key. A reader runs `age-keygen` once and adds the public key to `readers.json`.
-- Publishing encrypts each file to every reader whose scope covers that person.
+Decided Dec 2, 2026, replacing direct encryption to each reader. With direct encryption a new reader could read nothing until every person had confirmed the new list and published again, and every person's next publish was blocked until they did. A company adds a manager without asking everyone first, so the model changed.
+
+- A **scope** is `all` or a team. Each scope has an age key pair. The public key is in the vault in clear; people encrypt to it. A person's files go to the `all` key and to the key of each of their teams.
+- The scope's private key is in the vault once per reader who holds the scope, encrypted ("wrapped") to that reader's personal public key. A team key is also wrapped to the `all` key, so a reader of `all` holds every team key. It is never stored in clear.
+- Only readers need a personal key. A reader runs `readers keygen` once and gives the public key to someone who already reads the scope.
+- **Adding a reader** is that someone unwrapping the scope key and wrapping it to the new reader: one small file, one commit. The new reader opens everything ever encrypted to the scope. No person does anything and nothing is re-encrypted. People are told.
+- **Removing a reader** deletes their wrapped copies and rotates the keys they held: a new generation, wrapped to the readers who remain. Each person's next publish re-encrypts their history from local plaintext to the new generation. What was already published stays readable to a removed reader who kept a copy of the vault and their key.
 - Each person keeps their own plaintext locally. A publish regenerates and overwrites that person's files for the affected months; nothing is appended to ciphertext.
-- Adding a reader takes effect for old records when each person next publishes, because the tool re-encrypts their history from local plaintext. Removing a reader protects new records only.
-- `readers.json` should be protected with a GitHub push ruleset that restricts who may change that one path. A blanket required-review rule would also block every person's direct publish. Independently of GitHub, the tool pins the list's fingerprint locally and stops to ask when it changes.
+- A person's tool pins the scope keys it encrypts to. A rotation is accepted with a notice (`notify`, the default) or waits for the person (`confirm`), as the vault's `readers_changes` policy says.
+- **The trust boundary.** Under `notify`, whoever can push a change to `keys/scopes.json` can make people encrypt future data to a key of their choosing; nothing in the vault can prove otherwise to a non-reader. The tool makes that loud and does not prevent it. `readers.json` and `keys/` should therefore be protected with a GitHub push ruleset that restricts who may change those paths; only readers ever write there. A blanket required-review rule would also block every person's direct publish. `DATA_CONTRACT.md` has the full statement.
+- Not built: rotations signed by the previous generation's holders, which would let a person's tool verify a rotation without trusting push access. It needs a signing key per scope (`ssh-keygen -Y sign` and `-Y verify`) wrapped beside the age key.
 - Peers can still see who published, when, and roughly how much.
 - Accepted trade: every clone holds everyone's ciphertext for good. A leaked reader key exposes history up to that point to anyone with a clone.
 - A team that cannot accept that can point each roster entry at a separate private repository. The per-person folder layout is the same.
@@ -47,12 +56,12 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
 
 | Mode | For | What it does |
 | --- | --- | --- |
-| `setup` | everyone | Profile, sharing preferences, init or join a vault, pin the readers list |
+| `setup` | everyone | Profile, sharing preferences, init or join a vault, pin the scope keys |
 | `collect` | everyone | Run the collector, redact, record coverage windows |
 | `analyze` | everyone | Segment into episodes, mark sensitivity, summarize; scripts compute stats |
 | `me` | everyone | Private report |
 | `share` | everyone | Validate, show plaintext and readers, encrypt, publish |
-| `readers` | readers | Generate a key, propose a readers change, list who can read what |
+| `readers` | readers | Generate a key, add or remove a reader, rotate a key, list who can read what |
 | `sync` | readers | Pull, decrypt into a local cache, report who has published |
 | `report` | readers | Period report across the people this reader can open |
 | `compare` | readers | Habits strong users share and others lack, without ranking |
@@ -69,13 +78,13 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
 | Phase | Builds | Done when | Status |
 | --- | --- | --- | --- |
 | 0. Scaffold | Repo, license, agent guide, router skill, data contract, this plan | Done | Done |
-| 1. Schemas, vault, encryption | JSON Schemas, `layout.py`, path and git backends, `agecrypt.py`, readers handling, CI | A round-trip test writes, encrypts, pushes, pulls and decrypts every record kind; a non-reader key fails; a changed readers list stops a publish | Built and tested on synthetic data; not yet run on real session logs |
+| 1. Schemas, vault, encryption | JSON Schemas, `layout.py`, path and git backends, `agecrypt.py`, readers handling, CI | A round-trip test writes, encrypts, pushes, pulls and decrypts every record kind; a non-reader key fails; a rotated key stops a publish under the `confirm` policy | Built and tested on synthetic data; not yet run on real session logs |
 | 2. Collect | Collector for 15 agent sources, coverage windows, token extraction where logs carry it | Runs on synthetic fixtures for all sources and on real logs for at least three | Built and tested on synthetic data; not yet run on real session logs. The real-log half of the criterion is open |
 | 3. Analyze | `analyze` and `me` modes, `stats.py`, resumable batches | A 30-day window produces episodes and a private report; re-running changes nothing | Built and tested on synthetic data; not yet run on real session logs. The modes themselves have not been run by an agent on real sessions |
-| 4. Share | `validate.py`, `share` mode, audit lines, re-encryption on readers change | A seeded secret, a sensitive episode and a file path are each blocked; a clean publish is one commit touching one folder | Built and tested on synthetic data; not yet run on real session logs |
+| 4. Share | `validate.py`, `share` mode, audit lines, re-encryption when a scope key changes | A seeded secret, a sensitive episode and a file path are each blocked; a clean publish is one commit touching one folder | Built and tested on synthetic data; not yet run on real session logs |
 | 5. Reader analysis | `readers`, `sync`, `report`, `compare`, `ask`, `trends`, memory | A report over a three-person synthetic vault matches hand-counted totals; a team-scoped reader sees only their team | Built and tested on synthetic data; not yet run on real session logs |
 | 6. Automation and viewing | Weekly scheduled collect with a pending-data reminder, a static dashboard for readers, the update command, plugin packaging | A scheduled run collects without publishing or analyzing anything; a reader builds the dashboard from the decrypted cache with no network requests | Built and tested on synthetic data; the macOS launchd path and a real crontab have not been run |
-| 7. Set up once | Automatic mode: `auto tick` (collect, analyze by running the person's coding agent headless, build, publish under standing consent), lifecycle hooks for the harnesses that have them, the hourly fallback, notices; the readable `share show`; shared work types; the small-team guard on `team.md` | From the hook line written into a fake settings file, an unattended tick collects, analyzes with a stand-in agent, passes the gate and publishes to a git vault a reader can then open; a readers change and a gate finding each stop it and leave a notice | Built and tested with a stand-in agent and fake home folders; no hook has fired inside a real tool and no real agent has been run unattended |
+| 7. Set up once | Automatic mode: `auto tick` (collect, analyze by running the person's coding agent headless, build, publish under standing consent), lifecycle hooks for the harnesses that have them, the hourly fallback, notices; the readable `share show`; shared work types; the small-team guard on `team.md` | From the hook line written into a fake settings file, an unattended tick collects, analyzes with a stand-in agent, passes the gate and publishes to a git vault a reader can then open; a gate finding stops it and leaves a notice, an added reader does not, and a rotated key follows the vault's policy | Built and tested with a stand-in agent and fake home folders; no hook has fired inside a real tool and no real agent has been run unattended |
 | Later | Hosted backend, chat delivery, browser-chat capture |  | Not started |
 
 Scheduled reports were dropped from phase 6 because a report needs a reader's private key. Scheduled sharing was dropped there too, on the rule that nothing is published without the person reading it and saying yes; phase 7 brings it back as an opt-in, described next.
@@ -88,7 +97,7 @@ Decided Dec 2, 2026. A person should only have to set this up once. Relying on s
 - **One command does the work.** `auto tick` collects, analyzes, builds and publishes, as far as the person allowed. It takes a lock so only one runs, is throttled to once an hour, and records every step in a state file and a log.
 - **Two triggers.** Each harness with a documented user-level lifecycle hook gets one that starts a tick when a session ends and prints a notice at session start (`docs/HOOKS.md`). The existing scheduled entry becomes an hourly tick, so tools without hooks are covered and a missed hook does not matter.
 - **Analysis runs the person's own coding agent headless**, with a fixed prompt (`modes/auto-analyze.md`) and the narrowest permissions that harness can express. It waits for at least three new sessions (or one a day old) and never runs on a session active in the last 30 minutes. The tick checks what the agent wrote and discards it when it is malformed or touches sessions outside its work order.
-- **Safeguards that are never skipped.** The privacy gate before every publish; a changed readers list stops publishing until the person confirms; any gate finding stops publishing; sensitive episodes never leave. A stop becomes a notice shown at the person's next session start.
+- **Safeguards that are never skipped.** The privacy gate before every publish; any gate finding stops publishing; a rotated key stops publishing until the person confirms when the vault's policy is `confirm`, and a key replaced without a new generation always does; sensitive episodes never leave. A stop becomes a notice shown at the person's next session start. So does the news that a reader was added.
 - **Accepted trade.** With automatic sharing nobody reads the plaintext before it goes. The agent's judgment of what is sensitive, "when unsure, sensitive", and the gate's patterns are what stands between a session and the readers.
 
 Phases 1 to 5 are also exercised together: `tests/test_e2e.py` runs the whole pipeline through the real commands, as one person on a folder vault and as a team on a git vault, on synthetic session logs.

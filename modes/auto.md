@@ -20,7 +20,8 @@ Ticks are at least 60 minutes apart, and only one runs at a time.
 Say these to the user before turning sharing on, in these terms. They are never skipped, and no flag turns them off:
 
 - **The privacy gate runs before every publish.** Any finding stops the publish.
-- **A readers list that changed stops the publish** until the user has reviewed and confirmed it.
+- **A new reader does not stop anything, and is never silent.** The vault's owners can add a reader without asking; that reader can open what is already published. The user is told at their next session.
+- **A replaced key follows the vault's policy.** With `readers_changes` `notify` the tool accepts a rotation and tells the user who rotated; with `confirm` the publish stops until they confirm. A key that changed without a new generation always stops it.
 - **Sensitive episodes never leave the machine.** Only their count does.
 - **A stop is never silent.** It is recorded and shown as one line at the start of their next coding-agent session, and by `auto status`.
 
@@ -28,7 +29,7 @@ What changes with automatic sharing is who decides, not what is checked: nobody 
 
 ## Turn it on
 
-1. Preconditions: `config show --json` has an identity. For sharing, `vault status --json` succeeds and `pin_matches` is true (otherwise the `readers` mode first).
+1. Preconditions: `config show --json` has an identity. For sharing, `vault status --json` succeeds and `pin` is `match` (otherwise the `readers` mode first).
 2. Explain, in plain words, everything in "What to tell the user" below. Then ask which of the three they want:
 
    | Choice | Command |
@@ -48,7 +49,8 @@ What changes with automatic sharing is who decides, not what is checked: nobody 
 - It collects after a session ends and once an hour. Raw sessions and prompt text stay on this machine.
 - It analyzes new sessions by running their coding agent in the background. That uses their model quota or tokens without them watching. Name the agent (`harness_used`).
 - With sharing on, it publishes on its own to the readers of the vault, after the same privacy gate. Name every reader in `readers`, by name and email.
-- Anything the gate or a readers change stops will wait, and is shown to them at their next session.
+- A reader added later can open what they already published; they are told at their next session.
+- Anything the gate stops will wait, and is shown to them at their next session. So will a replaced key when the vault asks for a confirmation.
 - Sensitive sessions are held back by the agent's judgment, with "when unsure, sensitive". Nobody reviews each publish, so they are trusting that judgment.
 - Teammates with access to the vault can see that they publish, and when.
 - How to turn it off: `auto disable`. How to see what was sent: `share show`, `auto log`.
@@ -80,12 +82,13 @@ python3 scripts/agentscan.py auto status --json
 | `kind` | Means | What to do |
 | --- | --- | --- |
 | `enabled` | Shown once after turning it on | Nothing |
-| `readers` | The vault's readers list is not the one the user confirmed. Publishing is stopped | The `readers` mode, "Review a changed list". After `readers confirm` the next tick publishes, re-encrypting everything for the new list |
+| `readers` | The keys the user's files are encrypted to changed and the user has to confirm (the vault's policy is `confirm`, or a key changed without a new generation). Publishing is stopped | The `readers` mode, "Review a change that needs a confirmation". After `readers confirm` the next tick publishes, re-encrypting everything to the new keys |
+| `readers-changed` | News, shown once: a reader was added or removed, or a key was rotated, with who did it and who holds the new key. Publishing carried on | Read the whole line to the user. If they do not recognize a reader or a rotation, they should raise it with the vault's owner and can stop sharing with `auto disable` meanwhile. `readers list` has the detail |
 | `gate` | The privacy gate found something. Publishing is stopped. `detail.rules` has rule names and counts | The `share` mode, step 3: run `validate --json`, fix the analysis text, rebuild. The next tick publishes |
 | `analysis` | The background analysis failed three times in a row | Show `last_analysis.reason`. Offer the `analyze` mode, which does the same work with the user present |
 | `conflict`, `publish` | A publish could not be written (the vault kept changing, the remote was unreachable, no reader covers the user) | Show `last_publish.reason`. It is retried on the next tick |
 
-A notice goes away when its cause does. Never clear one by turning the safeguard off, by running `readers confirm` without the user having seen the list, or by editing files under the data root.
+A notice goes away when its cause does. Never clear one by turning the safeguard off, by running `readers confirm` without the user having seen the change, or by editing files under the data root.
 
 `auto run --json` runs a tick now, ignoring the 60 minutes between ticks. Use it after fixing what a notice was about, not as a way to publish something the user has not agreed to: it publishes only when `share` is on.
 

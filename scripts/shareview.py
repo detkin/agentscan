@@ -6,6 +6,8 @@ record `auto log` keeps of every automatic publish). Nothing here touches a vaul
 
 import json
 
+import access
+
 import jsonio
 import paths
 import share
@@ -66,11 +68,12 @@ def day_year(stamp):
     return "%s, %s" % (day(stamp), str(stamp)[:4])
 
 
-def scope_text(scope):
-    if scope == "all":
+def scope_text(scopes):
+    """What a reader reads, from the scopes they hold: `all`, or team names."""
+    scopes = scopes if isinstance(scopes, list) else [scopes]
+    if "all" in scopes:
         return "everyone in the vault"
-    teams = scope if isinstance(scope, list) else [scope]
-    return "team%s %s" % ("" if len(teams) == 1 else "s", ", ".join(str(t) for t in teams))
+    return "team%s %s" % ("" if len(scopes) == 1 else "s", ", ".join(str(t) for t in scopes))
 
 
 def names(values, limit=12):
@@ -247,7 +250,7 @@ def inventory_lines(inventory):
 
 
 def reader_lines(views):
-    return ["  %s <%s>, who reads %s" % (r["name"] or "?", r["email"], scope_text(r["scope"])) for r in views]
+    return ["  %s <%s>, who reads %s" % (r["name"] or "?", r["email"], scope_text(r["scopes"])) for r in views]
 
 
 def audience_lines(result):
@@ -256,17 +259,26 @@ def audience_lines(result):
     lines = ["Who can read it"]
     if not vault["configured"]:
         lines.append("  No vault is configured, so there are no readers yet.")
+    elif result.get("publish_problem"):
+        lines.append("  Nobody yet, and a publish will be refused: %s." % result["publish_problem"])
     elif who:
         lines += reader_lines(who)
+        lines += ["  A key file exists for `%s`, who is not in the readers list. Ask a vault owner who that is."
+                  % holder for holder in result.get("unlisted_holders") or []]
         lines.append("  Nobody else can open the files, including teammates with access to the vault.")
-    elif vault["type"] == "path":
+        lines.append("  The vault's owners can add a reader without asking you. A new reader can open everything "
+                     "you have published, and you are told here and at your next session.")
+    else:
         lines.append("  No reader covers you. In this folder vault the files are stored unencrypted: anyone who "
                      "can open the folder can read them.")
-    else:
-        lines.append("  No reader covers you, so a publish to this vault will be refused.")
-    if result["pin_matches"] is False:
-        lines.append("  The vault's readers list is not the one you confirmed. A publish will stop until you "
-                     "review it (agentscan.py readers list) and confirm.")
+    changes = result.get("reader_changes") or []
+    if changes:
+        lines.append("  Since you last looked:")
+        lines += ["    " + access.event_text(event) for event in changes]
+    if result.get("pin") in (access.BLOCKED, access.UNCONFIRMED):
+        lines.append("  The keys your files would be encrypted to are not the ones you confirmed. A publish will "
+                     "stop until you review them (agentscan.py readers list) and confirm:")
+        lines += ["    " + access.event_text(change) for change in result.get("pin_changes") or []]
     lines.append("  Everyone with access to the vault can also see, unencrypted: that you published, when, "
                  "which months, and the number and size of your files.")
     return lines

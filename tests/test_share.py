@@ -11,12 +11,14 @@ from tests.vault_support import EXAMPLES, needs_age
 
 import config
 import agecrypt
+import grants
 import jsonio
 import paths
 import schema
+import scopekeys
 import share
 import validate as gate
-from vault import layout
+from vault import layout, open_vault
 
 EMAIL = "ann.lee@example.com"
 PERSON = "ann-lee-example-com"
@@ -354,22 +356,62 @@ class ShareShowTest(ShareCase):
     @needs_age
     def test_show_lists_only_readers_whose_scope_covers_the_person(self):
         self.path_vault()
-        keys = [agecrypt.keygen(os.path.join(self.tmp, "k%d.key" % n)) for n in range(3)]
+        # The first key is this machine's own: whoever adds team readers has to read `all`.
+        keys = [agecrypt.keygen()] + [agecrypt.keygen(os.path.join(self.tmp, "k%d.key" % n)) for n in range(2)]
         for name, key, scope in (("Rae Diaz", keys[0], "all"), ("Tom Ito", keys[1], "platform,web"),
                                  ("Uma Roy", keys[2], "data")):
             self.run_json("readers", "add", "--name", name, "--email", name.split()[0].lower() + "@example.com",
                           "--key", key, "--scope", scope)
         share.build()
         doc = self.run_json("share", "show")
-        self.assertEqual(doc["readers"], [{"name": "Rae Diaz", "email": "rae@example.com", "scope": "all"},
-                                          {"name": "Tom Ito", "email": "tom@example.com",
-                                           "scope": ["platform", "web"]}])
-        self.assertFalse(doc["pin_matches"])
+        # Who can read this person: whoever holds a key their files are encrypted to. Tom also reads
+        # team web, which this person is not on, so only `platform` is named.
+        self.assertEqual(doc["readers"], [{"name": "Rae Diaz", "email": "rae@example.com", "scopes": ["all"]},
+                                          {"name": "Tom Ito", "email": "tom@example.com", "scopes": ["platform"]}])
+        self.assertEqual([s["scope"] for s in doc["scopes"]], ["all", "platform"])
+        self.assertTrue(doc["pin_matches"])                      # the person made these changes themselves
         code, out, _ = self.cli("share", "show")
         self.assertIn("Rae Diaz <rae@example.com>, who reads everyone in the vault", out)
-        self.assertIn("Tom Ito <tom@example.com>, who reads teams platform, web", out)
+        self.assertIn("Tom Ito <tom@example.com>, who reads team platform", out)
         self.assertNotIn("uma@example.com", out)
-        self.assertIn("not the one you confirmed", out)
+        self.assertIn("can add a reader without asking you", out)
+        self.assertNotIn("not the ones you confirmed", out)
+
+    @needs_age
+    def test_show_names_a_reader_added_since_the_person_last_looked_once(self):
+        self.path_vault()
+        rae = agecrypt.keygen()                                  # this machine's key: the adder holds `all`
+        self.run_json("readers", "add", "--name", "Rae Diaz", "--email", "rae@example.com", "--key", rae,
+                      "--scope", "all")
+        share.build()
+        self.assertEqual(self.run_json("share", "show")["reader_changes"], [])
+        # Someone else adds Sam. (The same data root runs the command; forget that it was "us".)
+        sam = agecrypt.keygen(os.path.join(self.tmp, "sam.key"))
+        grants.add(open_vault(config.load()), "Sam Roe", "sam@example.com", sam, "all")
+        code, out, _ = self.cli("share", "show")
+        self.assertIn("Since you last looked:", out)
+        self.assertIn("Sam Roe <sam@example.com> was added as a reader (all) and can open what you publish, "
+                      "including what is already in the vault", out)
+        doc = self.run_json("share", "show")
+        self.assertEqual(doc["reader_changes"], [])              # shown once
+        self.assertEqual([r["email"] for r in doc["readers"]], ["rae@example.com", "sam@example.com"])
+
+    @needs_age
+    def test_show_says_when_a_publish_would_wait_for_a_confirmation(self):
+        self.path_vault()
+        rae = agecrypt.keygen()
+        self.run_json("readers", "add", "--name", "Rae Diaz", "--email", "rae@example.com", "--key", rae,
+                      "--scope", "all")
+        self.run_json("vault", "policy", "--readers-changes", "confirm")
+        self.run_json("readers", "rotate", "--scope", "all")     # our own rotation is ours: no block
+        share.build()
+        self.assertEqual(self.run_json("share", "show")["pin"], "match")
+        grants.rotate(open_vault(config.load()), "all")          # someone else's
+        doc = self.run_json("share", "show")
+        self.assertEqual((doc["pin"], doc["pin_matches"], doc["readers_changes_policy"]), ("blocked", False, "confirm"))
+        code, out, _ = self.cli("share", "show")
+        self.assertIn("not the ones you confirmed", out)
+        self.assertIn("rotated from generation 2 to 3", out)
 
     def test_show_is_a_screen_a_person_can_read(self):
         self.path_vault()
@@ -566,17 +608,13 @@ class SharePublishPathTest(ShareCase):
         self.run_json("share", "publish", "--yes")                      # clear files, no readers yet
         self.run_json("readers", "add", "--name", "Rae Diaz", "--email", "rae@example.com", "--key", public,
                       "--scope", "all")
-        before = tree(self.vault_dir)
-        code, out, err = self.cli("share", "publish", "--yes", "--json")
-        self.assertEqual((code, out), (2, ""))
-        self.assertIn("rae@example.com", err.split("Current readers")[1])
-        self.assertEqual(tree(self.vault_dir), before)
-        self.run_json("readers", "confirm")
-
+        # The vault got its first key, so everything is published again, encrypted. The person added
+        # the reader themselves, so nothing asks them to confirm it.
         result = self.run_json("share", "publish", "--yes")
         self.assertTrue(result["reencrypted_all"])
         self.assertTrue(result["encrypted"])
-        self.assertEqual(result["readers"], [{"name": "Rae Diaz", "email": "rae@example.com", "scope": "all"}])
+        self.assertEqual(result["readers"], [{"name": "Rae Diaz", "email": "rae@example.com", "scopes": ["all"]}])
+        self.assertEqual(result["reader_changes"], [])
         self.assertEqual(result["files_written"], 7)
         names = self.person_files()
         self.assertEqual([n for n in names if not n.endswith(".age")], ["status.json"])
@@ -588,9 +626,12 @@ class SharePublishPathTest(ShareCase):
             plain = share.read_shared(layout.clear(name))
             self.assertNotEqual(vault_tree[name], plain)
             self.assertNotIn(b"CSV export", vault_tree[name])
-            self.assertEqual(agecrypt.decrypt(vault_tree[name], reader_key), plain)
+            vault = open_vault(config.load())
+            self.assertEqual(scopekeys.Keyring(vault, reader_key).decrypt(vault_tree[name]), plain)
             with self.assertRaises(agecrypt.CryptError):
-                agecrypt.decrypt(vault_tree[name], other_key)
+                scopekeys.Keyring(vault, other_key).decrypt(vault_tree[name])
+            with self.assertRaises(agecrypt.CryptError):          # encrypted to the scope key, not to Rae's own
+                agecrypt.decrypt(vault_tree[name], reader_key)
         self.assertFalse(self.run_json("share", "publish", "--yes")["committed"])
 
     def test_project_names_reach_the_vault_only_when_both_switches_are_on(self):

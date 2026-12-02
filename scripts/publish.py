@@ -6,18 +6,22 @@
 - `standing`: the person turned automatic sharing on (`auto enable --share on`) and has not turned it
   off. Accepted only while config `auto.enabled` and `auto.share` are both true.
 
-Either way the same checks run, in the same order, and none can be skipped: the readers list must
-be the pinned one, the privacy gate must find nothing, and somebody must be able to decrypt.
+Either way the same checks run, in the same order, and none can be skipped: the scope keys the
+files are encrypted to must be ones the person's tool accepts (see access.py: a rotation is accepted
+with a notice or waits for a confirmation, as the vault's policy says), the privacy gate must find
+nothing, and somebody must be able to decrypt. A reader being added changes no key, so it never
+stops a publish; the result names them in `reader_changes`.
 """
 
 import os
 import shutil
 
+import access
 import audit
 import config
 import jsonio
 import paths
-import readers
+import scopekeys
 import share
 import store
 import validate as gate
@@ -31,7 +35,7 @@ CONSENTS = (INTERACTIVE, STANDING)
 
 
 class ReadersChanged(Blocked):
-    """The vault's readers list is not the one the person confirmed."""
+    """The keys the person's files would be encrypted to are not ones their tool accepts without them."""
 
 
 class GateFindings(Blocked):
@@ -52,10 +56,6 @@ def rule_counts(findings):
     for finding in findings:
         counts[finding["rule"]] = counts.get(finding["rule"], 0) + 1
     return dict(sorted(counts.items()))
-
-
-def reader_view(reader):
-    return {"name": reader.get("name") or "", "email": reader.get("email") or "", "scope": reader.get("scope")}
 
 
 def check_consent(cfg, consent):
@@ -86,9 +86,8 @@ def _once(cfg, person, consent):
     vault.sync()
     if not vault.exists(layout.MANIFEST):
         raise UserError("the configured vault is not initialized; run: agentscan.py vault init")
-    doc = readers.load(vault)
     try:
-        readers.check_pin(doc, cfg)
+        found = access.check(vault, cfg)
     except Blocked as exc:
         raise ReadersChanged(str(exc))
 
@@ -103,17 +102,17 @@ def _once(cfg, person, consent):
     plain = share.publishable_files()
     if not plain:
         raise UserError("nothing has been built under local/shared/; run: agentscan.py share build")
-    covering = readers.readers_for(doc, config.teams(cfg))
-    if not covering and (vault.kind != "path" or doc.get("readers")):
-        raise UserError("no reader in the vault covers you, so there is nobody to encrypt to; a vault owner "
-                        "has to add a reader first (agentscan.py readers add)")
+    nobody = access.no_recipient_error(found, vault)
+    if nobody:
+        raise UserError(nobody)
+    covering = found["readers"] if found["encrypt_set"] else []
 
     state = share.read_state()
     if state["vault"] != vault.url or state["person"] != person:
-        state = dict(state, files={}, readers_fingerprint="", last_published="")
-    fingerprint = readers.fingerprint(doc)
+        state = dict(state, files={}, scopes_fingerprint="", last_published="")
+    fingerprint = scopekeys.fingerprint(found["encrypt_set"])
     first = not state["files"]
-    full = not first and state["readers_fingerprint"] != fingerprint
+    full = not first and state["scopes_fingerprint"] != fingerprint
     hashes = dict((rel, share.sha256(data)) for rel, data in plain.items())
 
     def in_vault(rel):
@@ -126,7 +125,7 @@ def _once(cfg, person, consent):
     result = {"person": person, "written": [], "removed": [], "files_written": 0, "files_removed": 0,
               "reencrypted_all": bool(full and to_write), "encrypted": bool(covering), "committed": False,
               "periods": periods, "last_published": state["last_published"], "consent": consent,
-              "readers": [reader_view(r) for r in covering]}
+              "readers": covering, "scopes": found["encrypt_set"], "reader_changes": found["events"]}
     if not to_write and not to_remove:
         return result
 
@@ -147,7 +146,7 @@ def _once(cfg, person, consent):
 
     share.write_status(person, now)
     jsonio.write_json(share.state_file(), {"version": share.STATE_VERSION, "vault": vault.url, "person": person,
-                                           "readers_fingerprint": fingerprint, "last_published": now,
+                                           "scopes_fingerprint": fingerprint, "last_published": now,
                                            "files": hashes})
     _snapshot(plain)
     result.update(files_written=len(to_write), files_removed=len(to_remove), committed=True, last_published=now)
@@ -155,7 +154,7 @@ def _once(cfg, person, consent):
 
 
 def publish(consent):
-    """Check the pin, run the gate, encrypt, write, commit, audit. Returns the result document.
+    """Check the scope keys, run the gate, encrypt, write, commit, audit. Returns the result document.
 
     Raises ReadersChanged or GateFindings (both `Blocked`: nothing was written), ConsentRefused when
     standing consent is claimed without config holding it, UserError for a handled failure and

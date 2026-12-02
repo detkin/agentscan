@@ -1,6 +1,6 @@
 # Mode: sync
 
-For readers. Pulls the vault, decrypts what this reader's key opens into a local cache, and says who has published. Every other reader mode (`report`, `compare`, `ask`, `trends`) reads that cache, so run this first. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
+For readers. Pulls the vault, unwraps the scope keys this reader holds, decrypts what they open into a local cache, and says who has published. Every other reader mode (`report`, `compare`, `ask`, `trends`) reads that cache, so run this first. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
 
 ## Run
 
@@ -10,7 +10,8 @@ python3 scripts/agentscan.py sync --json
 
 - The cache (`cache/reader/` under the data root) is rebuilt from scratch each time. A file that was removed from the vault, or that this key can no longer open, is gone from the cache after the next sync.
 - Exit code 1 with one line on stderr is a handled failure (no vault configured, the vault is unreachable, `age` is not installed). Show the line and stop.
-- If `reader_key` is false, the output carries a `note`: only unencrypted files were read. Offer the `readers` mode to generate a key, and explain that each person's records become readable only after the vault owner adds the key and that person publishes again.
+- If `reader_key` is false, the output carries a `note`: only unencrypted files were read. Offer the `readers` mode to generate a key, and explain that someone who already reads the vault then adds them with one command, after which everything already published is readable at once.
+- `scope_keys` lists the keys this reader holds (`all`, or teams, with the generation). Empty with a reader key means nobody has added this reader yet: `readers add` has to be run by someone who reads the scope.
 
 ## Present
 
@@ -25,7 +26,7 @@ Explain the states in plain words:
 | State | Means |
 | --- | --- |
 | `published` | This key opened everything the person has in the vault. |
-| `unreadable` | The person has published, but at least one of their files is not encrypted to this key. None of their records are in the cache. A person who is not a reader sees themselves this way too: what they published is encrypted to the readers, not to them, and their own copy is `local/shared/` on their machine. |
+| `unreadable` | The person has published, but at least one of their files is not encrypted to a key this reader holds. None of their records are in the cache. A person who is not a reader sees themselves this way too: what they published is encrypted to the readers, not to them, and their own copy is `local/shared/` on their machine. |
 | `missing` | The person is on the roster, is not a reader, and has nothing in the vault. |
 | `reader` | The person is on the roster and in the readers list, and has nothing in the vault. They are here to read. Counted under `readers`, never under `missing`. |
 
@@ -34,8 +35,10 @@ A reader who also publishes is `published` like anyone else.
 For an `unreadable` person, give the likely reasons and nothing more:
 
 - This reader's scope is a list of teams and the person is on none of them. That is the vault working as designed.
-- This reader was added, or their key changed, after the person last published. People re-encrypt their own history on their next publish, so it resolves itself then.
-- `readers list --json` shows this reader's scope if the user wants to check.
+- This reader is the first reader of a team that had no key before. Each person on the team becomes readable at their own next publish, which re-encrypts their history.
+- This reader has not been added yet, or was removed. `scope_keys` is empty then.
+- Something is wrong with the vault's keys. If a reader of `all` sees people as unreadable who published recently, run `doctor --json` and read `scope-keys`: a wrapped key that does not open, or a generation nobody holds, means the keys were changed by someone other than a reader. Tell the user to raise it with the vault's owner at once.
+- `readers list --json` shows this reader's scopes and who holds each key.
 
 ## Tone
 

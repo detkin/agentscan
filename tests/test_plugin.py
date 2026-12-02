@@ -144,12 +144,17 @@ class RouterTest(unittest.TestCase):
         self.assertIn("python3 scripts/agentscan.py auto notice", section)
         self.assertIn("at most one line", section)
         self.assertIn("a stopped publish waits for the user", section)
+        # A change of readers reaches a person who never turned automatic mode on, too.
+        self.assertIn("whether automatic mode is on or off", section)
+        self.assertLess(section.index("whether automatic mode is on or off"), section.index("auto notice"))
+        self.assertIn("the readers of your data changed", section)
 
     def test_the_auto_mode_is_routed_and_says_what_is_never_skipped(self):
         status = dict((mode, state) for mode, _rel, state in routing_rows())
         self.assertEqual(status.get("auto"), "ready")
         text = read(os.path.join(ROOT, "modes", "auto.md"))
-        for phrase in ("The privacy gate runs before every publish.", "A readers list that changed stops the publish",
+        for phrase in ("The privacy gate runs before every publish.", "A new reader does not stop anything, and is never silent.",
+                       "A replaced key follows the vault's policy.",
                        "Sensitive episodes never leave the machine.", "A stop is never silent.",
                        "uses their model quota or tokens", "auto disable", "share show", "auto log",
                        "--dry-run"):

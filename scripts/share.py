@@ -261,7 +261,7 @@ def _remove(rel):
 
 
 def read_state():
-    """What the last publish from this data root wrote: per-file plaintext hashes and the readers fingerprint."""
+    """What the last publish from this data root wrote: per-file plaintext hashes and the fingerprint of the scope keys."""
     try:
         state = jsonio.read_json(state_file())
     except (FileNotFoundError, ValueError):
@@ -269,7 +269,7 @@ def read_state():
     if not isinstance(state, dict) or not isinstance(state.get("files"), dict):
         state = {}
     return {"version": STATE_VERSION, "vault": state.get("vault") or "", "person": state.get("person") or "",
-            "readers_fingerprint": state.get("readers_fingerprint") or "",
+            "scopes_fingerprint": state.get("scopes_fingerprint") or "",
             "last_published": state.get("last_published") or "", "files": dict(state.get("files") or {})}
 
 

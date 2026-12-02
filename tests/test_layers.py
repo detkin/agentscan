@@ -29,8 +29,8 @@ LAYOUT_MODULE = "vault/layout.py"
 
 # What lives at the top of each layer (DATA_CONTRACT.md).
 LOCAL_TOP = ("config.json", "keys", "local", "cache")
-VAULT_TOP = (layout.MANIFEST, layout.READERS, layout.PEOPLE_DIR, layout.REPORTS_DIR, "memory", layout.TRENDS_DIR,
-             ".agentscan")
+VAULT_TOP = (layout.MANIFEST, layout.READERS, layout.KEYS_DIR, layout.PEOPLE_DIR, layout.REPORTS_DIR, "memory",
+             layout.TRENDS_DIR, ".agentscan")
 
 # Object levels a schema may leave open, as (schema name, path). docs/SPEC.md names each one.
 FREE_FORM = {("report", "$.sections"), ("report", "$.totals"), ("trend", "$.supporting_data"), ("audit", "$.data")}
@@ -172,7 +172,8 @@ class DataRootTest(TempHomeCase):
         built = [layout.status("p"), layout.coverage("p", "2026-11"), layout.episodes("p", "2026-11"),
                  layout.summary("p", "2026-11"), layout.inventory("p"), layout.report_json("r"), layout.report_md("r"),
                  layout.report_team_md("r"), layout.facts(), layout.trends("2026-11"), layout.audit("2026-11"),
-                 layout.MANIFEST, layout.READERS]
+                 layout.MANIFEST, layout.READERS, layout.SCOPES, layout.scope_key("all", 1, "p"),
+                 layout.scope_all_key("platform", 1), layout.scope_holders("all", 1)]
         self.assertEqual(sorted(set(rel.split("/")[0] for rel in built)), sorted(VAULT_TOP))
 
     def test_a_path_vault_inside_the_repository_is_refused(self):
@@ -193,7 +194,7 @@ class DataRootTest(TempHomeCase):
         self.assertTrue(paths.inside(vault.root, paths.cache()))
         self.assertTrue(paths.inside(vault.lock_path, paths.cache()))
         for path in (paths.reader_cache(), paths.reader_cache_building(), paths.reader_index_file(),
-                     paths.pinned_readers_file()):
+                     paths.seen_readers_file()):
             self.assertTrue(paths.inside(path, paths.cache()), path)
         self.assertTrue(paths.inside(paths.shared_dir(), paths.local()))
         self.assertTrue(paths.inside(paths.publish_state_file(), paths.local()))
@@ -320,8 +321,8 @@ class SchemaStrictnessTest(unittest.TestCase):
                 yield name, path, node
 
     def test_every_object_level_is_strict_typed_or_on_the_free_form_list(self):
-        self.assertEqual(schema.names(), ["audit", "coverage", "episode", "fact", "inventory", "manifest", "readers",
-                                          "report", "status", "summary", "trend"])
+        self.assertEqual(schema.names(), ["audit", "coverage", "episode", "fact", "holders", "inventory", "manifest",
+                                          "readers", "report", "scopes", "status", "summary", "trend"])
         free, typed, strict = set(), set(), 0
         for name, path, node in self.levels():
             extra = node.get("additionalProperties", True)

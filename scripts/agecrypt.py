@@ -8,11 +8,13 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 
 import paths
 from errors import UserError
 
 KEY_PATTERN = r"^age1[0-9a-z]{20,}$"
+SECRET_PREFIX = "AGE-SECRET-KEY-"
 
 
 class CryptError(UserError):
@@ -76,9 +78,62 @@ def encrypt(data, recipients):
     return _run(argv, data)
 
 
-def decrypt(data, identity_path=None):
-    """Decrypt age ciphertext with an identity file. Raises CryptError when the key does not open it."""
+def generate():
+    """A fresh age key pair as (public key, secret key), made in memory: nothing is written to disk.
+    Scope keys are made this way; the caller wraps the secret to readers and forgets it."""
+    text = _run([_binary("age-keygen")]).decode("ascii", "replace")
+    secret = next((line.strip() for line in text.splitlines() if line.startswith(SECRET_PREFIX)), "")
+    if not secret:
+        raise CryptError("age-keygen printed no key")
+    return public_of(secret), secret
+
+
+def public_of(secret):
+    """The public key of a secret key given as text."""
+    return _run([_binary("age-keygen"), "-y"], (secret.strip() + "\n").encode("ascii")).decode("ascii").strip()
+
+
+def _identities(texts, folder=None):
+    """A 0600 file under the data root's keys folder holding these identities. `age` only takes
+    identities from a file; the caller deletes it as soon as the one decryption is done."""
+    folder = folder or paths.keys_dir()
+    os.makedirs(folder, exist_ok=True)
+    try:
+        os.chmod(folder, 0o700)
+    except OSError:
+        pass
+    handle, path = tempfile.mkstemp(prefix=".identities-", dir=folder)    # mkstemp creates it 0600
+    with os.fdopen(handle, "w", encoding="ascii") as out:
+        out.write("".join(text.strip() + "\n" for text in texts if text and text.strip()))
+    return path
+
+
+def decrypt_with(data, secrets, folder=None):
+    """Decrypt age ciphertext with secret keys held in memory (unwrapped scope keys). `folder` is the
+    keys folder to use for the short-lived identities file (default: this data root's)."""
+    secrets = [s for s in secrets if s]
+    if not secrets:
+        raise CryptError("no key to decrypt with")
+    path = _identities(secrets, folder)
+    try:
+        return _run([_binary("age"), "-d", "-i", path], data)
+    finally:
+        os.remove(path)
+
+
+def decrypt(data, identity_path=None, extra=(), folder=None):
+    """Decrypt age ciphertext with an identity file. Raises CryptError when the key does not open it.
+
+    `extra` is a list of secret keys held in memory (unwrapped scope keys) to try as well; `folder`
+    as in decrypt_with."""
     identity_path = identity_path or paths.reader_key()
     if not os.path.isfile(identity_path):
         raise CryptError("no reader key at %s; run: agentscan.py readers keygen" % identity_path)
-    return _run([_binary("age"), "-d", "-i", identity_path], data)
+    extra = [s for s in extra if s]
+    if not extra:
+        return _run([_binary("age"), "-d", "-i", identity_path], data)
+    path = _identities(extra, folder)
+    try:
+        return _run([_binary("age"), "-d", "-i", identity_path, "-i", path], data)
+    finally:
+        os.remove(path)

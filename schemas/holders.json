@@ -1,0 +1,54 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "additionalProperties": false,
+ "properties": {
+  "generation": {
+   "minimum": 1,
+   "type": "integer"
+  },
+  "holders": {
+   "items": {
+    "additionalProperties": false,
+    "properties": {
+     "key": {
+      "pattern": "^age1[0-9a-z]{20,}$",
+      "type": "string"
+     },
+     "reader": {
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "reader"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  },
+  "mac": {
+   "pattern": "^[0-9a-f]{64}$",
+   "type": "string"
+  },
+  "schema_version": {
+   "enum": [
+    1
+   ],
+   "type": "integer"
+  },
+  "scope": {
+   "minLength": 1,
+   "type": "string"
+  }
+ },
+ "required": [
+  "generation",
+  "holders",
+  "mac",
+  "schema_version",
+  "scope"
+ ],
+ "title": "Holders",
+ "type": "object"
+}

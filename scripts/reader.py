@@ -16,6 +16,7 @@ import jsonio
 import paths
 import readers
 import schema
+import scopekeys
 from errors import UserError
 from vault import layout, open_vault
 
@@ -67,13 +68,14 @@ def _person_files(vault, person):
 
 
 def _open(vault, rel, key):
-    """Plaintext of a vault file. Raises agecrypt.CryptError when it is encrypted and the key does not open it."""
+    """Plaintext of a vault file. `key` is the reader's scopekeys.Keyring, or None without a reader key.
+    Raises agecrypt.CryptError when the file is encrypted and no key the reader holds opens it."""
     data = vault.read(rel)
     if not rel.endswith(layout.AGE):
         return data
     if not key:
         raise agecrypt.CryptError("no reader key")
-    return agecrypt.decrypt(data, key)
+    return key.decrypt(data)
 
 
 def _put(root, rel, data):
@@ -211,11 +213,13 @@ def sync():
     vault = open_vault(cfg)
     vault.sync()
     manifest = load_manifest(vault)
-    key = paths.reader_key() if os.path.isfile(paths.reader_key()) else None
-    if key and not shutil.which("age"):
+    has_key = os.path.isfile(paths.reader_key())
+    if has_key and not shutil.which("age"):
         raise UserError("the `age` binary is not installed; see https://github.com/FiloSottile/age")
     roster = roster_by_person(manifest)
     readers_doc = readers.load(vault)
+    # Unwrap the scope keys this reader holds once; every file is then tried against all of them.
+    key = scopekeys.Keyring(vault, readers_doc=readers_doc) if has_key else None
     reader_slugs = set(paths.person_slug(r.get("email")) for r in readers_doc.get("readers") or [])
     reader_slugs.discard("")
     persons = set(roster)
@@ -237,7 +241,7 @@ def sync():
         index = {"schema_version": 1, "synced_at": jsonio.now_iso(),
                  "vault": {"type": vault.kind, "url": (cfg.get("vault") or {}).get("url")},
                  "org": manifest.get("org"), "reader_key": bool(key),
-                 "readers_fingerprint": readers.fingerprint(readers_doc),
+                 "scope_keys": key.held() if key else [],
                  "counts": counts, "people": people, "shared": shared}
         if not key:
             index["note"] = NEEDS_KEY

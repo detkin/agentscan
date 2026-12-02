@@ -18,7 +18,8 @@ Checks that this machine is set up correctly. Changes nothing except creating th
 | `identity` | Not set. Offer the `setup` mode. |
 | `reader-key` | The key file is readable by other users. Tell the user to restrict it to themselves (`chmod 600`). Never open or print the file. |
 | `vault` | `warn`: none configured, offer `setup`. `fail`: unreachable or not initialized, or a folder vault that sits inside this repository (refused). Show the message; common causes are no network, no access to the repository, or a moved folder. |
-| `readers-pin` | The vault's readers list is not the one the user confirmed. Offer the `readers` mode, section "Review a changed list". Do not confirm it from here. |
+| `readers-pin` | `fail`: the keys the user's files are encrypted to changed and the user has to confirm. Offer the `readers` mode, section "Review a change that needs a confirmation". Do not confirm it from here. `warn`: they changed and the vault's policy lets the change through at the next publish; read the detail to the user, it names who made the change. |
+| `scope-keys` | `fail`: a scope's current key has no holder, the user's own wrapped key does not open, or a holder list does not verify. Someone other than a reader changed `keys/` in the vault. Show the detail in full and tell the user to raise it with the vault's owner before anyone publishes more. A vault in the earlier format fails here too: a reader runs `readers migrate`. `warn`: a key file with no readers entry, or a readers entry with no key; show it. The lines after the checks list every key generation ever made and who made it. |
 | `layers` | The data root and the vault overlap, or this repository sits inside the data root. Show the detail. The fix is to move the vault or set `AGENTSCAN_HOME` elsewhere; ask the user before moving anything. |
 
 ## Rules

@@ -55,7 +55,7 @@ python3 scripts/agentscan.py memory add --subject-type team --subject S --fact "
   - Write the fact as one plain sentence. No prompt text, no secrets, nothing sensitive about a person (health, money, job search, performance judgments). If unsure, do not store it.
   - `--source` says where it came from: `chat`, or `report ID`.
 - When the user asks to forget something, find it with `memory list --json` and run `memory forget ID --json`. Confirm which fact it was. Forgetting marks the fact as deleted; earlier versions of the encrypted file remain in the repository history, readable only by readers. Say so if the user asks whether it is gone for good.
-- Facts are encrypted to readers with scope `all` and to the reader who wrote them. A reader with a team scope cannot open facts written by others; the command says so. Exit 2 means the readers list changed since the user confirmed it: go to `modes/readers.md`.
+- Facts are encrypted to the vault's `all` key (and to the reader who wrote them, when that reader does not hold `all`). A reader with a team scope cannot open facts written by others; the command says so. Exit 2 means a key changed and the user has to confirm it: go to `modes/readers.md`.
 
 ## Do not
 

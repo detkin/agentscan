@@ -54,9 +54,16 @@ EXAMPLES = {
                              "teams": ["platform"]}],
                  "policy": {"share_projects": False}},
     "readers": {"schema_version": 1,
-                "readers": [{"name": "Rae", "email": "rae@example.com", "key": "age1" + "q" * 58, "scope": "all"},
+                "readers": [{"name": "Rae", "email": "rae@example.com", "key": "age1" + "q" * 58, "scopes": ["all"]},
                             {"name": "Tom", "email": "tom@example.com", "key": "age1" + "p" * 58,
-                             "scope": ["platform"]}]},
+                             "scopes": ["platform"]}]},
+    "scopes": {"schema_version": 1,
+               "scopes": [{"scope": "all", "generation": 1, "public_key": "age1" + "s" * 58, "created": TS,
+                           "created_by": "rae@example.com", "retired": TS},
+                          {"scope": "all", "generation": 2, "public_key": "age1" + "t" * 58, "created": TS,
+                           "created_by": "rae@example.com"}]},
+    "holders": {"schema_version": 1, "scope": "all", "generation": 2, "mac": "0" * 64,
+                "holders": [{"reader": "rae-example-com", "key": "age1" + "q" * 58}]},
     "report": {"schema_version": 1, "id": "2026-11-monthly", "title": "November", "focus": "",
                "period_start": "2026-11-01T00:00:00Z", "period_end": "2026-11-30T23:59:59Z", "generated_at": TS,
                "generated_by": "rae-example-com", "people": [PERSON],
@@ -94,6 +101,13 @@ def make_identity(email, name, teams=()):
     cfg["identity"] = {"email": email, "name": name, "role": "engineer", "teams": list(teams)}
     config.save(cfg)
     return cfg
+
+
+def grant(vault, name, email, key, scope):
+    """Add a reader the way `readers add` does, without the commit: returns the vault paths written.
+    The acting data root's reader key must hold any scope that already has a key."""
+    import grants  # noqa: PLC0415
+    return grants.add(vault, name, email, key, scope)["changed"]
 
 
 def bare_repo(parent, name="remote.git"):

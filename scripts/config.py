@@ -12,7 +12,11 @@ DEFAULT = {
     "version": 1,
     "identity": {"email": "", "name": "", "role": "", "teams": []},
     "vault": {},
-    "pinned_readers": "",
+    # The scope keys this person agreed to encrypt to: [{scope, generation, public_key}]. None until
+    # they join a vault or confirm; see scripts/access.py. `readers_changes` is the vault policy they
+    # last agreed to ("notify" or "confirm").
+    "pinned_scopes": None,
+    "readers_changes": "",
     "share": {"projects": False},
     # Automatic mode (see scripts/auto.py). Off until the person turns it on with `auto enable`.
     # `share` is the standing consent to publish without a per-publish yes.

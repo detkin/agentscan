@@ -2,11 +2,12 @@
 
 import json
 
+import access
 import config
 import jsonio
+import notices
 import output
 import publish as publish_mod
-import readers
 import share
 import shareview
 from errors import UserError
@@ -57,20 +58,28 @@ def show(args):
         raise UserError("a file under local/shared/ is not valid JSON (%s); run: agentscan.py share build" % exc)
 
     vault_view = {"configured": False, "type": "", "encrypted": False}
-    who, pin_matches = [], None
+    who, pin_matches, pin, reader_changes, pin_changes, scopes, unlisted = [], None, "", [], [], [], []
+    policy, problem = "", ""
     if (cfg.get("vault") or {}).get("type"):
         vault = open_vault(cfg)
         vault.sync()
-        doc = readers.load(vault)
-        who = [publish_mod.reader_view(r) for r in readers.readers_for(doc, config.teams(cfg))]
-        pin_matches = readers.pin_matches(doc, cfg)
-        vault_view = {"configured": True, "type": vault.kind, "encrypted": bool(who)}
+        # This is the person looking: record what changed, then show it and take it off the list.
+        found = access.review(vault, cfg, record=True)
+        who, scopes, unlisted = found["readers"], found["encrypt_set"], found["unlisted_holders"]
+        pin, pin_changes = found["state"], found["changes"]
+        pin_matches = pin in (access.MATCH, access.ACCEPTED)
+        reader_changes = access.pending()
+        notices.clear(notices.READERS_CHANGED)
+        vault_view = {"configured": True, "type": vault.kind, "encrypted": bool(scopes)}
+        policy, problem = found["policy"], access.no_recipient_error(found, vault)
 
     projects = shareview.projects_view(cfg)
     result = {"person": person, "period": period or "", "episodes": episodes, "coverage": coverage,
               "summaries": summaries, "inventory": inventory, "sensitive_held_back": share.held_back(period),
               "projects_shared": projects["shared"], "projects": projects, "readers": who,
-              "pin_matches": pin_matches, "vault": vault_view,
+              "pin_matches": pin_matches, "pin": pin, "pin_changes": pin_changes, "scopes": scopes,
+              "reader_changes": reader_changes, "unlisted_holders": unlisted, "vault": vault_view,
+              "readers_changes_policy": policy, "publish_problem": problem,
               "totals": shareview.totals(episodes, summaries),
               "automatic_sharing": bool(config.auto(cfg)["enabled"] and config.auto(cfg)["share"]),
               "files": [rel for rel in files if not period or period in rel or "/" not in rel]}
@@ -107,12 +116,16 @@ def publish(args):
         lines += ["  wrote %s" % rel for rel in result["written"]]
         lines += ["  removed %s" % rel for rel in result["removed"]]
         if result["reencrypted_all"]:
-            lines.append("The readers list changed since your last publish, so every file was re-encrypted.")
+            lines.append("The keys your files are encrypted to changed since your last publish, so every file "
+                         "was re-encrypted.")
     if result["readers"]:
         lines.append("Readers who can open your files:")
         lines += shareview.reader_lines(result["readers"])
     else:
         lines.append("No readers: the files are stored unencrypted in this folder vault.")
+    if result["reader_changes"]:
+        lines.append("Since you last looked:")
+        lines += ["  " + access.event_text(event) for event in result["reader_changes"]]
     output.emit(args, result, lines)
     return 0
 

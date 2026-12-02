@@ -75,7 +75,7 @@ python3 scripts/agentscan.py trends add --title "Test runs per person rose" \
 - A trend that no longer holds, or that the user says was noise: `trends set-status ID dismissed --json`. Dismiss only on the user's say-so; show the trend and the current numbers first.
 - `trends list --status detected --min-confidence 0.5 --json` is the short list worth raising.
 
-Trends are encrypted to readers with scope `all` and the reader who wrote them. Exit 2 means the readers list changed since the user confirmed it: go to `modes/readers.md`.
+Trends are encrypted to the vault's `all` key (and to the reader who wrote them, when that reader does not hold `all`). Exit 2 means a key changed and the user has to confirm it: go to `modes/readers.md`.
 
 ## Do not
 

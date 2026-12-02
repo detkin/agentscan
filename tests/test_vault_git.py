@@ -3,9 +3,10 @@ import os
 import unittest
 
 from tests.helpers import TempHomeCase
-from tests.vault_support import (EXAMPLES, as_home, bare_repo, make_identity, needs_age, needs_git, remote_files,
+from tests.vault_support import (EXAMPLES, as_home, bare_repo, grant, make_identity, needs_age, needs_git, remote_files,
                                  remote_git)
 
+import access
 import agentscan
 import audit
 import config
@@ -178,15 +179,15 @@ class GitVaultTest(GitVaultCase):
         self.init_vault(vault_a)
         cfg_b, vault_b = self.user(self.home_b, "bo.kim@example.com", "Bo Kim")
         key = "age1" + "q" * 58
-        readers.save(vault_a, readers.add(readers.empty(), "Rae", "rae@example.com", key, "all"))
+        readers.save(vault_a, readers.upsert(readers.empty(), "Rae", "rae@example.com", key, ["all"]))
         vault_a.commit("add rae", [layout.READERS])
-        readers.save(vault_b, readers.add(readers.empty(), "Tom", "tom@example.com", key, "all"))
+        readers.save(vault_b, readers.upsert(readers.empty(), "Tom", "tom@example.com", key, ["all"]))
         with self.assertRaises(Conflict):
             vault_b.commit("add tom", [layout.READERS])
         self.assertTrue(issubclass(Conflict, agentscan.UserError))
         self.assertEqual([r["email"] for r in readers.load(vault_b)["readers"]], ["rae@example.com"])
         vault_b.sync()
-        readers.save(vault_b, readers.add(readers.load(vault_b), "Tom", "tom@example.com", key, "all"))
+        readers.save(vault_b, readers.upsert(readers.load(vault_b), "Tom", "tom@example.com", key, ["all"]))
         vault_b.commit("add tom", [layout.READERS])
         self.assertEqual(len(json.loads(remote_git(self.remote, "show", "main:readers.json"))["readers"]), 2)
 
@@ -215,9 +216,8 @@ class GitVaultRecordsTest(GitVaultCase):
             cfg_r, vault_r = self.user(home_r, "rae@example.com", "Rae Diaz", ())
             reader_key = agecrypt.keygen()
             self.init_vault(vault_r)
-            doc = readers.add(readers.load(vault_r), "Rae Diaz", "rae@example.com", reader_key, "all")
-            vault_r.commit("add reader", [readers.save(vault_r, doc)])
-            readers.pin(doc, cfg_r)
+            vault_r.commit("add reader", grant(vault_r, "Rae Diaz", "rae@example.com", reader_key, "all"))
+            access.pin(vault_r, cfg_r)
             config.save(cfg_r)
 
         def line(kind):
@@ -232,7 +232,7 @@ class GitVaultRecordsTest(GitVaultCase):
                         layout.REL_INVENTORY: ("inventory", document("inventory"))}
         with as_home(self.home_a):
             cfg_a, vault_a = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
-            readers.pin(readers.load(vault_a), cfg_a)
+            access.pin(vault_a, cfg_a)
             config.save(cfg_a)
             written = [store.write_person_file(vault_a, cfg_a, rel, body)
                        for rel, (_, body) in sorted(person_files.items())]
@@ -280,7 +280,8 @@ class GitVaultRecordsTest(GitVaultCase):
             self.assertEqual(store.read_decrypted(vault_f, layout.report_md("2026-11-monthly"), identity),
                              b"# November\n")
             for kind, rel in (("status", layout.status("ann-lee-example-com")), ("manifest", layout.MANIFEST),
-                              ("readers", layout.READERS)):
+                              ("readers", layout.READERS), ("scopes", layout.SCOPES),
+                              ("holders", layout.scope_holders("all", 1))):
                 schema.check(json.loads(vault_f.read(rel).decode("utf-8")), kind)
                 checked.add(kind)
             for event in audit.read(vault_f, layout.month_of(jsonio.now_iso())):

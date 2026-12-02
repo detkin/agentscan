@@ -8,7 +8,8 @@ import reader
 def sync(args):
     index = reader.sync()
     result = {"synced_at": index["synced_at"], "vault": index["vault"], "org": index["org"],
-              "reader_key": index["reader_key"], "counts": index["counts"],
+              "reader_key": index["reader_key"], "scope_keys": index.get("scope_keys") or [],
+              "counts": index["counts"],
               "people": [dict((k, p[k]) for k in ("person", "name", "email", "role", "teams", "state", "periods",
                                                   "last_published")) for p in index["people"]],
               "shared": index["shared"], "cache": paths.reader_cache()}
@@ -23,6 +24,10 @@ def sync(args):
     shared = index["shared"]
     lines.append("Reports %d, trend files %d, facts %s" % (len(shared["reports"]), len(shared["trends"]),
                                                             shared["facts"]))
+    if index["reader_key"]:
+        held = ", ".join("%s (generation %d)" % (k["scope"], k["generation"]) for k in result["scope_keys"])
+        lines.append("Your reader key holds: %s" % (held or "no scope key; a reader of the scope has to add you "
+                                                            "(agentscan.py readers add)"))
     if index.get("note"):
         lines.append(index["note"])
     output.emit(args, result, lines)

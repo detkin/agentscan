@@ -1,13 +1,16 @@
-"""readers.json: who can decrypt what. Load, edit, fingerprint, pick recipients, check the pin."""
+"""readers.json: the directory of readers. Who they are, their personal public key, the scopes they are meant to hold.
 
-import hashlib
+The file names people; it does not grant anything. What lets a reader decrypt is a wrapped copy of a
+scope's private key under `keys/` (see scopekeys.py), and only someone who already holds that key can
+make one. An entry written here by hand, without such a copy, opens nothing.
+"""
+
 import json
 
 import agecrypt
 import jsonio
-import paths
 import schema
-from errors import Blocked, UserError
+from errors import UserError
 from vault import layout
 
 ALL = "all"
@@ -17,18 +20,38 @@ def empty():
     return {"schema_version": 1, "readers": []}
 
 
-def load(vault):
-    """The readers document from the vault; an empty list when the file is absent."""
+def _from_legacy(doc):
+    """The earlier format had `scope`: "all" or a list of teams. Returns (document, was_legacy)."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("readers"), list):
+        return doc, False
+    legacy, entries = False, []
+    for entry in doc["readers"]:
+        if isinstance(entry, dict) and "scope" in entry and "scopes" not in entry:
+            legacy = True
+            entry = dict(entry)
+            scope = entry.pop("scope")
+            entry["scopes"] = [ALL] if scope == ALL else sorted(scope) if isinstance(scope, list) else []
+        entries.append(entry)
+    return dict(doc, readers=entries), legacy
+
+
+def load_with_format(vault):
+    """(readers document, True when the file in the vault is in the earlier `scope` format)."""
     try:
         raw = vault.read(layout.READERS)
     except FileNotFoundError:
-        return empty()
+        return empty(), False
     try:
-        doc = json.loads(raw.decode("utf-8"))
+        doc, legacy = _from_legacy(json.loads(raw.decode("utf-8")))
         schema.check(doc, "readers")
     except ValueError as exc:
         raise UserError("the vault's readers.json is not valid: %s" % exc)
-    return doc
+    return doc, legacy
+
+
+def load(vault):
+    """The readers document from the vault; an empty list when the file is absent."""
+    return load_with_format(vault)[0]
 
 
 def save(vault, doc):
@@ -38,31 +61,39 @@ def save(vault, doc):
     return layout.READERS
 
 
-def parse_scope(text):
-    """`all` -> "all"; `platform,web` -> ["platform", "web"] (sorted, unique)."""
+def parse_scopes(text):
+    """`all` -> ["all"]; `platform,web` -> ["platform", "web"] (sorted, unique). `all` beside teams is `all`."""
     if isinstance(text, list):
-        teams = [t.strip() for t in text if t and t.strip()]
+        names = [t.strip() for t in text if t and t.strip()]
     else:
-        text = (text or "").strip()
-        if text.lower() == ALL:
-            return ALL
-        teams = [t.strip() for t in text.split(",") if t.strip()]
-    if not teams:
+        names = [t.strip() for t in (text or "").split(",") if t.strip()]
+    if not names:
         raise UserError("scope must be `all` or a comma-separated list of teams")
-    if ALL in [t.lower() for t in teams]:
-        return ALL
-    return sorted(set(teams))
+    if ALL in [n.lower() for n in names]:
+        return [ALL]
+    return sorted(set(names))
 
 
-def add(doc, name, email, key, scope):
-    """Return a new document with this reader added (replacing any reader with the same email)."""
+def find(doc, email):
+    email = (email or "").strip().lower()
+    for reader in doc.get("readers", []):
+        if reader.get("email", "").lower() == email:
+            return reader
+    return None
+
+
+def upsert(doc, name, email, key, scopes):
+    """Return a new document with this reader's entry set (replacing the entry with the same email)."""
     email = (email or "").strip().lower()
     key = (key or "").strip()
     if not email:
         raise UserError("a reader needs an email")
     if not agecrypt.is_public_key(key):
         raise UserError("not an age public key (expected age1...): %s" % key)
-    entry = {"name": (name or "").strip(), "email": email, "key": key, "scope": parse_scope(scope)}
+    scopes = sorted(set(scopes))
+    if not scopes:
+        raise UserError("scope must be `all` or a comma-separated list of teams")
+    entry = {"name": (name or "").strip(), "email": email, "key": key, "scopes": scopes}
     kept = [r for r in doc.get("readers", []) if r.get("email", "").lower() != email]
     return {"schema_version": 1, "readers": sorted(kept + [entry], key=lambda r: r["email"])}
 
@@ -76,80 +107,10 @@ def remove(doc, email):
     return {"schema_version": 1, "readers": kept}
 
 
-def fingerprint(doc):
-    """sha256 of the canonical JSON of the readers document."""
-    return hashlib.sha256(jsonio.canonical_json(doc).encode("utf-8")).hexdigest()
-
-
-def covers(reader, teams):
-    """True when this reader's scope is `all` or names one of the teams."""
-    scope = reader.get("scope")
-    return scope == ALL or (isinstance(scope, list) and bool(set(scope) & set(teams or [])))
-
-
-def readers_for(doc, teams):
-    """The reader entries who can open the files of a person on these teams."""
-    return [r for r in doc.get("readers", []) if covers(r, teams)]
-
-
-def recipients_for(doc, teams):
-    """The age public keys for a person's files: scope `all` or a scope that includes one of their teams."""
-    return sorted(set(r["key"] for r in readers_for(doc, teams)))
-
-
-def recipients_all(doc):
-    """The age public keys of every reader with scope `all` (used for reports, facts and trends)."""
-    return sorted(set(r["key"] for r in doc.get("readers", []) if r.get("scope") == ALL))
+def person(reader):
+    """`Name <email>` for a reader entry or view."""
+    return "%s <%s>" % (reader.get("name") or "?", reader.get("email") or "?")
 
 
 def describe(reader):
-    scope = reader.get("scope")
-    return "%s <%s> scope=%s key=%s" % (reader.get("name") or "?", reader.get("email"),
-                                         scope if scope == ALL else ",".join(scope), reader.get("key"))
-
-
-def _snapshot_file():
-    return paths.pinned_readers_file()
-
-
-def pinned_snapshot(config):
-    """The readers document the user last confirmed, or None when it is not known."""
-    try:
-        snap = jsonio.read_json(_snapshot_file())
-    except (FileNotFoundError, ValueError):
-        return None
-    if isinstance(snap, dict) and fingerprint(snap) == config.get("pinned_readers"):
-        return snap
-    return None
-
-
-def pin_matches(doc, config):
-    """True when the user has confirmed exactly this readers list. Nothing pinned and no readers is fine."""
-    pinned = config.get("pinned_readers") or ""
-    if not pinned and not doc.get("readers"):
-        return True
-    return pinned == fingerprint(doc)
-
-
-def check_pin(doc, config):
-    """Raise Blocked, listing the confirmed and the current readers, when the list is not the pinned one."""
-    if pin_matches(doc, config):
-        return
-    old = pinned_snapshot(config)
-    lines = ["the vault's readers list is not the one you confirmed."]
-    lines.append("Confirmed readers (pin %s):" % ((config.get("pinned_readers") or "none")[:12]))
-    if old is None:
-        lines.append("  (none confirmed)" if not config.get("pinned_readers") else "  (list not recorded on this machine)")
-    else:
-        lines += ["  " + describe(r) for r in old.get("readers", [])] or ["  (no readers)"]
-    lines.append("Current readers (fingerprint %s):" % fingerprint(doc)[:12])
-    lines += ["  " + describe(r) for r in doc.get("readers", [])] or ["  (no readers)"]
-    lines.append("Review the change, then run: agentscan.py readers confirm")
-    raise Blocked("\n".join(lines))
-
-
-def pin(doc, config):
-    """Record this readers list as confirmed. Changes `config` in place; the caller saves it."""
-    config["pinned_readers"] = fingerprint(doc)
-    jsonio.write_json(_snapshot_file(), doc)
-    return config["pinned_readers"]
+    return "%s scopes=%s key=%s" % (person(reader), ",".join(reader.get("scopes") or []), reader.get("key"))

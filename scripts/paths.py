@@ -43,6 +43,12 @@ def reader_key():
     return _p("keys", "reader.key")
 
 
+def keys_dir():
+    """Where the reader key lives, and where unwrapped scope keys are handed to `age` for the length
+    of one decryption (a 0600 file that is deleted straight after)."""
+    return _p("keys")
+
+
 def local(*parts):
     return _p("local", *parts)
 
@@ -110,7 +116,7 @@ def shared_dir(*parts):
 
 
 def publish_state_file():
-    """What the last publish from this data root wrote (plaintext hashes, readers fingerprint)."""
+    """What the last publish from this data root wrote (plaintext hashes, scope-key fingerprint)."""
     return local("publish-state.json")
 
 
@@ -153,9 +159,9 @@ def cache(*parts):
     return _p("cache", *parts)
 
 
-def pinned_readers_file():
-    """The readers document the user last confirmed, kept so a change can be shown as a difference."""
-    return cache("pinned-readers.json")
+def seen_readers_file():
+    """Who could read this person's files when they were last told, kept to name additions and removals."""
+    return cache("seen-readers.json")
 
 
 def reader_cache(*parts):

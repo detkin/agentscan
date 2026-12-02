@@ -3,8 +3,10 @@
 import json
 import os
 
+import access
 import audit
 import config
+import grants
 import jsonio
 import output
 import paths
@@ -16,19 +18,32 @@ from vault import TYPES, layout, open_vault
 from vault.base import Conflict
 
 CODEOWNERS_TEXT = """\
-# agentscan: readers.json lists who can decrypt what people publish here.
-# A change to it should be reviewed by the vault's owners before it lands.
+# agentscan: readers.json lists the readers and keys/ holds the scope keys people encrypt to.
+# Only readers ever write to those two places. Everyone else writes their own people/ folder
+# and their roster entry in agentscan.json.
 #
-# To enforce that on GitHub:
-#   1. Replace the owner on the template line below with a GitHub username or team
-#      (an email address is not accepted here) and remove the leading "# ".
-#   2. Add a rule for the default branch that restricts changes to /readers.json and
-#      /.github/CODEOWNERS to those owners. Everyone else still needs to push their own
-#      people/ folder directly, so do not require pull requests for the whole branch.
+# Whoever can push a change to keys/scopes.json decides who can read what is published from
+# then on (see DATA_CONTRACT.md, "Who can read"). Restrict those paths to the vault's owners.
+#
+# On GitHub, with a push ruleset (repository Settings, Rules, Rulesets, new push ruleset):
+#   restrict file paths  readers.json  keys/**  .github/CODEOWNERS
+#   and add the owners to the bypass list.
+# Do not require pull requests for the whole branch: everyone pushes their own people/ folder.
+#
+# Where push rulesets are not available, CODEOWNERS with a branch rule that requires a
+# code-owner review covers pull requests only. Replace the owner below with a GitHub username
+# or team (an email address is not accepted here) and remove the leading "# ".
 #
 # /readers.json @your-org/agentscan-owners
+# /keys/ @your-org/agentscan-owners
 # /.github/CODEOWNERS @your-org/agentscan-owners
 """
+
+PROTECT_LINES = [
+    "Protect readers.json and keys/ in the vault repository: only readers write there, and whoever can push a "
+    "change to keys/scopes.json decides who can read what is published from then on. On GitHub use a push "
+    "ruleset that restricts those paths to the vault's owners; .github/CODEOWNERS in the vault has the steps.",
+]
 
 
 def _settings(args):
@@ -94,6 +109,11 @@ def _reader_lines(doc):
     return ["  " + readers.describe(r) for r in doc.get("readers", [])] or ["  (no readers yet)"]
 
 
+def _readers_changes(manifest):
+    """The vault's policy for key changes; a manifest that does not say means notify."""
+    return manifest["policy"].get("readers_changes") or access.NOTIFY
+
+
 def init(args):
     cfg = config.load()
     entry = _roster_entry(cfg)
@@ -139,20 +159,31 @@ def init(args):
     doc = readers.load(vault)
     cfg["vault"] = settings
     if doc.get("readers"):
-        cfg["pinned_readers"] = ""
+        cfg["pinned_scopes"] = None
     else:
-        readers.pin(doc, cfg)
+        access.pin(vault, cfg)
     config.save(cfg)
+    view = access.overview(vault, doc)
     result = {"created": state["created"], "vault": dict(settings, root=vault.root), "org": state["manifest"]["org"],
-              "written": state["changed"], "readers": _readers_view(doc),
-              "readers_fingerprint": readers.fingerprint(doc), "pin_matches": readers.pin_matches(doc, cfg)}
+              "written": state["changed"], "readers": _readers_view(doc), "scopes": view["scopes"],
+              "readers_changes": _readers_changes(state["manifest"]), "legacy_readers": grants.is_legacy(vault),
+              "pin_matches": access.pin_matches(vault, cfg)}
     lines = ["%s vault for %s at %s" % ("Created" if state["created"] else "Already initialized:",
                                          result["org"], settings["url"])]
-    if doc.get("readers"):
+    if result["legacy_readers"]:
+        lines += ["This vault lists readers in the earlier format and has no scope keys. A reader runs: "
+                  "agentscan.py readers migrate"]
+        lines += _reader_lines(doc)
+    elif doc.get("readers"):
         lines += ["This vault already has readers. Review them, then run: agentscan.py readers confirm"]
         lines += _reader_lines(doc)
     else:
-        lines.append("No readers yet. Add one with: agentscan.py readers add --name N --email E --key age1... --scope all")
+        lines += ["No readers yet. The first one creates the vault's `all` key: agentscan.py readers add --name N "
+                  "--email E --key age1... --scope all",
+                  "If that first reader is not you, only they can add further readers: a key can only be passed "
+                  "on by someone who holds it."]
+    if vault.kind == "git":
+        lines += PROTECT_LINES
     output.emit(args, result, lines)
     return 0
 
@@ -179,19 +210,25 @@ def join(args):
     _twice(vault, step)
     doc = readers.load(vault)
     cfg["vault"] = settings
-    readers.pin(doc, cfg)
+    aud = access.pin(vault, cfg)
     config.save(cfg)
-    covering = readers.readers_for(doc, config.teams(cfg))
     result = {"vault": dict(settings, root=vault.root), "org": state["manifest"]["org"],
               "written": state["changed"], "readers": _readers_view(doc),
-              "readers_who_can_read_you": [r["email"] for r in covering],
-              "readers_fingerprint": readers.fingerprint(doc), "pinned_readers": cfg["pinned_readers"],
+              "readers_who_can_read_you": [r["email"] for r in aud["readers"]],
+              "pinned_scopes": cfg["pinned_scopes"], "readers_changes": _readers_changes(state["manifest"]),
               "pin_matches": True}
     lines = ["Joined the %s vault at %s" % (result["org"], settings["url"]),
-             "Pinned the current readers list (%s). All readers:" % cfg["pinned_readers"][:12]]
+             "Your files will be encrypted to: %s" % (", ".join(
+                 "scope `%s` (generation %d)" % (e["scope"], e["generation"]) for e in aud["encrypt_set"])
+                 or "(no key yet)"),
+             "All readers:"]
     lines += _reader_lines(doc)
     lines.append("Readers who can open what you publish: %s"
                  % (", ".join(result["readers_who_can_read_you"]) or "(none)"))
+    lines.append("A reader added later can open what you publish without asking you; you are told. When a key "
+                 "is rotated you are %s (vault policy readers_changes: %s)."
+                 % ("asked to confirm before your next publish" if result["readers_changes"] == access.CONFIRM
+                    else "told and your publishing carries on", result["readers_changes"]))
     output.emit(args, result, lines)
     return 0
 
@@ -213,11 +250,17 @@ def status(args):
     have = set(p["person"] for p in published)
     missing = sorted(paths.person_slug(r["email"]) for r in manifest["roster"]
                      if paths.person_slug(r["email"]) not in have)
+    found = access.review(vault, cfg)
+    view = access.overview(vault, doc)
     result = {"vault": {"type": vault.kind, "url": cfg["vault"]["url"], "root": vault.root},
-              "org": manifest["org"], "policy": manifest["policy"], "roster": manifest["roster"],
+              "org": manifest["org"], "policy": manifest["policy"], "readers_changes": _readers_changes(manifest),
+              "roster": manifest["roster"],
               "work_types": list(manifest["policy"].get("work_types") or []),
-              "readers": _readers_view(doc), "readers_fingerprint": readers.fingerprint(doc),
-              "pinned_readers": cfg.get("pinned_readers") or "", "pin_matches": readers.pin_matches(doc, cfg),
+              "readers": _readers_view(doc), "scopes": view["scopes"], "key_history": view["history"],
+              "listed_without_key": view["listed_without_key"],
+              "pinned_scopes": cfg.get("pinned_scopes"), "pin": found["state"],
+              "pin_matches": found["state"] == access.MATCH, "pin_changes": found["changes"],
+              "reader_changes": access.pending(),
               "published": published, "not_published": missing}
     lines = ["Vault: %s %s (%s)" % (vault.kind, cfg["vault"]["url"], manifest["org"]),
              "Roster (%d):" % len(manifest["roster"])]
@@ -225,8 +268,18 @@ def status(args):
                                           ",".join(r["teams"]) or "-") for r in manifest["roster"]]
     lines.append("Readers (%d):" % len(doc["readers"]))
     lines += _reader_lines(doc)
-    lines.append("Readers pin: %s" % ("matches" if result["pin_matches"]
-                                      else "DOES NOT MATCH; review and run: agentscan.py readers confirm"))
+    lines += access.overview_lines(view)
+    lines.append("When a key changes, people are %s (policy readers_changes: %s)." % (
+        "asked to confirm" if result["readers_changes"] == access.CONFIRM else "told and keep publishing",
+        result["readers_changes"]))
+    lines.append("Your pinned keys: %s" % {
+        access.MATCH: "match", access.ACCEPTED: "differ; the policy lets the new keys through at your next publish",
+        access.BLOCKED: "DO NOT MATCH; review and run: agentscan.py readers confirm",
+        access.UNCONFIRMED: "not confirmed; review and run: agentscan.py readers confirm"}[found["state"]])
+    lines += ["  " + access.event_text(change) for change in found["changes"]]
+    if result["reader_changes"]:
+        lines.append("Reader changes you have not been shown yet:")
+        lines += ["  " + access.event_text(event) for event in result["reader_changes"]]
     lines.append("Published (%d):" % len(published))
     lines += ["  %s last %s periods %s" % (p["person"], p["last_published"], ",".join(p["periods"]) or "-")
               for p in published] or ["  (nobody yet)"]
@@ -322,6 +375,11 @@ def policy(args):
         if value not in ("on", "off"):
             raise UserError("--share-projects takes on or off")
         wanted = value == "on"
+    changes = None
+    if args.readers_changes is not None:
+        changes = args.readers_changes.strip().lower()
+        if changes not in access.POLICIES:
+            raise UserError("--readers-changes takes notify or confirm")
     vault = open_vault(cfg)
     state = {}
 
@@ -331,14 +389,20 @@ def policy(args):
         if manifest is None:
             raise UserError("the configured vault is not initialized; run: agentscan.py vault init")
         changed = []
+        detail = {}
         if wanted is not None and manifest["policy"].get("share_projects") is not wanted:
-            manifest["policy"]["share_projects"] = wanted
+            manifest["policy"]["share_projects"] = detail["share_projects"] = wanted
+        if changes is not None and (manifest["policy"].get("readers_changes") or access.NOTIFY) != changes:
+            manifest["policy"]["readers_changes"] = detail["readers_changes"] = changes
+        if detail:
             changed.append(_save_manifest(vault, manifest))
-            changed.append(audit.append(vault, "vault.policy", manifest["org"], {"share_projects": wanted}))
-            vault.commit("chore: vault policy share_projects %s" % _on_off(wanted), changed)
+            changed.append(audit.append(vault, "vault.policy", manifest["org"], detail))
+            vault.commit("chore: vault policy %s" % ", ".join(
+                "%s %s" % (key, _on_off(value) if isinstance(value, bool) else value)
+                for key, value in sorted(detail.items())), changed)
         state.update(manifest=manifest, changed=changed)
 
-    if wanted is None:
+    if wanted is None and changes is None:
         vault.sync()
         state.update(manifest=load_manifest(vault), changed=[])
         if state["manifest"] is None:
@@ -349,10 +413,20 @@ def policy(args):
     manifest = state["manifest"]
     mine = (cfg.get("share") or {}).get("projects") is True
     shared = manifest["policy"].get("share_projects") is True
-    result = {"org": manifest["org"], "policy": manifest["policy"], "changed": bool(state["changed"]),
+    key_policy = _readers_changes(manifest)
+    if changes is not None and state["changed"]:
+        # The person who set the policy has agreed to it; everyone else agrees at their next confirm.
+        cfg["readers_changes"] = key_policy
+        config.save(cfg)
+    result = {"org": manifest["org"], "policy": manifest["policy"], "readers_changes": key_policy,
+              "changed": bool(state["changed"]),
               "written": state["changed"], "your_share_projects": mine, "projects_shared": bool(mine and shared)}
     lines = ["Vault policy for %s%s" % (manifest["org"], " (changed)" if state["changed"] else ""),
              "  share project and ticket names: %s" % _on_off(shared),
+             "  when a scope key is rotated or a scope gets its first key (readers_changes): %s"
+             % ("confirm: each person's next publish waits until they run `readers confirm`"
+                if key_policy == access.CONFIRM else
+                "notify: people are told who changed it and keep publishing"),
              "Your own setting (config set --share-projects): %s" % _on_off(mine),
              "Project and ticket names are in what you share: %s (both must be on)"
              % ("yes" if result["projects_shared"] else "no")]
@@ -382,6 +456,10 @@ def register(sub):
     p_policy.add_argument("--share-projects", metavar="on|off",
                           help="allow project and ticket names in what people share; each person must also "
                                "turn on their own `config set --share-projects on`")
+    p_policy.add_argument("--readers-changes", dest="readers_changes", metavar="notify|confirm",
+                          help="what a person's tool does when a scope key is rotated or a scope gets its first "
+                               "key: tell them and carry on (notify, the default), or stop their next publish "
+                               "until they run `readers confirm` (confirm). Adding a reader never needs either")
     output.add_json_flag(p_policy)
     p_policy.set_defaults(func=policy)
     p_types = inner.add_parser("work-types", help="show or set the work-type labels everyone in the vault uses")

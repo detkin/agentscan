@@ -13,6 +13,13 @@
   "policy": {
    "additionalProperties": false,
    "properties": {
+    "readers_changes": {
+     "enum": [
+      "notify",
+      "confirm"
+     ],
+     "type": "string"
+    },
     "share_projects": {
      "type": "boolean"
     },

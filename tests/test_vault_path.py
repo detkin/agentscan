@@ -1,17 +1,22 @@
 import json
 import os
+import shutil
 import unittest
 
 from tests.helpers import TempHomeCase
-from tests.vault_support import EXAMPLES, make_identity, needs_age
+from tests.vault_support import EXAMPLES, grant, make_identity, needs_age
 
+import access
 import agentscan
 import audit
 import config
 import agecrypt
+import grants
 import jsonio
+import paths
 import readers
 import schema
+import scopekeys
 import store
 from vault import layout, open_vault
 from vault.path import PathVault
@@ -24,6 +29,14 @@ class LayoutTest(unittest.TestCase):
         p = "ann-lee-example-com"
         self.assertEqual(layout.MANIFEST, "agentscan.json")
         self.assertEqual(layout.READERS, "readers.json")
+        self.assertEqual(layout.SCOPES, "keys/scopes.json")
+        self.assertEqual(layout.scope_key("all", 2, "rae-example-com"), "keys/all/2/rae-example-com.age")
+        self.assertEqual(layout.scope_all_key("platform", 1), "keys/platform/1/_all.age")
+        self.assertEqual(layout.scope_holders("platform", 1), "keys/platform/1/holders.json")
+        self.assertEqual(layout.child_of("keys/all", "keys/all/2/x.age"), "2")
+        self.assertEqual(layout.child_of("keys/all", "keys/alloy/2/x.age"), "")
+        with self.assertRaises(ValueError):
+            layout.scope_key("../all", 1, "rae")
         self.assertEqual(layout.status(p), "people/ann-lee-example-com/status.json")
         self.assertEqual(layout.coverage(p, "2026-11"), "people/ann-lee-example-com/coverage/2026-11.jsonl.age")
         self.assertEqual(layout.episodes(p, "2026-11"), "people/ann-lee-example-com/episodes/2026-11.jsonl.age")
@@ -62,11 +75,15 @@ class PathVaultCase(TempHomeCase):
         self.person = config.person(self.cfg)
 
     def add_reader(self, email, key, scope):
-        doc = readers.add(readers.load(self.vault), email.split("@")[0], email, key, scope)
-        readers.save(self.vault, doc)
-        readers.pin(doc, self.cfg)
+        """Add a reader as `readers add` does, then confirm as this person."""
+        grant(self.vault, email.split("@")[0], email, key, scope)
+        access.pin(self.vault, self.cfg)
         config.save(self.cfg)
-        return doc
+        return readers.load(self.vault)
+
+    def set_policy(self, value):
+        manifest = dict(EXAMPLES["manifest"], policy={"share_projects": False, "readers_changes": value})
+        self.vault.write(layout.MANIFEST, jsonio.dumps_json(manifest).encode("utf-8"))
 
 
 class PathVaultTest(PathVaultCase):
@@ -164,23 +181,67 @@ class PathVaultEncryptedTest(PathVaultCase):
         self.assertEqual(store.remove_person_file(self.vault, self.cfg, rel_name), sorted([clear, sealed]))
         self.assertFalse(self.vault.exists(sealed))
 
-    def test_changed_readers_list_blocks_a_write(self):
+    def test_an_added_reader_never_blocks_a_write(self):
         self.add_reader("rae@example.com", agecrypt.keygen(), "all")
         other = agecrypt.keygen(os.path.join(self.tmp, "other.key"))
-        readers.save(self.vault, readers.add(readers.load(self.vault), "Mallory", "mallory@example.com", other, "all"))
+        for policy in ("notify", "confirm"):
+            self.set_policy(policy)
+            grant(self.vault, "Sam %s" % policy, "sam-%s@example.com" % policy, other, "all")
+            rel = store.write_person_file(self.vault, config.load(), layout.rel_episodes("2026-11"), EPISODES)
+            self.assertEqual(store.read_decrypted(self.vault, rel, os.path.join(self.tmp, "other.key")), EPISODES)
+        # The person is told about both, once.
+        events = access.pending()
+        self.assertEqual([(e["kind"], e["email"]) for e in events],
+                         [("added", "sam-notify@example.com"), ("added", "sam-confirm@example.com")])
+        self.assertEqual(access.review(self.vault, config.load(), record=True)["events"], [])
+
+    def test_a_rotated_key_follows_the_vaults_policy(self):
+        self.add_reader("rae@example.com", agecrypt.keygen(), "all")
+        self.set_policy("confirm")
+        grants.rotate(self.vault, "all")
         with self.assertRaises(agentscan.Blocked) as caught:
-            store.write_person_file(self.vault, self.cfg, layout.rel_episodes("2026-11"), EPISODES)
-        self.assertIn("mallory@example.com", str(caught.exception))
+            store.write_person_file(self.vault, config.load(), layout.rel_episodes("2026-11"), EPISODES)
+        self.assertIn("rotated from generation 1 to 2", str(caught.exception))
+        self.assertIn("readers confirm", str(caught.exception))
         self.assertFalse(self.vault.exists(layout.episodes(self.person, "2026-11")))
         with self.assertRaises(agentscan.Blocked):
-            store.write_shared_record(self.vault, self.cfg, layout.facts(), b"{}\n")
+            store.write_shared_record(self.vault, config.load(), layout.facts(), b"{}\n")
+        # A tool that has seen `confirm` keeps asking when the manifest is switched back by someone else.
+        self.set_policy("notify")
+        self.assertEqual(config.load()["readers_changes"], "confirm")
+        with self.assertRaises(agentscan.Blocked) as caught:
+            store.write_person_file(self.vault, config.load(), layout.rel_episodes("2026-11"), EPISODES)
+        self.assertIn("went from confirm to notify", str(caught.exception))
+        cfg = config.load()
+        access.pin(self.vault, cfg)
+        config.save(cfg)
+        # Under notify the next rotation goes through and leaves a notice.
+        grants.rotate(self.vault, "all")
+        rel = store.write_person_file(self.vault, config.load(), layout.rel_episodes("2026-11"), EPISODES)
+        self.assertEqual(store.read_decrypted(self.vault, rel), EPISODES)
+        self.assertEqual([(e["kind"], e["scope"], e["generation"]) for e in access.pending()], [("rotated", "all", 3)])
+        self.assertEqual(config.load()["pinned_scopes"][0]["generation"], 3)
+
+    def test_a_key_replaced_without_a_new_generation_always_blocks(self):
+        self.add_reader("rae@example.com", agecrypt.keygen(), "all")
+        self.set_policy("notify")
+        mallory, _secret = agecrypt.generate()
+        doc = scopekeys.load(self.vault)
+        doc["scopes"][0]["public_key"] = mallory
+        scopekeys.save(self.vault, doc)
+        with self.assertRaises(agentscan.Blocked) as caught:
+            store.write_person_file(self.vault, config.load(), layout.rel_episodes("2026-11"), EPISODES)
+        self.assertIn("changed without a new generation", str(caught.exception))
+        self.assertFalse(self.vault.exists(layout.episodes(self.person, "2026-11")))
 
     def test_team_scope_picks_recipients(self):
         platform_key = os.path.join(self.tmp, "platform.key")
         data_key = os.path.join(self.tmp, "data.key")
         self.add_reader("tom@example.com", agecrypt.keygen(platform_key), "platform")
         self.add_reader("uma@example.com", agecrypt.keygen(data_key), "data")
-        self.assertEqual(store.person_recipients(self.vault, self.cfg), [agecrypt.public_key(platform_key)])
+        keys = dict((e["scope"], e["public_key"]) for e in scopekeys.load(self.vault)["scopes"])
+        self.assertEqual(store.person_recipients(self.vault, self.cfg), [keys["platform"]])
+        self.assertNotIn(agecrypt.public_key(platform_key), keys.values())      # a scope key, not Tom's own
         rel = store.write_person_file(self.vault, self.cfg, layout.REL_INVENTORY,
                                       jsonio.dumps_json(EXAMPLES["inventory"]).encode("utf-8"))
         self.assertEqual(json.loads(store.read_decrypted(self.vault, rel, platform_key).decode("utf-8")),
@@ -188,20 +249,37 @@ class PathVaultEncryptedTest(PathVaultCase):
         with self.assertRaises(agecrypt.CryptError):
             store.read_decrypted(self.vault, rel, data_key)
 
+    def test_once_all_has_a_key_only_its_holders_create_further_scopes(self):
+        self.add_reader("rae@example.com", agecrypt.keygen(os.path.join(self.tmp, "all.key")), "all")
+        tom = agecrypt.keygen(os.path.join(self.tmp, "tom.key"))
+        before = sorted(self.vault.list(layout.KEYS_DIR))
+        for attempt in (lambda: grant(self.vault, "Tom", "tom@example.com", tom, "platform"),
+                        lambda: grants.add_scope(self.vault, "platform")):
+            with self.assertRaises(agentscan.UserError) as caught:
+                attempt()
+            self.assertIn("only a current reader of `all` can create one", str(caught.exception))
+        self.assertEqual(sorted(self.vault.list(layout.KEYS_DIR)), before)
+        os.makedirs(paths.keys_dir(), exist_ok=True)
+        shutil.copy(os.path.join(self.tmp, "all.key"), paths.reader_key())     # now this machine reads `all`
+        self.assertEqual(grants.add_scope(self.vault, "platform")["created"],
+                         [{"scope": "platform", "generation": 1}])
+        grant(self.vault, "Tom", "tom@example.com", tom, "platform,web")
+        self.assertEqual(scopekeys.names(scopekeys.load(self.vault)), ["all", "platform", "web"])
+
     def test_readers_exist_but_none_covers_the_person_is_an_error_not_a_clear_file(self):
         self.add_reader("uma@example.com", agecrypt.keygen(os.path.join(self.tmp, "data.key")), "data")
         with self.assertRaises(agentscan.UserError):
             store.write_person_file(self.vault, self.cfg, layout.rel_episodes("2026-11"), EPISODES)
         self.assertEqual(self.vault.list(layout.person_dir(self.person)), [])
 
-    def test_shared_records_go_to_all_readers_and_the_author(self):
+    def test_shared_records_go_to_the_all_key_and_an_author_who_does_not_hold_it(self):
         all_key = os.path.join(self.tmp, "all.key")
         team_key = os.path.join(self.tmp, "team.key")
-        self.add_reader("rae@example.com", agecrypt.keygen(all_key), "all")
         self.add_reader("tom@example.com", agecrypt.keygen(team_key), "platform")
+        self.add_reader("rae@example.com", agecrypt.keygen(all_key), "all")
         author = agecrypt.keygen()
-        self.assertEqual(store.shared_recipients(self.vault, self.cfg),
-                         sorted([agecrypt.public_key(all_key), author]))
+        top = scopekeys.current(scopekeys.load(self.vault), "all")["public_key"]
+        self.assertEqual(store.shared_recipients(self.vault, self.cfg), sorted([top, author]))
         body = (jsonio.canonical_json(EXAMPLES["fact"]) + "\n").encode("utf-8")
         rel = store.write_shared_record(self.vault, self.cfg, layout.facts(), body)
         self.assertEqual(rel, "memory/facts.jsonl.age")
@@ -209,6 +287,10 @@ class PathVaultEncryptedTest(PathVaultCase):
         self.assertEqual(store.read_decrypted(self.vault, rel), body)
         with self.assertRaises(agecrypt.CryptError):
             store.read_decrypted(self.vault, rel, team_key)
+        # An author who is listed as a reader of `all` needs no extra recipient.
+        os.remove(paths.reader_key())
+        shutil.copy(all_key, paths.reader_key())
+        self.assertEqual(store.shared_recipients(self.vault, self.cfg), [top])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,12 @@ AGE = ".age"
 
 MANIFEST = "agentscan.json"
 READERS = "readers.json"
+KEYS_DIR = "keys"
+SCOPES = KEYS_DIR + "/scopes.json"
+HOLDERS_NAME = "holders.json"
+# A team scope's private key is also wrapped to the `all` scope key, under this name. An underscore
+# cannot appear in a reader slug, so the name never collides with a reader's wrapped copy.
+ALL_HOLDER = "_all"
 PEOPLE_DIR = "people"
 REPORTS_DIR = "reports"
 FACTS = "memory/facts.jsonl" + AGE
@@ -45,6 +51,12 @@ def _name(value, what):
 def join(*parts):
     """Join vault-relative path pieces. Other modules use this, never their own "/" arithmetic."""
     return "/".join(part.strip("/") for part in parts if part and part.strip("/"))
+
+
+def child_of(rel_dir, rel):
+    """The name directly inside `rel_dir` that leads to `rel`, or "" when `rel` is not under it."""
+    prefix = rel_dir.strip("/") + "/"
+    return rel[len(prefix):].split("/")[0] if rel.startswith(prefix) else ""
 
 
 def month_of(timestamp):
@@ -134,6 +146,29 @@ def facts():
 
 def trends(month):
     return "%s/%s.jsonl%s" % (TRENDS_DIR, _month(month), AGE)
+
+
+def scope_dir(scope_slug):
+    return "%s/%s" % (KEYS_DIR, _name(scope_slug, "scope"))
+
+
+def scope_generation_dir(scope_slug, generation):
+    return "%s/%d" % (scope_dir(scope_slug), int(generation))
+
+
+def scope_key(scope_slug, generation, reader_slug):
+    """The scope's private key for one generation, wrapped to one reader's personal key."""
+    return "%s/%s%s" % (scope_generation_dir(scope_slug, generation), _name(reader_slug, "reader"), AGE)
+
+
+def scope_all_key(scope_slug, generation):
+    """A team scope's private key wrapped to the `all` scope key."""
+    return "%s/%s%s" % (scope_generation_dir(scope_slug, generation), ALL_HOLDER, AGE)
+
+
+def scope_holders(scope_slug, generation):
+    """The sealed list of readers who hold one generation of a scope key."""
+    return "%s/%s" % (scope_generation_dir(scope_slug, generation), HOLDERS_NAME)
 
 
 def audit(month):

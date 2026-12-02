@@ -6,6 +6,7 @@ from tests.vault_support import as_home, needs_age
 import audit
 import config
 import agecrypt
+import grants
 import jsonio
 import schema
 import store
@@ -112,15 +113,30 @@ class MemoryTest(rs.ReaderCase):
         self.assertEqual(self.vault().read(layout.facts()), before)
         self.assertEqual(self.run_json("sync", home=tom)["shared"]["facts"], "unreadable")
 
-    def test_a_changed_readers_list_blocks_a_write(self):
+    def test_an_added_reader_opens_the_facts_already_there_and_blocks_no_write(self):
+        self.run_json("memory", "add", "--subject-type", "org", "--fact", "Ships on Thursdays.")
         with as_home(self.data):
             other = agecrypt.keygen(self.tmp + "/other.key")
+        before = self.vault().read(layout.facts())
         self.run_json("readers", "add", "--name", "Sam Roe", "--email", "sam@example.com", "--key", other,
                       "--scope", "all")
+        self.assertEqual(self.vault().read(layout.facts()), before)          # nothing was re-encrypted
+        with as_home(self.data):
+            opened = store.read_decrypted(self.vault(), layout.facts(), self.tmp + "/other.key")
+        self.assertIn(b"Ships on Thursdays.", opened)
+        self.run_json("memory", "add", "--subject-type", "org", "--fact", "Something.")
+
+    def test_a_rotation_someone_else_made_blocks_a_write_under_the_confirm_policy(self):
+        self.run_json("vault", "policy", "--readers-changes", "confirm")
+        with as_home(self.data):
+            grants.rotate(self.vault(), "all")
         code, _, err = self.cli("memory", "add", "--subject-type", "org", "--fact", "Something.")
         self.assertEqual(code, 2)
-        self.assertIn("sam@example.com", err)
+        self.assertIn("rotated from generation 1 to 2", err)
         self.assertFalse(self.vault().exists(layout.facts()))
+        self.run_json("readers", "confirm")
+        self.run_json("memory", "add", "--subject-type", "org", "--fact", "Something.")
+        self.assertTrue(self.vault().exists(layout.facts()))
 
 
 if __name__ == "__main__":

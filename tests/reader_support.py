@@ -30,10 +30,11 @@ from unittest import mock
 from tests import helpers  # noqa: F401  (puts scripts/ on sys.path)
 from tests.vault_support import EXAMPLES, as_home, bare_repo, make_identity
 
+import access
 import config
 import agecrypt
+import grants
 import jsonio
-import readers
 import schema
 import store
 from vault import layout, open_vault
@@ -188,13 +189,13 @@ def inventory_for(person):
 
 
 def join_home(home, email, name, teams, settings):
-    """Give a data root an identity and the vault, and pin the vault's current readers list."""
+    """Give a data root an identity and the vault, and pin the vault's current scope keys."""
     with as_home(home):
         cfg = make_identity(email, name, teams)
         cfg["vault"] = dict(settings)
         vault = open_vault(cfg)
         vault.sync()
-        readers.pin(readers.load(vault), cfg)
+        access.pin(vault, cfg)
         config.save(cfg)
     return home
 
@@ -234,18 +235,21 @@ def build_team_vault(case, vault_type="path", team_reader=False):
 
     with as_home(reader_home):
         cfg = make_identity("rae@example.com", "Rae Diaz")
-        doc = readers.add(readers.empty(), "Rae Diaz", "rae@example.com", agecrypt.keygen(), "all")
+        rae_key = agecrypt.keygen()
     if team_reader:
         with as_home(team_home):
             make_identity("tom@example.com", "Tom Ito")
-            doc = readers.add(doc, "Tom Ito", "tom@example.com", agecrypt.keygen(), "platform")
+            tom_key = agecrypt.keygen()
     with as_home(reader_home):
         vault = open_vault(cfg, settings)
         vault.sync()
         manifest = schema.check({"schema_version": 1, "org": "Example Org", "created": "2026-10-01T00:00:00Z",
                                  "roster": ROSTER, "policy": {"share_projects": False}}, "manifest")
         vault.write(layout.MANIFEST, jsonio.dumps_json(manifest).encode("utf-8"))
-        vault.commit("chore: initialize vault", [layout.MANIFEST, readers.save(vault, doc)])
+        changed = [layout.MANIFEST] + grants.add(vault, "Rae Diaz", "rae@example.com", rae_key, "all")["changed"]
+        if team_reader:
+            changed += grants.add(vault, "Tom Ito", "tom@example.com", tom_key, "platform")["changed"]
+        vault.commit("chore: initialize vault", changed)
     join_home(reader_home, "rae@example.com", "Rae Diaz", [], settings)
     if team_reader:
         join_home(team_home, "tom@example.com", "Tom Ito", [], settings)

@@ -48,7 +48,7 @@ class ConfigCliTest(CliCase):
         again = self.run_json("config", "show")
         self.assertEqual(again["identity"]["teams"], ["platform", "web"])
         self.assertEqual(sorted(k for k in again if k not in ("person", "path")),
-                         ["auto", "identity", "pinned_readers", "salt", "share", "vault", "version"])
+                         ["auto", "identity", "pinned_scopes", "readers_changes", "salt", "share", "vault", "version"])
         self.assertEqual(again["auto"]["enabled"], False)       # automatic mode is opt-in
         code, out, _ = self.cli("config", "show")
         self.assertEqual(code, 0)
@@ -165,6 +165,7 @@ class PathVaultCliTest(CliCase):
 
         shown = self.run_json("vault", "policy")
         self.assertEqual(shown, {"org": "Example Org", "policy": {"share_projects": False}, "changed": False,
+                                 "readers_changes": "notify",        # the default; the manifest does not say
                                  "written": [], "your_share_projects": False, "projects_shared": False})
         self.assertEqual(jsonio.read_json(manifest_path), before)
         self.assertEqual(self.run_json("vault", "policy", "--share-projects", "off")["changed"], False)
@@ -206,6 +207,36 @@ class PathVaultCliTest(CliCase):
         self.assertEqual((code, out), (1, ""))
         self.assertIn("on or off", err)
         self.assertEqual(jsonio.read_json(manifest_path)["policy"], {"share_projects": False})
+
+    def test_readers_changes_policy_show_and_set(self):
+        url = os.path.join(self.tmp, "vault")
+        self.set_identity(None, "ann.lee@example.com", "Ann Lee", "platform")
+        self.run_json("vault", "init", "--type", "path", "--url", url, "--org", "Example Org")
+        manifest_path = os.path.join(url, "agentscan.json")
+        self.assertEqual(self.run_json("vault", "status")["readers_changes"], "notify")
+        self.assertFalse(self.run_json("vault", "policy", "--readers-changes", "notify")["changed"])   # the default
+        self.assertNotIn("readers_changes", jsonio.read_json(manifest_path)["policy"])
+
+        done = self.run_json("vault", "policy", "--readers-changes", "Confirm")
+        self.assertEqual((done["readers_changes"], done["changed"]), ("confirm", True))
+        self.assertEqual(jsonio.read_json(manifest_path)["policy"],
+                         {"share_projects": False, "readers_changes": "confirm"})
+        schema.check(jsonio.read_json(manifest_path), "manifest")
+        self.assertEqual(config.load()["readers_changes"], "confirm")
+        events = audit.read(open_vault(config.load()), jsonio.now_iso()[:7])
+        self.assertEqual((events[-1]["event"], events[-1]["data"]), ("vault.policy", {"readers_changes": "confirm"}))
+        code, out, _ = self.cli("vault", "policy")
+        self.assertIn("confirm: each person's next publish waits", out)
+        self.assertEqual(self.run_json("vault", "status")["readers_changes"], "confirm")
+
+        # Both switches in one command are one audit line; the project switch is untouched otherwise.
+        both = self.run_json("vault", "policy", "--readers-changes", "notify", "--share-projects", "on")
+        self.assertEqual(both["policy"], {"share_projects": True, "readers_changes": "notify"})
+        self.assertEqual(audit.read(open_vault(config.load()), jsonio.now_iso()[:7])[-1]["data"],
+                         {"readers_changes": "notify", "share_projects": True})
+        code, out, err = self.cli("vault", "policy", "--readers-changes", "ask")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("notify or confirm", err)
 
     def test_work_types_show_set_and_clear(self):
         """The vault can fix the work-type labels everyone uses, so a reader's groups line up."""
@@ -313,27 +344,39 @@ class GitVaultCliTest(CliCase):
         owners = remote_git(self.remote, "show", "main:.github/CODEOWNERS")
         self.assertTrue(all(line.startswith("#") for line in owners.splitlines() if line.strip()))
         self.assertIn("/readers.json", owners)
+        self.assertIn("/keys/", owners)
+        self.assertIn("push ruleset", owners)
         self.assertNotIn("rae@example.com", owners)
+        code, out, _ = self.cli("vault", "init", "--org", "Example Org", *self.git_args(), home=self.home_r)
+        self.assertIn("Protect readers.json and keys/", out)
 
-        # 3. readers add, then confirm.
+        # 3. readers add creates the `all` scope key. It is Rae's own change, so nothing asks her to confirm it.
         added = self.run_json("readers", "add", "--name", "Rae Diaz", "--email", "rae@example.com",
                               "--key", key["public_key"], "--scope", "all", home=self.home_r)
-        self.assertFalse(added["pin_matches"])
-        self.assertFalse(self.run_json("vault", "status", home=self.home_r)["pin_matches"])
+        self.assertEqual((added["granted"], added["created"]), (["all"], [{"scope": "all", "generation": 1}]))
+        self.assertTrue(added["pin_matches"])
+        self.assertEqual([(s["scope"], s["generation"], s["holders"]) for s in added["scopes"]],
+                         [("all", 1, ["rae@example.com"])])
+        self.assertEqual(sorted(f for f in remote_files(self.remote) if f.startswith("keys/")),
+                         ["keys/all/1/holders.json", "keys/all/1/rae-example-com.age", "keys/scopes.json"])
+        self.assertTrue(self.run_json("vault", "status", home=self.home_r)["pin_matches"])
         confirmed = self.run_json("readers", "confirm", home=self.home_r)
         self.assertTrue(confirmed["pin_matches"])
-        self.assertTrue(confirmed["changed"])
-        self.assertEqual(confirmed["pinned_readers"], added["readers_fingerprint"])
+        self.assertFalse(confirmed["changed"])
+        self.assertEqual(confirmed["pinned_scopes"], added["encrypt_to"])
+        self.assertEqual([(e["scope"], e["generation"]) for e in confirmed["pinned_scopes"]], [("all", 1)])
         listed = self.run_json("readers", "list", home=self.home_r)
-        self.assertEqual([r["email"] for r in listed["readers"]], ["rae@example.com"])
+        self.assertEqual([(r["email"], r["scopes"]) for r in listed["readers"]], [("rae@example.com", ["all"])])
         self.assertTrue(listed["pin_matches"])
+        self.assertEqual(listed["policy"], "notify")
 
         # 4. A second user joins.
         self.set_identity(self.home_b, "bo.kim@example.com", "Bo Kim", "platform")
         joined = self.run_json("vault", "join", *self.git_args(), home=self.home_b)
         self.assertEqual(joined["org"], "Example Org")
         self.assertEqual(joined["readers_who_can_read_you"], ["rae@example.com"])
-        self.assertEqual(joined["pinned_readers"], added["readers_fingerprint"])
+        self.assertEqual(joined["pinned_scopes"], confirmed["pinned_scopes"])
+        self.assertEqual(joined["readers_changes"], "notify")
         manifest = json.loads(remote_git(self.remote, "show", "main:agentscan.json"))
         self.assertEqual([r["email"] for r in manifest["roster"]], ["bo.kim@example.com", "rae@example.com"])
         schema.check(manifest, "manifest")
@@ -371,39 +414,39 @@ class GitVaultCliTest(CliCase):
         for home in (self.home_r, self.home_b):
             self.assertTrue(self.run_json("doctor", home=home)["ok"])
 
-    def test_a_changed_readers_list_stops_the_next_write_until_confirmed(self):
+    def test_a_new_team_reader_does_not_stop_the_next_write_and_is_announced(self):
         self.setup_reader_and_vault()
         self.set_identity(self.home_b, "bo.kim@example.com", "Bo Kim", "platform")
         self.run_json("vault", "join", *self.git_args(), home=self.home_b)
 
         other = agecrypt.keygen(os.path.join(self.tmp, "other.key"))
-        self.run_json("readers", "add", "--name", "Sam Roe", "--email", "sam@example.com", "--key", other,
-                      "--scope", "platform", home=self.home_r)
+        added = self.run_json("readers", "add", "--name", "Sam Roe", "--email", "sam@example.com", "--key", other,
+                              "--scope", "platform", home=self.home_r)
+        self.assertEqual(added["created"], [{"scope": "platform", "generation": 1}])
 
-        self.assertFalse(self.run_json("vault", "status", home=self.home_b)["pin_matches"])
-        code, out, _ = self.cli("doctor", "--json", home=self.home_b)
-        self.assertEqual(code, 1)
-        self.assertEqual(dict((c["check"], c["status"]) for c in json.loads(out)["checks"])["readers-pin"], "fail")
+        # Bo's team got its first key. The vault's policy is `notify`: nothing is blocked, and he is told.
+        status = self.run_json("vault", "status", home=self.home_b)
+        self.assertEqual((status["pin"], status["readers_changes"]), ("accepted", "notify"))
+        self.assertEqual([(c["kind"], c["scope"]) for c in status["pin_changes"]], [("created", "platform")])
+        doctor = self.run_json("doctor", home=self.home_b)
+        self.assertEqual(dict((c["check"], c["status"]) for c in doctor["checks"])["readers-pin"], "warn")
         with as_home(self.home_b):
             cfg_b = config.load()
             vault_b = open_vault(cfg_b)
             vault_b.sync()
-            with self.assertRaises(agentscan.Blocked) as caught:
-                store.write_person_file(vault_b, cfg_b, layout.rel_episodes("2026-11"), EPISODES)
-            old, new = str(caught.exception).split("Current readers")
-            self.assertIn("rae@example.com", old)
-            self.assertNotIn("sam@example.com", old)
-            self.assertIn("sam@example.com", new)
-            self.assertEqual(vault_b.list(layout.person_dir("bo-kim-example-com")), [])
-
-        self.run_json("readers", "confirm", home=self.home_b)
-        with as_home(self.home_b):
-            cfg_b = config.load()
             rel = store.write_person_file(vault_b, cfg_b, layout.rel_episodes("2026-11"), EPISODES)
             self.assertEqual(store.read_decrypted(vault_b, rel, os.path.join(self.tmp, "other.key")), EPISODES)
+        status = self.run_json("vault", "status", home=self.home_b)
+        self.assertEqual(status["pin"], "match")
+        self.assertEqual([(e["kind"], e.get("scope") or e.get("email")) for e in status["reader_changes"]],
+                         [("created", "platform"), ("added", "sam@example.com")])
+        self.assertIn("Rae Diaz <rae@example.com>", status["reader_changes"][0]["by"])
+        self.assertEqual(status["reader_changes"][0]["by_source"], "git author")
 
         removed = self.run_json("readers", "remove", "--email", "sam@example.com", home=self.home_r)
         self.assertEqual([r["email"] for r in removed["readers"]], ["rae@example.com"])
+        self.assertEqual([(r["scope"], r["from_generation"], r["generation"]) for r in removed["rotated"]],
+                         [("platform", 1, 2)])
         code, _, err = self.cli("readers", "remove", "--email", "sam@example.com", home=self.home_r)
         self.assertEqual(code, 1)
         self.assertIn("no reader", err)
@@ -424,6 +467,10 @@ class GitVaultCliTest(CliCase):
         key = self.setup_reader_and_vault()
         self.set_identity(self.home_b, "bo.kim@example.com", "Bo Kim", "platform")
         self.run_json("vault", "join", *self.git_args(), home=self.home_b)
+        bo_key = self.run_json("readers", "keygen", home=self.home_b)["public_key"]
+        self.run_json("readers", "add", "--name", "Bo Kim", "--email", "bo.kim@example.com", "--key", bo_key,
+                      "--scope", "all", home=self.home_r)
+        self.run_json("vault", "status", home=self.home_r)               # Rae's clone is current here
         self.run_json("readers", "add", "--name", "Tom Ito", "--email", "tom@example.com",
                       "--key", key["public_key"], "--scope", "platform", home=self.home_b)
 
@@ -448,12 +495,16 @@ class GitVaultCliTest(CliCase):
         self.assertEqual(skipped, [True])
         self.assertEqual(len(synced), 2, "expected one skipped sync and one real sync after the conflict")
         self.assertEqual([r["email"] for r in added["readers"]],
-                         ["rae@example.com", "sam@example.com", "tom@example.com"])
+                         ["bo.kim@example.com", "rae@example.com", "sam@example.com", "tom@example.com"])
         final = json.loads(remote_git(self.remote, "show", "main:readers.json"))
         self.assertEqual(final["readers"], added["readers"])
         events = [json.loads(line)["event"] for line in remote_git(
             self.remote, "show", "main:.agentscan/audit/%s.jsonl" % jsonio.now_iso()[:7]).splitlines()]
-        self.assertEqual(events.count("readers.add"), 3)
+        self.assertEqual(events.count("readers.add"), 4)
+        # Both changes survived the retry: Sam holds `all`, and Tom's team key is still there.
+        self.assertEqual(dict((row["scope"], row["holders"]) for row in added["scopes"]),
+                         {"all": ["bo.kim@example.com", "rae@example.com", "sam@example.com"],
+                          "platform": ["tom@example.com"]})
 
     def test_two_people_join_one_after_the_other(self):
         self.setup_reader_and_vault()
