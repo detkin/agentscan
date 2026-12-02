@@ -1,0 +1,69 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "additionalProperties": false,
+ "properties": {
+  "category": {
+   "type": "string"
+  },
+  "confidence": {
+   "maximum": 1,
+   "minimum": 0,
+   "type": "number"
+  },
+  "created": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  },
+  "description": {
+   "type": "string"
+  },
+  "id": {
+   "minLength": 1,
+   "type": "string"
+  },
+  "period_end": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$",
+   "type": "string"
+  },
+  "period_start": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$",
+   "type": "string"
+  },
+  "schema_version": {
+   "enum": [
+    1
+   ],
+   "type": "integer"
+  },
+  "status": {
+   "enum": [
+    "detected",
+    "notified",
+    "dismissed"
+   ],
+   "type": "string"
+  },
+  "supporting_data": {
+   "type": "object"
+  },
+  "title": {
+   "minLength": 1,
+   "type": "string"
+  }
+ },
+ "required": [
+  "category",
+  "confidence",
+  "created",
+  "description",
+  "id",
+  "period_end",
+  "period_start",
+  "schema_version",
+  "status",
+  "supporting_data",
+  "title"
+ ],
+ "title": "Trend",
+ "type": "object"
+}

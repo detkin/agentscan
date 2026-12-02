@@ -1,0 +1,99 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "additionalProperties": false,
+ "properties": {
+  "coverage": {
+   "additionalProperties": false,
+   "properties": {
+    "missing": {
+     "items": {
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "published": {
+     "items": {
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "unreadable": {
+     "items": {
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "missing",
+    "published",
+    "unreadable"
+   ],
+   "type": "object"
+  },
+  "focus": {
+   "type": "string"
+  },
+  "generated_at": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  },
+  "generated_by": {
+   "minLength": 1,
+   "type": "string"
+  },
+  "id": {
+   "pattern": "^[a-z0-9][a-z0-9._-]*$",
+   "type": "string"
+  },
+  "people": {
+   "items": {
+    "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+    "type": "string"
+   },
+   "type": "array"
+  },
+  "period_end": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$",
+   "type": "string"
+  },
+  "period_start": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z)?$",
+   "type": "string"
+  },
+  "schema_version": {
+   "enum": [
+    1
+   ],
+   "type": "integer"
+  },
+  "sections": {
+   "type": "object"
+  },
+  "title": {
+   "type": "string"
+  },
+  "totals": {
+   "type": "object"
+  }
+ },
+ "required": [
+  "coverage",
+  "focus",
+  "generated_at",
+  "generated_by",
+  "id",
+  "people",
+  "period_end",
+  "period_start",
+  "schema_version",
+  "sections",
+  "title",
+  "totals"
+ ],
+ "title": "Report",
+ "type": "object"
+}

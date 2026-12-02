@@ -1,0 +1,72 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "additionalProperties": false,
+ "properties": {
+  "created": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  },
+  "org": {
+   "minLength": 1,
+   "type": "string"
+  },
+  "policy": {
+   "additionalProperties": false,
+   "properties": {
+    "share_projects": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "share_projects"
+   ],
+   "type": "object"
+  },
+  "roster": {
+   "items": {
+    "additionalProperties": false,
+    "properties": {
+     "email": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "role": {
+      "type": "string"
+     },
+     "teams": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "email",
+     "name",
+     "role",
+     "teams"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  },
+  "schema_version": {
+   "enum": [
+    1
+   ],
+   "type": "integer"
+  }
+ },
+ "required": [
+  "created",
+  "org",
+  "policy",
+  "roster",
+  "schema_version"
+ ],
+ "title": "Manifest",
+ "type": "object"
+}

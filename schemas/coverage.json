@@ -1,0 +1,52 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "additionalProperties": false,
+ "properties": {
+  "automated_sessions": {
+   "minimum": 0,
+   "type": "integer"
+  },
+  "captured_end": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  },
+  "captured_start": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  },
+  "person": {
+   "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+   "type": "string"
+  },
+  "scanned_at": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  },
+  "schema_version": {
+   "enum": [
+    1
+   ],
+   "type": "integer"
+  },
+  "sessions": {
+   "minimum": 0,
+   "type": "integer"
+  },
+  "source": {
+   "minLength": 1,
+   "type": "string"
+  }
+ },
+ "required": [
+  "automated_sessions",
+  "captured_end",
+  "captured_start",
+  "person",
+  "scanned_at",
+  "schema_version",
+  "sessions",
+  "source"
+ ],
+ "title": "Coverage",
+ "type": "object"
+}

@@ -24,13 +24,13 @@ Read `modes/_shared.md` first, every time. Then route on `$mode`:
 | Input | Mode file | Status |
 | --- | --- | --- |
 | (empty) | show this table | |
-| `setup` | `modes/setup.md` | planned, phase 1 |
-| `doctor` | `modes/doctor.md` | planned, phase 1 |
-| `collect` | `modes/collect.md` | planned, phase 2 |
+| `setup` | `modes/setup.md` | ready |
+| `doctor` | `modes/doctor.md` | ready |
+| `collect` | `modes/collect.md` | ready |
 | `analyze` | `modes/analyze.md` | planned, phase 3 |
 | `me` | `modes/me.md` | planned, phase 3 |
 | `share` | `modes/share.md` | planned, phase 4 |
-| `readers` | `modes/readers.md` | planned, phase 5 |
+| `readers` | `modes/readers.md` | ready |
 | `sync` | `modes/sync.md` | planned, phase 5 |
 | `report` | `modes/report.md` | planned, phase 5 |
 | `compare` | `modes/compare.md` | planned, phase 5 |

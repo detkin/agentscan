@@ -1,0 +1,55 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "additionalProperties": false,
+ "properties": {
+  "readers": {
+   "items": {
+    "additionalProperties": false,
+    "properties": {
+     "email": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "key": {
+      "pattern": "^age1[0-9a-z]{20,}$",
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "scope": {
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "pattern": "^all$",
+      "type": [
+       "string",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "email",
+     "key",
+     "name",
+     "scope"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  },
+  "schema_version": {
+   "enum": [
+    1
+   ],
+   "type": "integer"
+  }
+ },
+ "required": [
+  "readers",
+  "schema_version"
+ ],
+ "title": "Readers",
+ "type": "object"
+}

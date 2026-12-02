@@ -13,8 +13,8 @@ Lives under the data root, `~/.agentscan/` by default (`AGENTSCAN_HOME` override
 | Path | Holds |
 | --- | --- |
 | `config.json` | Profiles: vault type and location, identity, pinned readers fingerprint |
-| `local/evidence/` | Redacted copies of raw sessions, per source and time window |
-| `local/threads/` | Normalized sessions, including prompt text |
+| `local/threads/` | Normalized, redacted sessions, including prompt text |
+| `local/coverage.jsonl`, `local/batches/` | Scan windows; analysis input regenerated from threads |
 | `local/analysis/` | Episodes, including sensitive ones, and working notes |
 | `local/reports/` | The person's private reports |
 | `local/shared/` | Plaintext of exactly what has been published, kept so it can be re-encrypted |
@@ -29,8 +29,8 @@ A folder or a private git repository. See `docs/PLAN.md` for the full layout.
 
 | Record | Encrypted | May contain | Must never contain |
 | --- | --- | --- | --- |
-| `agentscan.toml` | No | Org name, roster, policy | Anything about a person's work |
-| `readers.toml` | No | Reader names, emails, public keys, scope | Private keys |
+| `agentscan.json` | No | Org name, roster, policy | Anything about a person's work |
+| `readers.json` | No | Reader names, emails, public keys, scope | Private keys |
 | `people/{person}/status.json` | No | Last published, periods covered | Counts or content |
 | `people/{person}/coverage` | Yes | Source, window, session counts | Session content |
 | `people/{person}/episodes` | Yes | Objective, summary, stats, tools, skills, MCP server names | Prompt text, file paths, secrets, sensitive episodes |

@@ -15,8 +15,8 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
 
 ```text
 {vault}/
-  agentscan.toml                     schema_version, org name, roster, sharing policy            [clear]
-  readers.toml                       name, email, age public key, scope (all or named teams)     [clear, protected]
+  agentscan.json                     schema_version, org name, roster, sharing policy            [clear]
+  readers.json                       name, email, age public key, scope (all or named teams)     [clear, protected]
   people/{person}/
     status.json                      last published, periods covered                             [clear]
     coverage/YYYY-MM.jsonl.age       one line per (source, window) scanned
@@ -29,16 +29,16 @@ Decided Dec 2, 2026: storage is one private git repository per team, with each p
   memory/facts.jsonl.age             durable facts about the org, a team or a person
   trends/YYYY-MM.jsonl.age           detected trends with confidence and status
   .agentscan/audit/YYYY-MM.jsonl     who published or generated what, and when                   [clear]
-  .github/CODEOWNERS                 readers.toml and agentscan.toml require owner review
+  .github/CODEOWNERS                 template; see the note on protecting readers.json below
 ```
 
 ## Encryption
 
-- Only readers need a key. A reader runs `age-keygen` once and adds the public key to `readers.toml`.
+- Only readers need a key. A reader runs `age-keygen` once and adds the public key to `readers.json`.
 - Publishing encrypts each file to every reader whose scope covers that person.
 - Each person keeps their own plaintext locally. A publish regenerates and overwrites that person's files for the affected months; nothing is appended to ciphertext.
 - Adding a reader takes effect for old records when each person next publishes, because the tool re-encrypts their history from local plaintext. Removing a reader protects new records only.
-- `readers.toml` sits behind CODEOWNERS and required review. The tool pins its fingerprint locally and stops to ask when it changes.
+- `readers.json` should be protected with a GitHub push ruleset that restricts who may change that one path. A blanket required-review rule would also block every person's direct publish. Independently of GitHub, the tool pins the list's fingerprint locally and stops to ask when it changes.
 - Peers can still see who published, when, and roughly how much.
 - Accepted trade: every clone holds everyone's ciphertext for good. A leaked reader key exposes history up to that point to anyone with a clone.
 - A team that cannot accept that can point each roster entry at a separate private repository. The per-person folder layout is the same.

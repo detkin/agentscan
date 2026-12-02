@@ -2,7 +2,7 @@
 
 agentscan analyzes how people work with AI coding agents. A person collects and analyzes their own sessions locally and may publish a redacted, encrypted summary to a vault. Named readers analyze the vault across people.
 
-**Status:** scaffold. No mode is implemented yet. See `docs/PLAN.md` for the phases. Do not tell a user a mode works until its script and mode file exist and its tests pass.
+**Status:** in development. The router skill lists which modes are ready. `docs/PLAN.md` has the phases and `docs/SPEC.md` is the technical contract. Do not tell a user a mode works until its script and mode file exist and its tests pass.
 
 ## This repository is public
 
@@ -22,7 +22,7 @@ agentscan analyzes how people work with AI coding agents. A person collects and 
 1. Raw sessions and prompt text stay under the user's local data root. They are never written to a vault.
 2. Nothing is published without `scripts/validate.py` passing and the user reading the plaintext and saying yes.
 3. Sensitive episodes are never published. They contribute to a count only.
-4. Shared records are encrypted to the readers listed in the vault's `readers.toml`. If that list changed since the user last confirmed it, stop and show the change before publishing.
+4. Shared records are encrypted to the readers listed in the vault's `readers.json`. If that list changed since the user last confirmed it, stop and show the change before publishing.
 5. Describe, do not grade. No rankings of people, in any output.
 6. When unsure whether something is personal or sensitive, treat it as sensitive.
 
@@ -30,7 +30,9 @@ The full boundary is in `DATA_CONTRACT.md`.
 
 ## Commands
 
-None yet. Phase 1 adds `python3 scripts/agentscan.py` and a test runner.
+- CLI: `python3 scripts/agentscan.py <command>` (see `docs/SPEC.md` for the table)
+- Tests: `make test` (needs `git` and `age`); must pass on Python 3.9 and current
+- Errors: raise `UserError` or `Blocked` from `scripts/errors.py`
 
 ## Conventions
 

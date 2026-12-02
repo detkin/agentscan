@@ -1,0 +1,43 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "additionalProperties": false,
+ "properties": {
+  "actor": {
+   "minLength": 1,
+   "type": "string"
+  },
+  "data": {
+   "type": "object"
+  },
+  "event": {
+   "enum": [
+    "vault.init",
+    "vault.join",
+    "readers.add",
+    "readers.remove",
+    "share.publish",
+    "report.save",
+    "memory.add",
+    "memory.forget",
+    "trend.add"
+   ],
+   "type": "string"
+  },
+  "target": {
+   "type": "string"
+  },
+  "ts": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  }
+ },
+ "required": [
+  "actor",
+  "data",
+  "event",
+  "target",
+  "ts"
+ ],
+ "title": "Audit",
+ "type": "object"
+}

@@ -2,7 +2,7 @@
 
 See how you and your team work with AI coding agents, without sending anyone's sessions to a server.
 
-**Status: scaffold only.** Nothing here runs yet. The design is in [docs/PLAN.md](docs/PLAN.md).
+**Status: in development.** The design is in [docs/PLAN.md](docs/PLAN.md) and the router skill lists which modes are ready. The collector has only been run against synthetic fixtures so far.
 
 ## What it will do
 
@@ -23,7 +23,7 @@ For a team:
 - Raw sessions and prompt text never leave your laptop.
 - The vault holds only manager-safe facts: episode titles and summaries, counts, tools used.
 - The vault is one private git repository. Each person's records are encrypted with [age](https://age-encryption.org) to the public keys of the named readers. Teammates who clone the vault hold ciphertext they cannot read.
-- The list of readers lives in the vault, is protected by required review, and is shown to you before every publish.
+- The list of readers lives in the vault, can be protected by a push rule, is pinned on your machine, and is shown to you before every publish.
 
 What this does not hide from teammates: that you published, when, and roughly how much.
 

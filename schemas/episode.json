@@ -1,0 +1,159 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "additionalProperties": false,
+ "properties": {
+  "active_minutes": {
+   "minimum": 0,
+   "type": "number"
+  },
+  "activity": {
+   "enum": [
+    "coding",
+    "debugging",
+    "review",
+    "testing",
+    "planning",
+    "research",
+    "writing",
+    "data",
+    "ops",
+    "config",
+    "other"
+   ],
+   "type": "string"
+  },
+  "ended": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  },
+  "id": {
+   "pattern": "^[0-9a-f]{16}:[1-9][0-9]*$",
+   "type": "string"
+  },
+  "mcp_servers": {
+   "items": {
+    "type": "string"
+   },
+   "type": "array"
+  },
+  "models": {
+   "items": {
+    "type": "string"
+   },
+   "type": "array"
+  },
+  "objective": {
+   "type": "string"
+  },
+  "ordinal": {
+   "minimum": 1,
+   "type": "integer"
+  },
+  "person": {
+   "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+   "type": "string"
+  },
+  "project": {
+   "type": "string"
+  },
+  "prompts": {
+   "minimum": 0,
+   "type": "integer"
+  },
+  "schema_version": {
+   "enum": [
+    1
+   ],
+   "type": "integer"
+  },
+  "sensitivity": {
+   "enum": [
+    "ok",
+    "sensitive"
+   ],
+   "type": "string"
+  },
+  "signals": {
+   "additionalProperties": {
+    "minimum": 0,
+    "type": "integer"
+   },
+   "type": "object"
+  },
+  "skills": {
+   "items": {
+    "type": "string"
+   },
+   "type": "array"
+  },
+  "source": {
+   "minLength": 1,
+   "type": "string"
+  },
+  "started": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  },
+  "subagents": {
+   "minimum": 0,
+   "type": "integer"
+  },
+  "summary": {
+   "type": "string"
+  },
+  "thread": {
+   "pattern": "^[0-9a-f]{16}$",
+   "type": "string"
+  },
+  "ticket": {
+   "type": "string"
+  },
+  "tokens": {
+   "minimum": 0,
+   "type": "integer"
+  },
+  "tool_calls": {
+   "minimum": 0,
+   "type": "integer"
+  },
+  "work_mix": {
+   "additionalProperties": {
+    "minimum": 0,
+    "type": "integer"
+   },
+   "type": "object"
+  },
+  "work_type": {
+   "type": "string"
+  }
+ },
+ "required": [
+  "active_minutes",
+  "activity",
+  "ended",
+  "id",
+  "mcp_servers",
+  "models",
+  "objective",
+  "ordinal",
+  "person",
+  "project",
+  "prompts",
+  "schema_version",
+  "sensitivity",
+  "signals",
+  "skills",
+  "source",
+  "started",
+  "subagents",
+  "summary",
+  "thread",
+  "ticket",
+  "tokens",
+  "tool_calls",
+  "work_mix",
+  "work_type"
+ ],
+ "title": "Episode",
+ "type": "object"
+}

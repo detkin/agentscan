@@ -1,0 +1,293 @@
+import json
+import os
+import unittest
+
+from tests.helpers import TempHomeCase
+from tests.vault_support import (EXAMPLES, as_home, bare_repo, make_identity, needs_age, needs_git, remote_files,
+                                 remote_git)
+
+import agentscan
+import audit
+import config
+import crypt
+import jsonio
+import paths
+import readers
+import schema
+import store
+from vault import layout, open_vault
+from vault.base import Conflict
+from vault.git import GitVault
+
+
+def count_pushes(vault):
+    """Record every git call the vault makes; returns the list of argument tuples."""
+    calls = []
+    original = vault._git
+
+    def recording(*args, **kwargs):
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    vault._git = recording
+    return calls
+
+
+@needs_git
+class GitVaultCase(TempHomeCase):
+    def setUp(self):
+        TempHomeCase.setUp(self)
+        self.remote = bare_repo(self.tmp)
+        self.home_a = self.data
+        self.home_b = os.path.join(self.tmp, "data-b")
+
+    def user(self, home, email, name, teams=("platform",)):
+        """Create a user in their own data root and return (config, vault), synced."""
+        with as_home(home):
+            cfg = make_identity(email, name, teams)
+            cfg["vault"] = {"type": "git", "url": self.remote}
+            config.save(cfg)
+            vault = open_vault(cfg)
+            vault.sync()
+            return cfg, vault
+
+    def init_vault(self, vault):
+        """What `vault init` writes, reduced to the files these tests need."""
+        vault.write(layout.MANIFEST, jsonio.dumps_json(EXAMPLES["manifest"]).encode("utf-8"))
+        readers.save(vault, readers.empty())
+        vault.write(layout.GITATTRIBUTES, (layout.GITATTRIBUTES_LINE + "\n").encode("utf-8"))
+        vault.commit("chore: initialize vault", [layout.MANIFEST, layout.READERS, layout.GITATTRIBUTES])
+
+
+class GitVaultTest(GitVaultCase):
+    def test_clone_lives_in_the_cache_and_is_locked(self):
+        cfg, vault = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+        self.assertIsInstance(vault, GitVault)
+        with as_home(self.home_a):
+            self.assertEqual(os.path.dirname(vault.root), paths.cache())
+        self.assertRegex(os.path.basename(vault.root), "^vault-[0-9a-f]{12}$")
+        self.assertTrue(os.path.isdir(os.path.join(vault.root, ".git")))
+        self.assertTrue(os.path.isfile(vault.root + ".lock"))
+        self.assertEqual(vault.actor(), "ann.lee@example.com")
+
+    def test_first_commit_on_an_empty_remote_creates_main(self):
+        cfg, vault = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+        self.assertEqual(remote_git(self.remote, "for-each-ref").strip(), "")
+        self.init_vault(vault)
+        self.assertEqual(remote_git(self.remote, "for-each-ref", "--format=%(refname)").split(),
+                         ["refs/heads/main"])
+        self.assertEqual(remote_files(self.remote), [".gitattributes", "agentscan.json", "readers.json"])
+        author = remote_git(self.remote, "log", "-1", "--format=%an <%ae>", "main").strip()
+        self.assertEqual(author, "Ann Lee <ann.lee@example.com>")
+        vault.sync()
+        vault.commit("nothing to do", [layout.MANIFEST])
+        self.assertEqual(remote_git(self.remote, "rev-list", "--count", "main").strip(), "1")
+
+    def test_commit_adds_only_the_given_paths(self):
+        cfg, vault = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+        self.init_vault(vault)
+        vault.write("people/ann-lee-example-com/status.json", b"{}\n")
+        vault.write("people/ann-lee-example-com/stray.txt", b"not committed\n")
+        vault.commit("one file", ["people/ann-lee-example-com/status.json"])
+        self.assertNotIn("people/ann-lee-example-com/stray.txt", remote_files(self.remote))
+        self.assertIn("people/ann-lee-example-com/status.json", remote_files(self.remote))
+        vault.remove("people/ann-lee-example-com/status.json")
+        vault.commit("remove it", ["people/ann-lee-example-com/status.json"])
+        self.assertNotIn("people/ann-lee-example-com/status.json", remote_files(self.remote))
+
+    def test_second_user_joins_and_both_publish_without_conflict(self):
+        cfg_a, vault_a = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+        self.init_vault(vault_a)
+        cfg_b, vault_b = self.user(self.home_b, "bo.kim@example.com", "Bo Kim")
+        self.assertTrue(vault_b.exists(layout.MANIFEST))
+        self.assertNotEqual(vault_a.root, vault_b.root)
+
+        with as_home(self.home_a):
+            vault_a.sync()
+            rel_a = store.write_status(vault_a, cfg_a, ["2026-11"])
+            vault_a.commit("publish ann", [rel_a])
+        with as_home(self.home_b):
+            vault_b.sync()
+            rel_b = store.write_status(vault_b, cfg_b, ["2026-11"])
+            vault_b.commit("publish bo", [rel_b])
+        self.assertEqual(rel_a, "people/ann-lee-example-com/status.json")
+        self.assertEqual(rel_b, "people/bo-kim-example-com/status.json")
+        files = remote_files(self.remote)
+        self.assertIn(rel_a, files)
+        self.assertIn(rel_b, files)
+        vault_a.sync()
+        self.assertEqual(vault_a.list(layout.PEOPLE_DIR), ["ann-lee-example-com", "bo-kim-example-com"])
+        authors = remote_git(self.remote, "log", "--format=%ae", "main").split()
+        self.assertEqual(authors[:2], ["bo.kim@example.com", "ann.lee@example.com"])
+
+    def test_rejected_push_succeeds_after_a_rebase(self):
+        cfg_a, vault_a = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+        self.init_vault(vault_a)
+        cfg_b, vault_b = self.user(self.home_b, "bo.kim@example.com", "Bo Kim")
+
+        # Both have the same starting point. Ann publishes first; Bo does not sync before publishing.
+        with as_home(self.home_a):
+            rel_a = store.write_status(vault_a, cfg_a, ["2026-11"])
+            vault_a.commit("publish ann", [rel_a])
+        with as_home(self.home_b):
+            rel_b = store.write_status(vault_b, cfg_b, ["2026-10"])
+            calls = count_pushes(vault_b)
+            vault_b.commit("publish bo", [rel_b])
+        self.assertEqual(len([c for c in calls if c[0] == "push"]), 2, "expected a rejected push and a retry")
+        self.assertTrue(any("rebase" in c for c in calls))
+        files = remote_files(self.remote)
+        self.assertIn(rel_a, files)
+        self.assertIn(rel_b, files)
+        self.assertTrue(vault_b.exists(rel_a))
+        subjects = remote_git(self.remote, "log", "--format=%s", "main").splitlines()
+        self.assertEqual(subjects, ["publish bo", "publish ann", "chore: initialize vault"])
+
+    def test_two_clones_appending_to_the_same_audit_month_merge(self):
+        cfg_a, vault_a = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+        self.init_vault(vault_a)
+        with as_home(self.home_a):
+            first = audit.append(vault_a, "vault.init", "Example Org", ts="2026-11-01T09:00:00Z")
+            vault_a.commit("audit", [first])
+        cfg_b, vault_b = self.user(self.home_b, "bo.kim@example.com", "Bo Kim")
+
+        with as_home(self.home_a):
+            rel = audit.append(vault_a, "share.publish", "ann-lee-example-com", {"files": 1},
+                               ts="2026-11-28T10:00:00Z")
+            vault_a.commit("publish ann", [rel, store.write_status(vault_a, cfg_a, ["2026-11"])])
+        with as_home(self.home_b):
+            rel_b = audit.append(vault_b, "share.publish", "bo-kim-example-com", {"files": 2},
+                                 ts="2026-11-28T10:00:05Z")
+            self.assertEqual(rel, rel_b)
+            calls = count_pushes(vault_b)
+            vault_b.commit("publish bo", [rel_b, store.write_status(vault_b, cfg_b, ["2026-11"])])
+        self.assertEqual(len([c for c in calls if c[0] == "push"]), 2)
+
+        text = remote_git(self.remote, "show", "main:" + rel)
+        self.assertNotIn("<<<<<<<", text)
+        events = [json.loads(line) for line in text.splitlines()]
+        self.assertEqual(len(events), 3)
+        self.assertEqual(sorted(e["target"] for e in events),
+                         ["Example Org", "ann-lee-example-com", "bo-kim-example-com"])
+        for event in events:
+            self.assertEqual(schema.validate(event, schema.load("audit")), [])
+        vault_a.sync()
+        self.assertEqual(len(audit.read(vault_a, "2026-11")), 3)
+
+    def test_same_file_changed_by_two_people_is_a_conflict_and_leaves_a_clean_clone(self):
+        cfg_a, vault_a = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+        self.init_vault(vault_a)
+        cfg_b, vault_b = self.user(self.home_b, "bo.kim@example.com", "Bo Kim")
+        key = "age1" + "q" * 58
+        readers.save(vault_a, readers.add(readers.empty(), "Rae", "rae@example.com", key, "all"))
+        vault_a.commit("add rae", [layout.READERS])
+        readers.save(vault_b, readers.add(readers.empty(), "Tom", "tom@example.com", key, "all"))
+        with self.assertRaises(Conflict):
+            vault_b.commit("add tom", [layout.READERS])
+        self.assertTrue(issubclass(Conflict, agentscan.UserError))
+        self.assertEqual([r["email"] for r in readers.load(vault_b)["readers"]], ["rae@example.com"])
+        vault_b.sync()
+        readers.save(vault_b, readers.add(readers.load(vault_b), "Tom", "tom@example.com", key, "all"))
+        vault_b.commit("add tom", [layout.READERS])
+        self.assertEqual(len(json.loads(remote_git(self.remote, "show", "main:readers.json"))["readers"]), 2)
+
+    def test_unreachable_remote_is_a_user_error(self):
+        with as_home(self.home_a):
+            cfg = make_identity("ann.lee@example.com", "Ann Lee")
+            vault = open_vault(cfg, {"type": "git", "url": os.path.join(self.tmp, "no-such-repo.git")})
+            with self.assertRaises(agentscan.UserError):
+                vault.sync()
+
+    def test_zero_readers_is_an_error_for_a_git_vault(self):
+        cfg, vault = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+        self.init_vault(vault)
+        with as_home(self.home_a):
+            with self.assertRaises(agentscan.UserError):
+                store.write_person_file(vault, cfg, layout.rel_episodes("2026-11"), b"{}\n")
+        self.assertEqual(vault.list(layout.PEOPLE_DIR), [])
+
+
+@needs_age
+class GitVaultRecordsTest(GitVaultCase):
+    def test_every_record_kind_round_trips_through_push_pull_and_decrypt(self):
+        """Ann publishes one of everything; Rae (a reader) pulls and decrypts; an outsider cannot."""
+        home_r = os.path.join(self.tmp, "data-r")
+        with as_home(home_r):
+            cfg_r, vault_r = self.user(home_r, "rae@example.com", "Rae Diaz", ())
+            reader_key = crypt.keygen()
+            self.init_vault(vault_r)
+            doc = readers.add(readers.load(vault_r), "Rae Diaz", "rae@example.com", reader_key, "all")
+            vault_r.commit("add reader", [readers.save(vault_r, doc)])
+            readers.pin(doc, cfg_r)
+            config.save(cfg_r)
+
+        def line(kind):
+            return (jsonio.canonical_json(EXAMPLES[kind]) + "\n").encode("utf-8")
+
+        def document(kind):
+            return jsonio.dumps_json(EXAMPLES[kind]).encode("utf-8")
+
+        person_files = {layout.rel_coverage("2026-11"): ("coverage", line("coverage")),
+                        layout.rel_episodes("2026-11"): ("episode", line("episode")),
+                        layout.rel_summary("2026-11"): ("summary", document("summary")),
+                        layout.REL_INVENTORY: ("inventory", document("inventory"))}
+        with as_home(self.home_a):
+            cfg_a, vault_a = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+            readers.pin(readers.load(vault_a), cfg_a)
+            config.save(cfg_a)
+            written = [store.write_person_file(vault_a, cfg_a, rel, body)
+                       for rel, (_, body) in sorted(person_files.items())]
+            written.append(store.write_status(vault_a, cfg_a, ["2026-11"], EXAMPLES["status"]["last_published"]))
+            written.append(audit.append(vault_a, "share.publish", config.person(cfg_a), {"files": 4}))
+            vault_a.commit("feat: publish 2026-11", written)
+        self.assertTrue(all(rel.startswith("people/ann-lee-example-com/") for rel in written[:-1]))
+
+        shared = {layout.report_json("2026-11-monthly"): ("report", document("report")),
+                  layout.facts(): ("fact", line("fact")),
+                  layout.trends("2026-11"): ("trend", line("trend"))}
+        with as_home(home_r):
+            vault_r.sync()
+            wrote = [store.write_shared_record(vault_r, cfg_r, rel, body) for rel, (_, body) in sorted(shared.items())]
+            wrote.append(store.write_shared_record(vault_r, cfg_r, layout.report_md("2026-11-monthly"), b"# November\n"))
+            vault_r.commit("feat: save report", wrote)
+
+        # A fresh clone, as the reader: every file is there, encrypted at rest, and opens with the reader key.
+        home_fresh = os.path.join(self.tmp, "data-fresh")
+        with as_home(home_fresh):
+            cfg_f, vault_f = self.user(home_fresh, "rae@example.com", "Rae Diaz", ())
+            identity = os.path.join(home_r, "keys", "reader.key")
+            outsider = os.path.join(self.tmp, "outsider.key")
+            crypt.keygen(outsider)
+            checked = set()
+            for rel_under, (kind, body) in person_files.items():
+                rel = layout.person_file("ann-lee-example-com", rel_under)
+                self.assertTrue(rel.endswith(".age"))
+                self.assertNotEqual(vault_f.read(rel), body)
+                plain = store.read_decrypted(vault_f, rel, identity)
+                self.assertEqual(plain, body)
+                schema.check(json.loads(plain.decode("utf-8").splitlines()[0] if rel_under.endswith(".jsonl")
+                                        else plain.decode("utf-8")), kind)
+                with self.assertRaises(crypt.CryptError):
+                    store.read_decrypted(vault_f, rel, outsider)
+                checked.add(kind)
+            for rel, (kind, body) in shared.items():
+                plain = store.read_decrypted(vault_f, rel, identity)
+                self.assertEqual(plain, body)
+                schema.check(json.loads(plain.decode("utf-8").splitlines()[0] if ".jsonl" in rel
+                                        else plain.decode("utf-8")), kind)
+                with self.assertRaises(crypt.CryptError):
+                    store.read_decrypted(vault_f, rel, outsider)
+                checked.add(kind)
+            self.assertEqual(store.read_decrypted(vault_f, layout.report_md("2026-11-monthly"), identity),
+                             b"# November\n")
+            for kind, rel in (("status", layout.status("ann-lee-example-com")), ("manifest", layout.MANIFEST),
+                              ("readers", layout.READERS)):
+                schema.check(json.loads(vault_f.read(rel).decode("utf-8")), kind)
+                checked.add(kind)
+            for event in audit.read(vault_f, layout.month_of(jsonio.now_iso())):
+                schema.check(event, "audit")
+                checked.add("audit")
+            self.assertEqual(sorted(checked), schema.names())
+
+
+if __name__ == "__main__":
+    unittest.main()

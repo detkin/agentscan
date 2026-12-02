@@ -1,0 +1,422 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "additionalProperties": false,
+ "properties": {
+  "augmentations": {
+   "items": {
+    "additionalProperties": false,
+    "properties": {
+     "calls": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "kind": {
+      "enum": [
+       "skill",
+       "mcp",
+       "agent"
+      ],
+      "type": "string"
+     },
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "sessions": {
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "calls",
+     "kind",
+     "name",
+     "sessions"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  },
+  "generated_at": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+   "type": "string"
+  },
+  "habits": {
+   "additionalProperties": false,
+   "properties": {
+    "build_runs": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "clears": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "commits": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "compactions": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "interrupts": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "peak_parallel_sessions": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "plan_mode_uses": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "prs": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "subagent_launches": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "test_runs": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "todo_uses": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "tool_calls_per_prompt": {
+     "minimum": 0,
+     "type": "number"
+    },
+    "verified_edit_share": {
+     "maximum": 1,
+     "minimum": 0,
+     "type": [
+      "number",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "build_runs",
+    "clears",
+    "commits",
+    "compactions",
+    "interrupts",
+    "peak_parallel_sessions",
+    "plan_mode_uses",
+    "prs",
+    "subagent_launches",
+    "test_runs",
+    "todo_uses",
+    "tool_calls_per_prompt",
+    "verified_edit_share"
+   ],
+   "type": "object"
+  },
+  "narrative": {
+   "additionalProperties": false,
+   "properties": {
+    "patterns": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "evidence": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "evidence",
+       "name"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "try_next": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "title": {
+        "type": "string"
+       },
+       "why": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "title",
+       "why"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "workflows": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "description": {
+        "type": "string"
+       },
+       "episodes": {
+        "minimum": 0,
+        "type": "integer"
+       },
+       "title": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "description",
+       "episodes",
+       "title"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "patterns",
+    "try_next",
+    "workflows"
+   ],
+   "type": "object"
+  },
+  "period": {
+   "pattern": "^\\d{4}-\\d{2}$",
+   "type": "string"
+  },
+  "person": {
+   "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+   "type": "string"
+  },
+  "private": {
+   "additionalProperties": false,
+   "properties": {
+    "episodes": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "sessions": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "tool_calls": {
+     "minimum": 0,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "episodes",
+    "sessions",
+    "tool_calls"
+   ],
+   "type": "object"
+  },
+  "scanner_version": {
+   "minLength": 1,
+   "type": "string"
+  },
+  "schema_version": {
+   "enum": [
+    1
+   ],
+   "type": "integer"
+  },
+  "sources": {
+   "items": {
+    "additionalProperties": false,
+    "properties": {
+     "episodes": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "has_token_data": {
+      "type": "boolean"
+     },
+     "sessions": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "source": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "tokens": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "tool_calls": {
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "episodes",
+     "has_token_data",
+     "sessions",
+     "source",
+     "tokens",
+     "tool_calls"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  },
+  "task_types": {
+   "items": {
+    "additionalProperties": false,
+    "properties": {
+     "active_minutes": {
+      "minimum": 0,
+      "type": "number"
+     },
+     "activity": {
+      "enum": [
+       "coding",
+       "debugging",
+       "review",
+       "testing",
+       "planning",
+       "research",
+       "writing",
+       "data",
+       "ops",
+       "config",
+       "other"
+      ],
+      "type": "string"
+     },
+     "episodes": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "tool_calls": {
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "active_minutes",
+     "activity",
+     "episodes",
+     "tool_calls"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  },
+  "totals": {
+   "additionalProperties": false,
+   "properties": {
+    "active_days": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "active_minutes": {
+     "minimum": 0,
+     "type": "number"
+    },
+    "episodes": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "projects": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "prompts": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "sessions": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "tokens": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "tool_calls": {
+     "minimum": 0,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "active_days",
+    "active_minutes",
+    "episodes",
+    "projects",
+    "prompts",
+    "sessions",
+    "tokens",
+    "tool_calls"
+   ],
+   "type": "object"
+  },
+  "work_mix": {
+   "additionalProperties": {
+    "minimum": 0,
+    "type": "integer"
+   },
+   "type": "object"
+  },
+  "work_types": {
+   "items": {
+    "additionalProperties": false,
+    "properties": {
+     "active_minutes": {
+      "minimum": 0,
+      "type": "number"
+     },
+     "episodes": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "label": {
+      "type": "string"
+     },
+     "tool_calls": {
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "active_minutes",
+     "episodes",
+     "label",
+     "tool_calls"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
+ "required": [
+  "augmentations",
+  "generated_at",
+  "habits",
+  "narrative",
+  "period",
+  "person",
+  "private",
+  "scanner_version",
+  "schema_version",
+  "sources",
+  "task_types",
+  "totals",
+  "work_mix",
+  "work_types"
+ ],
+ "title": "Summary",
+ "type": "object"
+}
