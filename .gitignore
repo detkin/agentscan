@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# agentscan: user data must never be committed to this repository.
+.agentscan/
+/local/
+/cache/
+*.age
+*.key
