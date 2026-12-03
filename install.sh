@@ -42,6 +42,8 @@ EOF
 }
 
 absolute() {
+  # A literal leading "~" is matched on purpose: it arrives unexpanded when quoted on the command line.
+  # shellcheck disable=SC2088
   case $1 in
     /*) printf '%s\n' "$1" ;;
     "~") printf '%s\n' "$HOME" ;;
