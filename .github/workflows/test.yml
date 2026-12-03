@@ -26,7 +26,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install age
-        run: sudo apt-get update && sudo apt-get install -y age
+      # age encrypts; OpenSSH's ssh-keygen signs and verifies key changes (-Y, OpenSSH 8.1 or newer).
+      - name: Install age and OpenSSH
+        run: sudo apt-get update && sudo apt-get install -y age openssh-client
+      - name: Check that ssh-keygen signs
+        run: |
+          ssh -V
+          cd "$(mktemp -d)"
+          ssh-keygen -q -t ed25519 -N "" -C "" -f key
+          echo agentscan > message
+          ssh-keygen -Y sign -f key -n agentscan-ci message
+          echo "ci namespaces=\"agentscan-ci\" $(cat key.pub)" > allowed
+          ssh-keygen -Y verify -f allowed -I ci -n agentscan-ci -s message.sig < message
       - name: Run tests
         run: make test
+        env:
+          # With this set the tests fail, and do not skip, when age or ssh-keygen is missing.
+          AGENTSCAN_REQUIRE_BINARIES: "1"

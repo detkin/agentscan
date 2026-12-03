@@ -4,13 +4,32 @@ import contextlib
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 from tests import helpers  # noqa: F401  (puts scripts/ on sys.path)
 
-HAVE_AGE = bool(shutil.which("age") and shutil.which("age-keygen"))
+def _ssh_keygen_signs():
+    """True when ssh-keygen is installed and signs and verifies (`-Y`, OpenSSH 8.1 or newer)."""
+    import sigs  # noqa: PLC0415
+    scratch = tempfile.mkdtemp(prefix="agentscan-sigs-")
+    try:
+        return sigs.check(scratch)[0]
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+HAVE_AGE_ONLY = bool(shutil.which("age") and shutil.which("age-keygen"))
+HAVE_SSH_KEYGEN = _ssh_keygen_signs()
+# Every scope key comes with a signing key, so anything that makes a reader needs both tools.
+HAVE_AGE = HAVE_AGE_ONLY and HAVE_SSH_KEYGEN
 HAVE_GIT = bool(shutil.which("git"))
-needs_age = unittest.skipUnless(HAVE_AGE, "the age and age-keygen binaries are not installed")
+needs_age_only = unittest.skipUnless(HAVE_AGE_ONLY, "the age and age-keygen binaries are not installed")
+needs_ssh_keygen = unittest.skipUnless(
+    HAVE_SSH_KEYGEN, "ssh-keygen is not installed or has no -Y sign/verify (OpenSSH 8.1 or newer is needed)")
+needs_age = unittest.skipUnless(
+    HAVE_AGE, "scope keys need the age and age-keygen binaries and an ssh-keygen with -Y sign/verify (OpenSSH 8.1 "
+              "or newer); %s missing" % ("ssh-keygen is" if HAVE_AGE_ONLY else "age is"))
 needs_git = unittest.skipUnless(HAVE_GIT, "the git binary is not installed")
 
 TS = "2026-11-28T10:00:00Z"

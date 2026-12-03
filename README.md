@@ -53,7 +53,7 @@ Most teams know how much they spend on AI coding agents and very little about ho
 
 - **No server.** A team vault is a private git repository you already know how to host. There is no service to deploy, no account to create and nothing that phones home.
 - **Raw prompts stay local.** Sessions and prompt text are read and analyzed on your laptop and are never written to a vault. A validator checks every publish for secrets, email addresses and file paths.
-- **Encrypted, and only named readers hold the key.** What you share is encrypted with [age](https://age-encryption.org) to the vault's keys, which only its readers hold. Teammates with access to the repository hold your files and cannot open them. A reader can only be added by someone who already is one, and you are told when that happens.
+- **Encrypted, and only named readers hold the key.** What you share is encrypted with [age](https://age-encryption.org) to the vault's keys, which only its readers hold. Teammates with access to the repository hold your files and cannot open them. A reader can only be added by someone who already is one, and you are told when that happens. A replaced key has to be signed by the one before it, or your tool stops and asks you.
 - **Works across 15+ agent tools.** One collector reads Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, Kiro, OpenCode, Cline and more, so a person who uses three tools gets one picture.
 - **Set up once.** Session hooks in your agents keep the data current after that. You choose whether that includes sharing, and you can turn it off with one command.
 - **Describes, does not grade.** Reports say what people worked on and which habits show up. People are listed alphabetically and no output ranks them.
@@ -89,7 +89,7 @@ python3 scripts/agentscan.py auto disable                                     # 
 
 ### For a team
 
-One or more people act as **readers**: whoever writes the team report. Everyone else publishes. git and [age](https://github.com/FiloSottile/age) are needed from here on.
+One or more people act as **readers**: whoever writes the team report. Everyone else publishes. git, [age](https://github.com/FiloSottile/age) and OpenSSH's `ssh-keygen` (8.1 or newer, already on most machines) are needed from here on.
 
 **The first reader creates the vault and their key.** Start from an empty private repository that the whole team can push to.
 
@@ -128,6 +128,7 @@ If you own the vault, read [the admin guide](docs/admin.md) before inviting peop
 - **Goes to the vault, encrypted:** per piece of work, a one-line objective, a short summary and counts (minutes, prompts, tool calls, tokens), plus a monthly summary and the names of the tools, skills and MCP servers you use.
 - **Visible to everyone with access to the repository:** the roster, the readers list, and that you published, when and roughly how much.
 - **Who can read:** the readers who hold the vault's keys. `share show` lists them by name before every publish. The vault's owners can add a reader without asking you, that reader can open what you already published, and you are told.
+- **When a key is replaced:** the new key must be signed by the old one, which only its holders can do. Your tool checks that and tells you. A key that is not signed, such as one pushed by someone who holds no key, is never used for you until you confirm it yourself.
 - **The automatic-mode trade:** with automatic sharing on, the privacy gate still checks every publish, but nobody reads the text before it goes.
 
 [Privacy](docs/privacy.md) has the full page: every field, the gate's rules and the limits.

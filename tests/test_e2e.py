@@ -1195,8 +1195,14 @@ class SecondManagerTest(unittest.TestCase):
             result = run(user, "share", "publish", "--yes")
             self.assertTrue(result["committed"] and result["reencrypted_all"], user.slug)
             self.assertEqual([e["kind"] for e in result["reader_changes"]], ["rotated", "removed"])
-            self.assertIn("rotated from generation 1 to 2 by %s <%s>" % (rae.name, rae.email),
-                          cli(user, "auto", "notice")[1])
+            self.assertEqual(result["reader_changes"][0]["signature"], "verified")
+            told = cli(user, "auto", "notice")[1]
+            self.assertIn("rotated from generation 1 to 2 by %s <%s>" % (rae.name, rae.email), told)
+            self.assertIn("verified: signed by the previous key", told)
+        # The vault says which key signed which: generation 2 carries a signature made with generation 1.
+        listed = json.loads(remote_git(self.remote, "show", "main:keys/scopes.json"))["scopes"]
+        self.assertEqual([(e["generation"], (e["endorsement"] or {}).get("generation")) for e in listed],
+                         [(1, None), (2, 1)])
         self.assertEqual(run(mia, "sync")["counts"]["unreadable"], 3)
         after = run(rae, "sync")
         self.assertEqual((after["counts"]["published"], after["counts"]["unreadable"]), (3, 0))

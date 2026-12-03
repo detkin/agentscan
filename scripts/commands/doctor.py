@@ -10,7 +10,9 @@ import output
 import paths
 import access
 import readers
+import rotations
 import scopekeys
+import sigs
 from errors import UserError
 from vault import layout, open_vault
 
@@ -47,6 +49,12 @@ def run_checks():
         needed = binary != "git" or vault_kind == "git"
         add("binary:" + binary, OK if found else (FAIL if needed else WARN),
             found or ("not found on PATH" + ("" if needed else " (only needed for git vaults)")))
+
+    # Signing and checking key changes. A person needs it the moment a key of their vault changes
+    # (without it their tool stops and asks), a reader for every key they make.
+    signs, detail = sigs.check() if shutil.which(sigs.BINARY) else (False, "")
+    add("binary:ssh-keygen", OK if signs else FAIL,
+        detail or "not found on PATH; needed to sign and to check changes of the vault's keys: " + sigs.INSTALL)
 
     if cfg is None:
         return checks
@@ -89,7 +97,13 @@ def run_checks():
         try:
             found = access.review(vault, cfg)
             said = "%d scope key(s) pinned; policy for changes: %s" % (len(found["encrypt_set"]), found["policy"])
-            if found["state"] == access.MATCH:
+            unsigned = [e["scope"] for e in found["encrypt_set"] if not e.get("signing_key")]
+            if found["state"] == access.MATCH and unsigned:
+                add("readers-pin", WARN, "%s; the key of %s was made before key changes were signed, so its next "
+                                         "rotation cannot be checked against it. A reader closes that with: "
+                                         "agentscan.py readers rotate --scope %s"
+                    % (said, ", ".join("`%s`" % s for s in unsigned), unsigned[0]))
+            elif found["state"] == access.MATCH:
                 add("readers-pin", OK, said)
             elif found["state"] == access.ACCEPTED:
                 add("readers-pin", WARN, "the keys your files are encrypted to changed; the vault's policy lets "
@@ -154,14 +168,21 @@ def scope_key_check(vault):
               for w in view["listed_without_key"]]
     ring = scopekeys.Keyring(vault, scopes_doc=sdoc, readers_doc=rdoc)
     problems += ["your wrapped key does not open: %s" % text for text in ring.problems]
+    problems += ["scope `%s` generation %d %s: it was not made by someone who held the key before it. Nobody "
+                 "should confirm it" % (row["scope"], row["generation"], row["signed"])
+                 for row in view["history"] if row.get("signature_state") in (rotations.BAD, rotations.MISSING)]
+    problems += ["%s lists generation %d of scope `%s` more than once: two keys claim one generation, which "
+                 "agentscan never writes" % (layout.SCOPES, generation, scope)
+                 for scope, generation in scopekeys.duplicates(sdoc)]
+    notes += ["your copy %s" % text for text in ring.cannot_sign]
     for (scope, generation), secret in sorted(ring.secrets.items()):
         try:
             scopekeys.verified_holders(vault, scope, generation, secret)
         except UserError as exc:
             problems.append(str(exc))
-    rotations = len([row for row in view["history"] if row["generation"] > 1])
+    rotated = len([row for row in view["history"] if row["generation"] > 1])
     said = "%d scope(s), %d rotation(s) so far; this machine's reader key opens %d key generation(s)" % (
-        len(view["scopes"]), rotations, len(ring.secrets))
+        len(view["scopes"]), rotated, len(ring.secrets))
     if problems:
         return FAIL, "; ".join(problems + notes), view
     if notes:

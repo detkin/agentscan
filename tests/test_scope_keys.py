@@ -18,6 +18,7 @@ import config
 import jsonio
 import scopekeys
 import share
+import sigs
 from vault import layout, open_vault
 
 BO = "bo-kim-example-com"
@@ -548,6 +549,7 @@ class ReplacedKeyTest(ScopeKeyCase):
             if new_generation:
                 entry["retired"] = "2026-12-01T00:00:00Z"
                 doc["scopes"].append({"scope": "all", "generation": 2, "public_key": public,
+                                      "signing_key": sigs.generate(self.tmp)[0], "endorsement": None,
                                       "created": "2026-12-01T00:00:00Z", "created_by": "rae@example.com"})
                 if fake_holder:                                          # anyone can encrypt to Rae's public key
                     folder = os.path.join(work, "keys", "all", "2")
@@ -571,18 +573,28 @@ class ReplacedKeyTest(ScopeKeyCase):
         self.assertIn("rotated from generation 1 to 2 by Mal Lory <mal@example.com>", err)
         self.assertEqual(self.head(), head)
 
-    def test_under_notify_it_goes_through_and_the_notice_says_who_and_when(self):
-        # This is the documented limit of `notify`: push access to keys/ decides who reads future data.
-        # What the tool guarantees is that it is loud, for the person and for the real readers.
-        self.replace_key(new_generation=True)
+    def test_under_notify_it_is_blocked_too_and_the_notice_says_who_and_when(self):
+        # Until key changes were signed this went through under `notify`: push access to keys/ decided
+        # who read future data. Mal holds no key, so nothing signs his generation, and Bo's tool stops.
+        public = self.replace_key(new_generation=True)
+        head = self.head()
         self.rebuild("bo", episodes=support.DEFAULT_EPISODES[:2])
-        result = self.publish("bo")
-        self.assertTrue(result["committed"] and result["reencrypted_all"])
-        rotation = result["reader_changes"][0]
-        self.assertEqual((rotation["kind"], rotation["by"], rotation["by_source"]),
-                         ("rotated", "Mal Lory <mal@example.com>", "git author"))
+        code, out, err = self.cli("share", "publish", "--yes", "--json", home=self.home("bo"))
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("NOT SIGNED BY THE PREVIOUS KEY: the key of scope `all` was rotated from generation 1 to 2 "
+                      "by Mal Lory <mal@example.com> on ", err)
+        self.assertIn("(git author)", err)
+        self.assertEqual(self.head(), head)
+        mine = self.run_json("readers", "list", home=self.home("bo"))
+        rotation = mine["pin_changes"][0]
+        self.assertEqual((mine["pin"], rotation["kind"], rotation["signature"], rotation["by"],
+                          rotation["by_source"], rotation["public_key"]),
+                         ("blocked", "rotated", "not-signed", "Mal Lory <mal@example.com>", "git author", public))
+        self.assertEqual([(e["scope"], e["generation"]) for e in mine["pinned_scopes"]], [("all", 1)])
+        _watch_is_due(self.home("bo"))
         line = self.notice("bo")
-        self.assertIn("the readers of your data changed: the key of scope `all` was rotated from generation 1 to 2 "
+        self.assertIn("need your confirmation", line)
+        self.assertIn("NOT SIGNED BY THE PREVIOUS KEY: the key of scope `all` was rotated from generation 1 to 2 "
                       "by Mal Lory <mal@example.com> on %s (git author)" % rotation["at"], line)
         code, out, _ = self.cli("vault", "status", home=self.home("bo"))
         self.assertIn("all generation 2: created 2026-12-01T00:00:00Z by rae@example.com (commit by Mal Lory "
@@ -593,13 +605,19 @@ class ReplacedKeyTest(ScopeKeyCase):
         check = dict((c["check"], c) for c in json.loads(out)["checks"])["scope-keys"]
         self.assertEqual(check["status"], "fail")
         self.assertIn("your wrapped key does not open: keys/all/2/rae-example-com.age", check["detail"])
-        self.assertEqual(self.states("rae")[BO], "unreadable")
+        self.assertEqual(self.states("rae")[BO], "published")            # what Bo published before still opens
         self.assertEqual(self.ring("rae").held(), [{"scope": "all", "generation": 1}])
 
     def test_a_new_generation_nobody_holds_is_refused_and_doctor_flags_it(self):
         self.replace_key(new_generation=True, fake_holder=False)
         head = self.head()
         self.rebuild("bo", episodes=support.DEFAULT_EPISODES[:2])
+        code, _out, err = self.cli("share", "publish", "--yes", home=self.home("bo"))
+        self.assertEqual(code, 2)
+        self.assertIn("NOT SIGNED BY THE PREVIOUS KEY", err)
+        self.assertEqual(self.head(), head)
+        # Even a person who confirms it by mistake publishes nothing to a key no reader holds.
+        self.run_json("readers", "confirm", home=self.home("bo"))
         code, _out, err = self.cli("share", "publish", "--yes", home=self.home("bo"))
         self.assertEqual(code, 1)
         self.assertIn("nobody in readers.json holds it", err)
@@ -641,13 +659,17 @@ class SecretsStayWrappedTest(ScopeKeyCase):
             dirs[:] = [d for d in dirs if d != ".git"]
             for name in names:
                 with open(os.path.join(folder, name), "rb") as handle:
-                    self.assertNotIn(b"AGE-SECRET-KEY", handle.read(), os.path.join(folder, name))
+                    data = handle.read()
+                self.assertNotIn(b"AGE-SECRET-KEY", data, os.path.join(folder, name))
+                self.assertNotIn(b"OPENSSH PRIVATE KEY", data, os.path.join(folder, name))
         grep = subprocess.run(["git", "grep", "-l", "AGE-SECRET-KEY"], cwd=fresh, stdout=subprocess.PIPE)
         self.assertEqual((grep.returncode, grep.stdout), (1, b""))
         log = subprocess.run(["git", "log", "-p", "--all", "--binary"], cwd=fresh, stdout=subprocess.PIPE,
                              check=True).stdout
         self.assertGreater(len(log), 5000)
         self.assertNotIn(b"AGE-SECRET-KEY", log)
+        self.assertNotIn(b"OPENSSH PRIVATE KEY", log)
+        self.assertIn(b"BEGIN SSH SIGNATURE", log)                       # the signatures are public, and there
         every = subprocess.run(["git", "rev-list", "--all"], cwd=fresh, stdout=subprocess.PIPE, check=True)
         for commit in every.stdout.decode("ascii").split():
             found = subprocess.run(["git", "grep", "-l", "AGE-SECRET-KEY", commit], cwd=fresh,
@@ -669,7 +691,9 @@ class SecretsStayWrappedTest(ScopeKeyCase):
                     continue
                 for name in names:
                     with open(os.path.join(folder, name), "rb") as handle:
-                        self.assertNotIn(b"AGE-SECRET-KEY", handle.read(), os.path.join(folder, name))
+                        data = handle.read()
+                    self.assertNotIn(b"AGE-SECRET-KEY", data, os.path.join(folder, name))
+                    self.assertNotIn(b"OPENSSH PRIVATE KEY", data, os.path.join(folder, name))
 
 
 class LegacyVaultTest(ScopeKeyCase):
@@ -829,16 +853,30 @@ class LastReaderTest(AdminCase):
         # The new key does not open what was published to the retired generation.
         self.assertEqual(set(self.opens(self.ring("rae"), before).values()), set([False]))
         self.assertEqual(self.states("rae")[BO], "unreadable")
+        self.assertIn("Nothing could sign the new key of `all`", out)
+        self.assertIn("stopped, under both policies, until they run `readers confirm`", out)
         # Both people's tools see a rotation: the one that still had the old key pinned, and the one
-        # that had already seen the scope go.
+        # that had already seen the scope go. Nobody held the retired key, so nothing signed the new
+        # one, and retiring a key and adding another is also what someone with push access and no key
+        # could do. Both tools stop under `notify` until their owner confirms.
         for who in ("bo", "cy"):
-            change = self.run_json("readers", "list", home=self.home(who))["pin_changes"][0]
+            mine = self.run_json("readers", "list", home=self.home(who))
+            change = mine["pin_changes"][0]
             self.assertEqual((change["kind"], change["scope"], change["generation"], change.get("after_retired")),
                              ("rotated", "all", 2, True), who)
+            self.assertEqual((mine["pin"], change["signature"]), ("blocked", "not-signed"), who)
         said = self.told("cy")
+        self.assertIn("NOT SIGNED BY THE PREVIOUS KEY", said)
         self.assertIn("scope `all` has a key again (generation 2", said)
         self.assertIn("after generation 1 was retired", said)
         self.assertIn("not readable with the new key until your next publish", said)
+        head = self.head()
+        code, _out, err = self.cli("share", "publish", "--yes", home=self.home("bo"))
+        self.assertEqual(code, 2)
+        self.assertIn("NOT SIGNED BY THE PREVIOUS KEY", err)
+        self.assertEqual(self.head(), head)
+        for who in ("bo", "cy"):
+            self.run_json("readers", "confirm", home=self.home(who))
         result = self.publish("bo")
         self.assertTrue(result["committed"] and result["reencrypted_all"])
         self.assertEqual(self.states("rae")[BO], "published")

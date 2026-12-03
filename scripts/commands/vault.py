@@ -162,6 +162,7 @@ def init(args):
 
     _twice(vault, step)
     doc = readers.load(vault)
+    access.entering(cfg, settings)
     cfg["vault"] = settings
     if doc.get("readers"):
         cfg["pinned_scopes"] = None
@@ -241,6 +242,7 @@ def join(args):
 
     _twice(vault, step)
     doc = readers.load(vault)
+    access.entering(cfg, settings)
     cfg["vault"] = settings
     aud = access.pin(vault, cfg)
     config.save(cfg)
@@ -262,8 +264,9 @@ def join(args):
     result["team_renames"] = [{"typed": a, "stored": b} for a, b in renamed]
     result["team_notes"] = access.team_notes(vault, result["teams"])
     lines.append("A reader added later can open what you publish without asking you; you are told. When a key "
-                 "is rotated you are %s (vault policy readers_changes: %s). A key replaced with `readers "
-                 "recover` always waits for your confirmation."
+                 "is rotated, your tool checks that the new key is signed by the one you see now, and you are %s "
+                 "(vault policy readers_changes: %s). A new key that is not signed by the previous one, and a "
+                 "key replaced with `readers recover`, always wait for your confirmation."
                  % ("asked to confirm before your next publish" if result["readers_changes"] == access.CONFIRM
                     else "told and your publishing carries on", result["readers_changes"]))
     lines += _session_lines()
@@ -372,9 +375,11 @@ def status(args):
     lines.append("Readers (%d):" % len(doc["readers"]))
     lines += _reader_lines(doc)
     lines += access.overview_lines(view)
-    lines.append("When a key changes, people are %s (policy readers_changes: %s)." % (
-        "asked to confirm" if result["readers_changes"] == access.CONFIRM else "told and keep publishing",
-        result["readers_changes"]))
+    lines.append("When a key changes and the new key is signed by the one before it, people are %s (policy "
+                 "readers_changes: %s). A new key that is not signed always waits for each person's "
+                 "confirmation." % (
+                     "asked to confirm" if result["readers_changes"] == access.CONFIRM else "told and keep publishing",
+                     result["readers_changes"]))
     lines.append("Your pinned keys: %s" % {
         access.MATCH: "match", access.ACCEPTED: "differ; the policy lets the new keys through at your next publish",
         access.BLOCKED: "DO NOT MATCH; review and run: agentscan.py readers confirm",
@@ -529,7 +534,10 @@ def policy(args):
              "  when a scope key is rotated or a scope gets its first key (readers_changes): %s"
              % ("confirm: each person's next publish waits until they run `readers confirm`"
                 if key_policy == access.CONFIRM else
-                "notify: people are told who changed it and keep publishing"),
+                "notify: each person's tool checks that the new key is signed by the one before it, tells them "
+                "who changed it, and they keep publishing"),
+             "  a new key that is not signed by the previous one, or that was made with `readers recover`: each "
+             "person's next publish waits until they run `readers confirm`, under both settings",
              "Your own setting (config set --share-projects): %s" % _on_off(mine),
              "Project and ticket names are in what you share: %s (both must be on)"
              % ("yes" if result["projects_shared"] else "no")]
@@ -561,8 +569,10 @@ def register(sub):
                                "turn on their own `config set --share-projects on`")
     p_policy.add_argument("--readers-changes", dest="readers_changes", metavar="notify|confirm",
                           help="what a person's tool does when a scope key is rotated or a scope gets its first "
-                               "key: tell them and carry on (notify, the default), or stop their next publish "
-                               "until they run `readers confirm` (confirm). Adding a reader never needs either")
+                               "key, and the new key is signed by the one before it: tell them and carry on "
+                               "(notify, the default), or stop their next publish until they run `readers "
+                               "confirm` (confirm). A key that is not signed always stops. Adding a reader "
+                               "never needs either")
     output.add_json_flag(p_policy)
     p_policy.set_defaults(func=policy)
     p_types = inner.add_parser("work-types", help="show or set the work-type labels everyone in the vault uses")

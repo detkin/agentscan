@@ -4,7 +4,7 @@ For everyone, once per machine. Sets the profile and sharing preference, creates
 
 ## 1. Check the machine
 
-- Run `doctor --json`. If a `binary:*` check is `fail`, tell the user what to install (`age` ships `age-keygen`; `git` is only needed for a team vault) and stop until it passes.
+- Run `doctor --json`. If a `binary:*` check is `fail`, tell the user what to install (`age` ships `age-keygen`; `git` is only needed for a team vault; `binary:ssh-keygen` needs OpenSSH 8.1 or newer, which checks that a new vault key is signed by the old one) and stop until it passes.
 - `warn` on `identity` and `vault` is expected before setup.
 
 ## 2. Profile
@@ -64,7 +64,9 @@ After a join, say these things plainly, in this order:
 
 - These are the people who can open what you publish today.
 - The vault's owners can add a reader later without asking you. A new reader can open everything you have published, not only what comes after. `share show` always lists who can read. How soon you hear about a change depends on step 6: with a session-start hook, at the start of your next coding-agent session; with no hook, at your next `share show`, publish, or run of any agentscan mode.
-- If a reader is removed, the keys are replaced. You will be told who did it. With `readers_changes` `confirm`, your next publish waits until you have looked.
+- If a reader is removed, the keys are replaced. Your tool checks that the new key is signed with the old one, which only someone who held the old key can do, and tells you who did it. With `readers_changes` `confirm`, your next publish waits until you have looked.
+- A new key that is not signed by the old one is never accepted for you. Your tool stops, says so, and waits for your confirmation, whatever the policy. Do not confirm such a change until the vault's owner has told you it was meant.
+- The keys you are shown now are the starting point: your tool takes them as they are, and checks every later change against them.
 - If a key is ever lost and replaced without the old one (`readers recover`), your tool always waits for your confirmation, whatever the policy, and tells you who did it.
 
 Also from the join output:

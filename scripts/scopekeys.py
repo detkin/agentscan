@@ -12,6 +12,12 @@ wrapped to, sealed with an HMAC keyed from the scope's private key. Only someone
 can write a list that verifies, so a rotation hands the next generation to that list and never to
 a readers.json entry somebody typed in.
 
+Each generation also has an ed25519 signing key pair. Its public half is listed beside the age
+public key (`signing_key`); its private half is wrapped in the same files as the age private key,
+on the lines after it, so exactly the people who can decrypt for a generation can sign for it. The
+next generation is signed with it (scripts/rotations.py), which is how a person's tool tells a
+rotation made by a holder from a key someone with push access put in.
+
 Unwrapped keys live in memory for the length of one command. `age` only reads identities from a
 file, so for each decryption they are written to a 0600 file under the data root's keys folder and
 deleted straight after (agecrypt.decrypt). They are never written to a vault.
@@ -28,7 +34,9 @@ import config as config_mod
 import jsonio
 import paths
 import readers
+import rotations
 import schema
+import sigs
 import teams as team_names
 from errors import UserError
 from vault import layout
@@ -84,6 +92,16 @@ def generations(doc, scope):
     return sorted((e for e in doc["scopes"] if e["scope"] == scope), key=lambda e: e["generation"])
 
 
+def duplicates(doc):
+    """[(scope, generation)] listed more than once. agentscan never writes that: two keys claiming
+    one generation is a fork in the scope's history."""
+    seen, found = set(), set()
+    for entry in doc["scopes"]:
+        key = (entry["scope"], entry["generation"])
+        (found if key in seen else seen).add(key)
+    return sorted(found, key=lambda k: (k[0] != ALL, k[0], k[1]))
+
+
 def current(doc, scope):
     """The generation people encrypt to now: the newest one, unless the scope was retired."""
     found = generations(doc, scope)
@@ -98,16 +116,75 @@ def encrypt_set(doc, teams):
         entry = current(doc, scope)
         if entry:
             found.append({"scope": scope, "generation": entry["generation"], "public_key": entry["public_key"]})
+            if entry.get("signing_key"):
+                found[-1]["signing_key"] = entry["signing_key"]
     return found
 
 
 def fingerprint(entries):
-    """sha256 over a set of scope keys (scope, generation, public key). Changes when any of them does."""
+    """sha256 over a set of scope keys (scope, generation, public key, signing key). Changes when any
+    of them does."""
     return hashlib.sha256(jsonio.canonical_json(sorted(entries, key=lambda e: e["scope"])).encode("utf-8")).hexdigest()
 
 
+class Secret(object):
+    """The private half of one scope generation: the age secret key and, for a generation that has
+    one, the private signing key. Held in memory only; `text()` is what gets wrapped."""
+
+    def __init__(self, key, signing=""):
+        self.key, self.signing = (key or "").strip(), (signing or "").strip()
+
+    def text(self):
+        return self.key + "\n" + (self.signing + "\n" if self.signing else "")
+
+    @classmethod
+    def parse(cls, text):
+        """From the plaintext of a wrapped copy: the first line is the age key, an OpenSSH private
+        key block after it is the signing key (absent for a generation made before signing)."""
+        lines = (text or "").strip().splitlines()
+        key = lines[0].strip() if lines else ""
+        rest = "\n".join(lines[1:])
+        signing = ""
+        if sigs.PRIVATE_BEGIN in rest and sigs.PRIVATE_END in rest:
+            signing = sigs.PRIVATE_BEGIN + rest.split(sigs.PRIVATE_BEGIN, 1)[1].split(sigs.PRIVATE_END, 1)[0] \
+                + sigs.PRIVATE_END
+        return cls(key, signing)
+
+
+def endorse(doc, entry, ring):
+    """Sign a generation just added to `doc` with the key that vouches for it, when there is one.
+
+    A rotation is signed by the generation before it. A team scope with no generation before it that
+    can sign (its first key, or a key made after the scope was retired) is signed by the current
+    `all` key. In both cases `ring` must hold the signer, which the callers have already required.
+    When the signer was made before key changes were signed and has no signing key, the entry gets
+    `unsigned_predecessor` instead: signatures start with this generation. A scope's first key in a
+    vault with no `all` key, and a recovered key, are signed by nothing."""
+    entry["endorsement"] = None
+    if entry.get("recovered"):
+        return entry
+    scope, generation = entry["scope"], entry["generation"]
+    before = next((e for e in doc["scopes"] if e["scope"] == scope and e["generation"] == generation - 1), None)
+    if before is not None and not entry.get("follows_retired"):
+        signer = before
+    else:
+        signer = current(doc, ALL) if scope != ALL else None
+        if signer is None:
+            return entry
+    if not signer.get("signing_key"):
+        entry["unsigned_predecessor"] = True
+        return entry
+    private = ring.signer(signer["scope"], signer["generation"])
+    if not private:
+        raise UserError("your copy of the key of scope `%s` generation %d holds no signing key, so you cannot "
+                        "sign the next key with it. Ask another reader of that scope to run this command."
+                        % (signer["scope"], signer["generation"]))
+    return rotations.endorse(entry, signer["scope"], signer["generation"], signer["signing_key"], private)
+
+
 def create(doc, scope, actor, now, successor=False):
-    """Add the next generation of a scope to `doc`. Returns (entry, secret key). The caller wraps the secret.
+    """Add the next generation of a scope to `doc`. Returns (entry, Secret). The caller wraps the
+    secret and calls `endorse()` once the entry is complete.
 
     `successor` says the new generation replaces the one before it in the same step (a rotation, a
     recovery). Without it, a generation made for a scope whose last one was retired is marked
@@ -118,9 +195,11 @@ def create(doc, scope, actor, now, successor=False):
             raise UserError("scope `%s` is too close to the existing scope `%s` (same folder name); "
                             "use the existing name" % (scope, other))
     past = generations(doc, scope)
-    public, secret = agecrypt.generate()
+    public, key = agecrypt.generate()
+    signing_public, signing = sigs.generate()
+    secret = Secret(key, signing)
     entry = {"scope": scope, "generation": (past[-1]["generation"] + 1) if past else 1, "public_key": public,
-             "created": now, "created_by": actor}
+             "signing_key": signing_public, "created": now, "created_by": actor}
     if past and past[-1].get("retired") and not successor:
         entry["follows_retired"] = True
     doc["scopes"].append(entry)
@@ -145,22 +224,25 @@ def wrapped_to_all(vault, scope, generation):
 
 
 def wrap(vault, scope, generation, secret, reader_slug, reader_key):
-    """Write the scope's private key encrypted to one reader's personal key. Returns the vault path."""
+    """Write the scope's private keys (a `Secret`: the age key and the signing key) encrypted to one
+    reader's personal key. Returns the vault path."""
     rel = layout.scope_key(slug(scope), generation, reader_slug)
-    vault.write(rel, agecrypt.encrypt((secret + "\n").encode("ascii"), [reader_key]))
+    vault.write(rel, agecrypt.encrypt(secret.text().encode("ascii"), [reader_key]))
     return rel
 
 
 def wrap_to_all(vault, scope, generation, secret, all_public_key):
-    """Write a team scope's private key encrypted to the `all` scope key. Returns the vault path."""
+    """Write a team scope's private keys (a `Secret`) encrypted to the `all` scope key. Returns the
+    vault path."""
     rel = layout.scope_all_key(slug(scope), generation)
-    vault.write(rel, agecrypt.encrypt((secret + "\n").encode("ascii"), [all_public_key]))
+    vault.write(rel, agecrypt.encrypt(secret.text().encode("ascii"), [all_public_key]))
     return rel
 
 
 # ---------------------------------------------------------------- the sealed holder list
 
 def _mac(secret, scope, generation, holders):
+    secret = secret.key if isinstance(secret, Secret) else secret
     key = hashlib.sha256(MAC_CONTEXT + secret.encode("ascii")).digest()
     body = jsonio.canonical_json({"scope": scope, "generation": generation, "holders": holders})
     return hmac.new(key, body.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -210,8 +292,10 @@ def verified_holders(vault, scope, generation, secret):
 class Keyring(object):
     """The scope keys the reader key on this machine unwraps, held in memory.
 
-    `secrets` maps (scope, generation) to the private key, for every wrapped copy that opened and
-    matched the public key in keys/scopes.json. `problems` lists copies that did not. The copies
+    `cannot_sign` lists copies that open and hold no signing key matching the listed one.
+    `secrets` maps (scope, generation) to the age private key, for every wrapped copy that opened and
+    matched the public key in keys/scopes.json; `signing` maps the same to the private signing key,
+    for the copies that hold one matching the listed `signing_key`. `problems` lists copies that did not. The copies
     tried are those filed under the readers.json entries with this key, under this machine's own
     identity, and under any extra reader `slugs` given."""
 
@@ -221,7 +305,8 @@ class Keyring(object):
         path = identity_path or paths.reader_key()
         self.identity = path if os.path.isfile(path) else None
         self.folder = paths.keys_dir()        # of the data root this keyring was made in
-        self.secrets, self.problems, self.via_all, self.slugs = {}, [], set(), []
+        self.secrets, self.signing, self.problems, self.via_all, self.slugs = {}, {}, [], set(), []
+        self.cannot_sign = []                 # copies that decrypt and hold no usable signing key
         self.public_key = ""
         if self.identity is None or not self.doc["scopes"]:
             return
@@ -255,24 +340,41 @@ class Keyring(object):
 
     def _take(self, entry, rel, opener, report=True):
         try:
-            secret = opener(self.vault.read(rel)).decode("ascii", "replace").strip()
-            if agecrypt.public_of(secret) != entry["public_key"]:
+            found = Secret.parse(opener(self.vault.read(rel)).decode("ascii", "replace"))
+            if agecrypt.public_of(found.key) != entry["public_key"]:
                 raise agecrypt.CryptError("it holds a different key than %s lists" % layout.SCOPES)
         except agecrypt.CryptError as exc:
             if report:
                 self.problems.append("%s: %s" % (rel, str(exc).splitlines()[0]))
             return False
-        self.secrets[(entry["scope"], entry["generation"])] = secret
+        key = (entry["scope"], entry["generation"])
+        self.secrets[key] = found.key
+        if entry.get("signing_key"):
+            if found.signing and sigs.public_of(found.signing) == entry["signing_key"]:
+                self.signing[key] = found.signing
+            elif report:
+                self.cannot_sign.append("%s holds %s: it decrypts, and the next key of scope `%s` cannot be "
+                                        "signed with it" % (rel, "a different signing key than %s lists"
+                                                            % layout.SCOPES if found.signing
+                                                            else "no signing key", entry["scope"]))
         return True
 
     def add(self, scope, generation, secret):
-        self.secrets[(scope, generation)] = secret
+        """Take a generation made in this command (a `Secret`)."""
+        self.secrets[(scope, generation)] = secret.key
+        if secret.signing:
+            self.signing[(scope, generation)] = secret.signing
 
     def holds(self, scope, generation):
         return (scope, generation) in self.secrets
 
     def secret(self, scope, generation):
-        return self.secrets[(scope, generation)]
+        """The `Secret` of a generation this key opens: what a wrapped copy for someone else holds."""
+        return Secret(self.secrets[(scope, generation)], self.signing.get((scope, generation), ""))
+
+    def signer(self, scope, generation):
+        """The private signing key of a generation, "" when this key does not hold one."""
+        return self.signing.get((scope, generation), "")
 
     def held(self):
         """[{scope, generation}] this key opens, `all` first."""

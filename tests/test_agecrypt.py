@@ -3,7 +3,7 @@ import stat
 import unittest
 
 from tests.helpers import TempHomeCase
-from tests.vault_support import needs_age
+from tests.vault_support import needs_age_only as needs_age
 
 import agentscan
 import agecrypt

@@ -52,7 +52,8 @@ class ConfigCliTest(CliCase):
         again = self.run_json("config", "show")
         self.assertEqual(again["identity"]["teams"], ["platform", "web"])
         self.assertEqual(sorted(k for k in again if k not in ("person", "path", "team_renames")),
-                         ["auto", "identity", "pinned_scopes", "readers_changes", "share", "vault", "version"])
+                         ["auto", "identity", "pinned_scopes", "readers_changes", "seen_scopes", "share", "vault",
+                          "version"])
         code, out, _ = self.cli("config", "show", "--json")
         self.assertNotIn(salt, out)
         self.assertEqual(again["auto"]["enabled"], False)       # automatic mode is opt-in

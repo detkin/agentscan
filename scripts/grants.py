@@ -14,6 +14,10 @@ What needs what:
   they have to agree.
 - Removing a reader and rotating a key need the current key too, to check the sealed holder list
   the next generation is wrapped to.
+- Every new generation is signed with the key that vouches for it (scopekeys.endorse): the
+  generation before it, or the `all` key for a team scope that has none that could sign. The
+  caller holds that key in each of the cases above, so a person's tool can check that a new key
+  came from someone who held the old one (rotations.py). Making a key needs `ssh-keygen`.
 - Recovering a scope whose key is lost (`recover`) needs no key at all, only push access. That is
   why it is loud: the new generation is marked `recovered`, and every person's tool refuses to
   encrypt to it until its owner has confirmed, under both policies (access.py).
@@ -126,12 +130,16 @@ def _may_create(ring, sdoc, scope):
                     "reader of `all` to run this command." % (scope, why))
 
 
-def _made(scope, generation):
+def _made(scope, generation, entry=None):
     """A `created` row. `previous_generation` is there when the scope had a key before that was retired:
-    what was published then is not readable with the new key."""
+    what was published then is not readable with the new key. `unsigned` is there when such a key
+    could be signed by nothing (no `all` key to vouch for it): people's tools then stop until
+    confirmed, under both policies."""
     row = {"scope": scope, "generation": generation}
     if generation > 1:
         row["previous_generation"] = generation - 1
+        if entry is not None and not entry.get("endorsement") and not entry.get("unsigned_predecessor"):
+            row["unsigned"] = True
     return row
 
 
@@ -164,8 +172,11 @@ def _migrate(vault):
         return {"migrated": False, "created": [], "changed": [readers.save(vault, rdoc)] if legacy else []}
     now, actor, changed, created = jsonio.now_iso(), vault.actor(), set(), []
     wanted = _order(set(scope for reader in rdoc["readers"] for scope in reader["scopes"]))
+    ring = scopekeys.Keyring(vault, scopes_doc=sdoc, readers_doc=rdoc)
     for scope in wanted:
         entry, secret = scopekeys.create(sdoc, scope, actor, now)
+        ring.add(scope, entry["generation"], secret)
+        scopekeys.endorse(sdoc, entry, ring)      # `all` comes first and signs the team keys
         holders = []
         for reader in rdoc["readers"]:
             if scope in reader["scopes"]:
@@ -220,6 +231,7 @@ def add(vault, name, email, key, scope):
             entry, secret = scopekeys.create(sdoc, scope_name, actor, now)
             generation = entry["generation"]
             ring.add(scope_name, generation, secret)
+            scopekeys.endorse(sdoc, entry, ring)
             changed.add(scopekeys.wrap(vault, scope_name, generation, secret, new_slug, key))
             changed.add(scopekeys.write_holders(vault, scope_name, generation, secret,
                                                 [{"reader": new_slug, "key": key}]))
@@ -229,7 +241,8 @@ def add(vault, name, email, key, scope):
             if scope_name == ALL:
                 # Team scopes made before this `all` key: wrap the ones the caller holds to the new key.
                 through = set()
-                for (team, team_generation), team_secret in sorted(ring.secrets.items()):
+                for team, team_generation in sorted(ring.secrets):
+                    team_secret = ring.secret(team, team_generation)
                     now_current = team != ALL and (scopekeys.current(sdoc, team) or {}).get("generation") \
                         == team_generation
                     if team != ALL and (now_current or not scopekeys.wrapped_to_all(vault, team, team_generation)):
@@ -239,7 +252,7 @@ def add(vault, name, email, key, scope):
                         through.add(team)
                 notes += [NOT_THROUGH_ALL % (team, team, team) for team in _current_teams(sdoc)
                           if team not in through]
-            created.append(_made(scope_name, generation))
+            created.append(_made(scope_name, generation, entry))
             also = " and readers of `all`" if scope_name != ALL and top else ""
             if key == mine:
                 notes.append("Scope `%s` is new and its key is wrapped to your reader key (%s): you hold it and "
@@ -294,9 +307,11 @@ def add_scope(vault, scope):
             continue
         _may_create(ring, sdoc, name)
         entry, secret = scopekeys.create(sdoc, name, actor, now)
+        ring.add(name, entry["generation"], secret)
+        scopekeys.endorse(sdoc, entry, ring)
         changed.add(scopekeys.write_holders(vault, name, entry["generation"], secret, []))
         changed.add(scopekeys.wrap_to_all(vault, name, entry["generation"], secret, top["public_key"]))
-        created.append(_made(name, entry["generation"]))
+        created.append(_made(name, entry["generation"], entry))
     if created:
         changed.add(scopekeys.save(vault, sdoc))
     return {"created": created, "existing": existing, "changed": sorted(changed)}
@@ -318,13 +333,15 @@ def _rotate(vault, sdoc, ring, scope, actor, now, changed):
     fresh, secret = scopekeys.create(sdoc, scope, actor, now, successor=True)
     generation = fresh["generation"]
     ring.add(scope, generation, secret)
+    scopekeys.endorse(sdoc, fresh, ring)          # signed with the key it replaces
     for holder in holders:
         changed.add(scopekeys.wrap(vault, scope, generation, secret, holder["reader"], holder["key"]))
     changed.add(scopekeys.write_holders(vault, scope, generation, secret, holders))
     if top:
         changed.add(scopekeys.wrap_to_all(vault, scope, generation, secret, top["public_key"]))
     return {"scope": scope, "from_generation": entry["generation"], "generation": generation, "retired": False,
-            "holders": [h["reader"] for h in holders]}
+            "holders": [h["reader"] for h in holders], "signed": bool(fresh.get("endorsement")),
+            "signatures_start": bool(fresh.get("unsigned_predecessor"))}
 
 
 def _with_teams_under_all(vault, sdoc, scopes):
@@ -524,6 +541,7 @@ def recover(vault, scope, name, email, key):
         old["retired"], old["lost"] = now, True
         fresh, secret = scopekeys.create(sdoc, name_, actor, now, successor=True)
         fresh["recovered"] = True
+        scopekeys.endorse(sdoc, fresh, ring)      # nothing signs it: the key that could is the one that is lost
         generation = fresh["generation"]
         if name_ == scope:
             changed.add(scopekeys.wrap(vault, name_, generation, secret, new_slug, key))

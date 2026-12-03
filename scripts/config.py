@@ -13,10 +13,14 @@ DEFAULT = {
     "version": 1,
     "identity": {"email": "", "name": "", "role": "", "teams": []},
     "vault": {},
-    # The scope keys this person agreed to encrypt to: [{scope, generation, public_key}]. None until
-    # they join a vault or confirm; see scripts/access.py. `readers_changes` is the vault policy they
-    # last agreed to ("notify" or "confirm").
+    # The scope keys this person agreed to encrypt to: [{scope, generation, public_key, signing_key}]
+    # (`signing_key` is absent for a generation made before key changes were signed). None until they
+    # join a vault or confirm; see scripts/access.py. `seen_scopes` is the newest key of every scope
+    # this tool has accepted, in the same shape: the pin, plus scopes that have since been retired or
+    # left, so a key that turns up for one of them later is checked and not taken on first use.
+    # `readers_changes` is the vault policy they last agreed to ("notify" or "confirm").
     "pinned_scopes": None,
+    "seen_scopes": None,
     "readers_changes": "",
     "share": {"projects": False},
     # Automatic mode (see scripts/auto.py). Off until the person turns it on with `auto enable`.
@@ -54,6 +58,10 @@ def load():
         raise UserError("config file %s must hold a JSON object" % path)
     cfg = _merged(raw)
     changed, renamed = _one_spelling(cfg)
+    if cfg.get("seen_scopes") is None:
+        # A config written before key changes were signed: what was pinned is what was accepted.
+        cfg["seen_scopes"] = [dict(e) for e in cfg.get("pinned_scopes") or [] if isinstance(e, dict)]
+        changed = changed or bool(raw)
     if not cfg.get("salt"):
         cfg["salt"] = secrets.token_hex(16)
         changed = True
@@ -79,7 +87,7 @@ def _one_spelling(cfg):
     changed = (ident.get("teams") or []) != kept
     if changed:
         ident["teams"] = kept
-    for entry in cfg.get("pinned_scopes") or []:
+    for entry in list(cfg.get("pinned_scopes") or []) + list(cfg.get("seen_scopes") or []):
         if isinstance(entry, dict) and isinstance(entry.get("scope"), str) \
                 and entry["scope"] != team_names.stored(entry["scope"]):
             entry["scope"] = team_names.stored(entry["scope"])

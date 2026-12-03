@@ -30,7 +30,7 @@ The output shown on this page comes from a run against a local test repository w
 
 ## The model in five sentences
 
-Each person's files are encrypted to **scope keys**: one key for `all` and one per team. A **reader** is someone who holds a scope key. The vault stores a copy of that key locked to each reader's own personal key. Only someone who already holds a scope key can hand it to someone else, so nobody can make themselves a reader. Push access to the repository makes nobody a reader, and [Protect the vault on GitHub](#protect-the-vault-on-github) explains the one way it still matters for future data.
+Each person's files are encrypted to **scope keys**: one key for `all` and one per team. A **reader** is someone who holds a scope key. The vault stores a copy of that key locked to each reader's own personal key. Only someone who already holds a scope key can hand it to someone else, so nobody can make themselves a reader. Push access to the repository makes nobody a reader, of what is already published or of what comes later: a new key counts only when the key before it signed it, and [Choose the approval policy](#choose-the-approval-policy) says what that leaves open.
 
 Three words used throughout:
 
@@ -42,7 +42,7 @@ Three words used throughout:
 
 ## Create the vault
 
-You need git and [age](https://github.com/FiloSottile/age) installed. `python3 scripts/agentscan.py doctor` tells you if either is missing.
+You need git, [age](https://github.com/FiloSottile/age) and OpenSSH's `ssh-keygen`, version 8.1 or newer, installed. agentscan uses `ssh-keygen` to sign each new key with the one it replaces and to check those signatures; current macOS, Windows and Linux distributions ship a new enough one. Everyone who publishes needs it too, from the first time a key changes. `python3 scripts/agentscan.py doctor` tells you if any of the three is missing or too old.
 
 **1. Create an empty private repository** that everyone on the team can push to. Each person publishes by pushing to their own folder, so they all need write access. agentscan never creates the repository or changes its settings for you.
 
@@ -238,18 +238,20 @@ You must hold every key the reader held. Removing a reader of `all` therefore ne
 ```text
 readers.remove: mia@example.com
 mia@example.com was removed.
-Rotated `all`: generation 1 -> 2.
-Rotated `platform`: generation 1 -> 2.
-Rotated `web`: generation 1 -> 2.
+Rotated `all`: generation 1 -> 2, signed with the key of generation 1: people's tools check that signature before they encrypt to the new key.
+Rotated `platform`: generation 1 -> 2, signed with the key of generation 1: people's tools check that signature before they encrypt to the new key.
+Rotated `web`: generation 1 -> 2, signed with the key of generation 1: people's tools check that signature before they encrypt to the new key.
 Each person's next publish re-encrypts their files to the new keys. What was published before stays encrypted to the old ones: remaining readers still open it, and so can a removed reader who kept a copy of the vault and their key.
 3 people on the roster will be told and keep publishing (policy `notify`); nobody is blocked.
 ```
 
-**What happens.** The reader's entry and their copies of the keys are deleted, and every key they held gets a new generation, wrapped to the readers who remain. A reader of `all` held every team key, so those rotate too.
+**What happens.** The reader's entry and their copies of the keys are deleted, and every key they held gets a new generation, wrapped to the readers who remain. A reader of `all` held every team key, so those rotate too. Each new key is signed with the key it replaces, which you hold and someone with only push access does not.
 
 **What remaining readers see.** Nothing changes for them. They hold both generations, so old and new files open after their next `sync`.
 
-**What engineers see.** Their tool notices the new generation at their next session start or their next publish, whichever comes first. Under `notify` it accepts the new key, tells them who rotated, when, and who holds the new key, and re-encrypts all of their files at their next publish. Under `confirm` their next publish stops until they have read the change and run `readers confirm`. Until a person publishes again, their files in the vault stay encrypted to the old generation.
+**What engineers see.** Their tool notices the new generation at their next session start or their next publish, whichever comes first. It first checks that the new key is signed by the one it had pinned. Under `notify` it then accepts the new key, tells them who rotated, when, who holds the new key and that it was signed by the previous key, and re-encrypts all of their files at their next publish. Under `confirm` their next publish stops until they have read the change and run `readers confirm`. Until a person publishes again, their files in the vault stay encrypted to the old generation.
+
+**Remove their push access in the same hour.** The reader you removed held the old key, and the old key is what signs the next one. If they kept their key file and can still push to the repository, they can sign a competing new key and push it in place of yours. Anyone whose tool has already seen your rotation is stopped by the conflict ("a fork in the key's history"). Anyone whose tool has not yet looked would take theirs. Taking away repository access closes that; so does a push ruleset on `keys/`, or the `confirm` policy.
 
 **The honest limit.** Removal protects what is published after the rotation. A removed reader who kept a copy of the repository and their key file can still read everything they could read before. Nothing can take that back, because they already hold both the ciphertext and a key that opens it. Decide who becomes a reader with that in mind.
 
@@ -274,7 +276,13 @@ The scope then has no key. People stop encrypting to it, and anyone covered only
 Scope `all` had no current key (generation 1 was retired), so a new one was created (generation 2). What people published before is NOT readable with the new key. People's tools treat this as a rotation: each person's next publish re-encrypts all of their files to the new key, and only from then on can mia.wu@example.com open them.
 ```
 
-Each person is told that the scope "has a key again" and that their earlier files are not readable with it until their next publish.
+Nobody held the retired key, so nothing could sign the new one, and the command says so:
+
+```text
+Nothing could sign the new key of `all`: nobody held the retired one, and there is no `all` key to vouch for it. Everyone whose tool had accepted the old key is stopped, under both policies, until they run `readers confirm`. Tell them it was you, so they know to confirm.
+```
+
+Each person is told that the scope "has a key again", that it is NOT SIGNED BY THE PREVIOUS KEY, and that their earlier files are not readable with it until their next publish. They publish again after `readers confirm`. This is one more reason to add the successor first: a key handed over by rotation is signed, and nobody is stopped.
 
 **`--no-rotate`.** Skips the rotation:
 
@@ -290,9 +298,11 @@ Use it only for a reader who leaves on good terms, when you accept what the comm
 python3 scripts/agentscan.py readers rotate --scope platform
 ```
 
-Use this when a reader's laptop or key file may have been exposed and the reader is staying. It gives one scope a new generation, wrapped to the same holders. `--scope all` also rotates every team key. You must hold the scope. Under the `confirm` policy it says how many people it will block and needs `--yes`.
+Use this when a reader's laptop or key file may have been exposed and the reader is staying. It gives one scope a new generation, wrapped to the same holders and signed with the key it replaces. `--scope all` also rotates every team key. You must hold the scope. Under the `confirm` policy it says how many people it will block and needs `--yes`.
 
-What follows is the same as after a removal: each person's next publish re-encrypts to the new key, they are told or asked according to the policy, and whoever had the old key can still open what was published under it.
+What follows is the same as after a removal: each person's tool checks the signature, each person's next publish re-encrypts to the new key, they are told or asked according to the policy, and whoever had the old key can still open what was published under it.
+
+**A vault made before key changes were signed.** Its keys have no signing key, so they cannot sign their successors. `doctor` says so for each person (`readers-pin` warns that a key "was made before key changes were signed"). Run `readers rotate --scope all` once, which also rotates the team keys. The output says "Signatures start now", people's tools take that one unsigned step under the vault's policy and say the same in their notice, and every later change has to be signed. Until you have done this, such a vault is where every vault was before: under `notify`, someone who can push to `keys/` could add a key of their own and people's tools would take it. Tell the team before you rotate, so the one unsigned notice they see is the one they expect.
 
 ## Recover a scope whose key is lost
 
@@ -304,7 +314,7 @@ python3 scripts/agentscan.py readers recover --scope all --accept-lost-history
 
 Run without `--accept-lost-history`, the command changes nothing and prints what you are agreeing to.
 
-**Who can run it.** Anyone who can push to the repository and has a reader key on their machine (`readers keygen`). It needs no scope key, because there is none to be had. That is also its risk, and the reason for everything below. To make someone else the holder, add `--name`, `--email` and `--key` with their public key.
+**Who can run it.** Anyone who can push to the repository and has a reader key on their machine (`readers keygen`). It needs no scope key, because there is none to be had. For the same reason the new key carries no signature: the key that would sign it is the one that is lost. That is its risk, and the reason for everything below. To make someone else the holder, add `--name`, `--email` and `--key` with their public key.
 
 **What it does.** It marks the current generation as lost, starts the next generation, and wraps the new key to the one holder. Recovering `all` also starts a new generation for every team key that only readers of `all` held, because that key is lost with it. A team key that has a reader of its own is left alone: that reader still opens it, and the output gives the command that brings it back under `all`. Readers who were listed for a recovered scope are taken off it, because they hold no copy of the new key. Add them again with `readers add` once they have a reader key.
 
@@ -330,34 +340,44 @@ Add a second reader now, so a lost key does not lock the vault again: agentscan.
 **What every person sees.** Their tool refuses to encrypt to the new key until they have confirmed it, under `notify` as well as `confirm`. A new key that did not come from the old key's holders is exactly what someone with push access and bad intent would produce, so it is never accepted on a person's behalf. Their publish stops with exit 2, automatic sharing pauses, and their session-start notice reads:
 
 ```text
-agentscan: the keys your files are encrypted to changed and need your confirmation: THE KEY OF SCOPE `all` WAS REPLACED WITHOUT THE OLD KEY: generation 1 was declared lost and generation 2 was started with `readers recover` by Mia Wu <mia.wu@example.com> on 2026-12-02T23:47:48Z (git author); the new key is held by Mia Wu <mia.wu@example.com>. Anyone who can push to the vault can do this, so check with the vault's owner that it was meant before you confirm. ...
+agentscan: the keys your files are encrypted to changed and need your confirmation: THE KEY OF SCOPE `all` WAS REPLACED WITHOUT THE OLD KEY: generation 1 was declared lost and generation 2 was started with `readers recover` by Mia Wu <mia.wu@example.com> on 2026-12-02T23:47:48Z (git author); the new key is held by Mia Wu <mia.wu@example.com>. It carries no signature of the previous key, because the previous key is the one that was lost. Anyone who can push to the vault can do this, so check with the vault's owner that it was meant before you confirm. ...
 ```
 
 The notice stays until they run `readers confirm`. A later ordinary rotation does not clear it. Tell the team out of band that the recovery was you, because the notice asks them to check.
 
 **If you see this and did not run it,** nobody should confirm. Treat it as an incident: find out who pushed the commit, and restrict who can push to `keys/`.
 
-**Afterwards.** Add a second reader of `all` at once. `Key history` in `vault status` keeps the record: the lost generation is marked `(declared lost)` and the new one `WITH readers recover, without the key before it`. A team scope that has a reader of its own is reported with the command that brings it back under `all`: a reader of that team runs `readers rotate --scope TEAM`. Until then readers of `all` do not hold that team's key, and `scope-holders` warns if the team has one reader.
+**Afterwards.** Add a second reader of `all` at once. `Key history` in `vault status` keeps the record: the lost generation is marked `(declared lost)` and the new one `not signed (recovered)` and `WITH readers recover, without the key before it`. A team scope that has a reader of its own is reported with the command that brings it back under `all`: a reader of that team runs `readers rotate --scope TEAM`. Until then readers of `all` do not hold that team's key, and `scope-holders` warns if the team has one reader.
 
 ## Choose the approval policy
 
-The vault has one setting, `readers_changes`, for what a person's tool does when a key it encrypts to changes: a rotation, or a team getting its first key. Adding a reader changes no key and is never affected by it.
+A person's tool takes a new key only when the key before it signed it (a team's first key is signed by `all`). That check is not a setting. The vault's one setting, `readers_changes`, is for what the tool does with a key change that passed the check: a rotation, or a team getting its first key. Adding a reader changes no key and is never affected by it.
 
 | | `notify` (the default) | `confirm` |
 | --- | --- | --- |
-| A rotation happens | Each person's tool accepts the new key and keeps publishing | Each person's next publish stops |
-| What the person does | Nothing. They read a notice naming who rotated, when, and who holds the new key | Reads the change, then runs `readers confirm` |
+| A signed rotation happens | Each person's tool verifies the signature, accepts the new key and keeps publishing | Each person's tool verifies the signature, and their next publish stops |
+| A new key that is not signed by the previous one | Each person's next publish stops, and the notice says NOT SIGNED BY THE PREVIOUS KEY | The same |
+| What the person does | Nothing. They read a notice naming who rotated, when, who holds the new key, and "verified: signed by the previous key" | Reads the change, then runs `readers confirm` |
 | Automatic sharing | Carries on | Pauses, with a notice at their next session, until they confirm |
 | Cost to the team | None | Every person acts after every removal or rotation |
-| What it trusts | That only the right people can push to `keys/` | Each person's own judgment of each change |
+| What it trusts | Whoever holds the current key, including a reader removed a moment ago who still has push access | Each person's own judgment of each change |
 
-**What `notify` means for security.** Anyone can encrypt to a public key, so a person's tool cannot prove that a new key came from the old key's holders. Under `notify`, someone who can push to the repository and is not a reader could add a new generation with a key of their own, and each person's next publish would be encrypted to it. agentscan does not prevent that. It makes it loud: every person's notice names the commit's author and time, and the real readers' `doctor` fails and their `sync` shows those people as unreadable. With `notify`, restricting who can push to `keys/` and `readers.json` is what keeps future data safe. The next section is how.
+**What `notify` means for security.** Every scope key comes with a signing key that only the scope's holders can use, and every new key is signed with the old one. A person's tool checks that signature against the key it pinned. So a teammate who can push to the repository and is not a reader can still add a new generation with a key of their own, and nobody's tool will encrypt to it: it is not signed, each person's publish stops, and the notice says NOT SIGNED BY THE PREVIOUS KEY with the commit's author and time. Push access alone no longer redirects anyone's future data.
 
-**What `confirm` means for people.** Every engineer has to look at every rotation before their data flows again. It is the right choice when you cannot restrict pushes to those paths, or when the team wants a say in each change.
+What `notify` still trusts is the people who hold the current key:
 
-Both policies refuse a key that changed without a new generation, and a publish to a key that no listed reader holds. Both also stop every person after `readers recover`, until each has confirmed: see [Recover a scope whose key is lost](#recover-a-scope-whose-key-is-lost).
+- **A current reader** can rotate, and people's tools accept it. That is how removals work.
+- **A reader you have just removed** held the key that signs the next one. If they kept their key file and still have push access, they can sign a competing next key. People whose tools already took your rotation are stopped by the conflict. People whose tools have not looked yet would take theirs. Remove push access when you remove a reader.
+- **The first time is on trust.** A person who joins takes the keys the vault shows at that moment, and is shown who holds them. Someone who joined before the vault had any key takes its first keys the same way.
+- **A vault made before key changes were signed** has this protection for a scope only after that scope's first rotation: see [Rotate a key by hand](#rotate-a-key-by-hand).
 
-**Before you block people.** Under `confirm`, `readers add-scope`, `readers rotate` and `readers remove` first work out how many people on the roster encrypt to the keys they change. When that is more than zero they stop, name the people, and go ahead only with `--yes`. Under `notify` the same commands print the count and carry on, because nobody is blocked.
+A push ruleset on `keys/` and `readers.json` covers the second and fourth point and is still worth having. The next section is how.
+
+**What `confirm` means for people.** Every engineer has to look at every rotation before their data flows again, signed or not. It is the right choice when the team wants a say in each change, or when you cannot rule out that a removed reader keeps push access.
+
+Both policies stop a person until they have confirmed when a new key is not signed by the previous one, when their machine has no `ssh-keygen` to check it with, and when a key they accepted shows up changed (a key that changed without a new generation, or two keys for one generation). Both refuse a publish to a key that no listed reader holds. Both also stop every person after `readers recover`, until each has confirmed: see [Recover a scope whose key is lost](#recover-a-scope-whose-key-is-lost).
+
+**Before you block people.** Under `confirm`, `readers add-scope`, `readers rotate` and `readers remove` first work out how many people on the roster encrypt to the keys they change. When that is more than zero they stop, name the people, and go ahead only with `--yes`. Under `notify` the same commands print the count and carry on, because what they make is signed and nobody is blocked.
 
 **Show the policy.**
 
@@ -368,7 +388,8 @@ python3 scripts/agentscan.py vault policy
 ```text
 Vault policy for Your Org
   share project and ticket names: off
-  when a scope key is rotated or a scope gets its first key (readers_changes): notify: people are told who changed it and keep publishing
+  when a scope key is rotated or a scope gets its first key (readers_changes): notify: each person's tool checks that the new key is signed by the one before it, tells them who changed it, and they keep publishing
+  a new key that is not signed by the previous one, or that was made with `readers recover`: each person's next publish waits until they run `readers confirm`, under both settings
 ```
 
 **Switch it.**
@@ -403,12 +424,12 @@ Read this section as advice that follows from the design. This project has not t
 Things to know about that setup:
 
 - **The bypass list decides who can manage readers.** A reader who is not on it can read, and cannot add or remove a reader, because their push to `keys/` is refused. Put every reader of `all` who should manage access on the list.
-- **The ruleset and the key model back each other up.** The key model stops a non-reader from granting access to existing data. The ruleset stops a non-reader from replacing a key for future data.
+- **The ruleset and the key model back each other up.** The key model stops a non-reader from granting access to existing data, and the signatures stop a non-reader from replacing a key for future data. The ruleset stops them from trying, which matters because a forged key, though nobody encrypts to it, stops every person until they have asked you about it. It also stops a removed reader who still has push access from signing a competing key.
 - **`agentscan.json` cannot be protected this way,** because every person who joins writes their roster entry to it. That is why the approval policy is remembered on each person's machine, and why project-name sharing needs each person's own switch as well as the vault's.
 
 **Do not require pull requests or reviews for the whole branch.** Each person publishes by pushing a commit straight to their own folder, and automatic mode does it unattended. A blanket required-review or required-pull-request rule would block every publish.
 
-**Where push rulesets are not available.** A CODEOWNERS rule with required code-owner review covers pull requests only, and a branch rule that forces everything through pull requests blocks publishing, as above. Without a way to restrict direct pushes by path, set the policy to `confirm`.
+**Where push rulesets are not available.** A CODEOWNERS rule with required code-owner review covers pull requests only, and a branch rule that forces everything through pull requests blocks publishing, as above. Without a way to restrict direct pushes by path, remove a reader's repository access in the same step as the reader, or set the policy to `confirm`.
 
 **The author in a notice is what the commit says about itself.** Git lets a person write any name on a commit. GitHub's own record of who pushed is the authority when a change is disputed.
 
@@ -504,28 +525,54 @@ People see changes as sentences. These are the forms, with made-up names:
 ```text
 Mia Wu <mia.wu@example.com> was added as a reader (all) and can open what you publish, including what is already in the vault
 Mia Wu <mia.wu@example.com> is no longer a reader of your files
-the key of scope `all` was rotated from generation 1 to 2 by Rae Kim <rae.kim@example.com> on 2026-12-02T23:06:26Z (git author); the new key is held by Rae Kim <rae.kim@example.com>
-your files are now also encrypted to scope `platform` (generation 1, key added by Rae Kim <rae.kim@example.com> on 2026-12-02T23:05:55Z (git author)), held by every reader of `all`
+the key of scope `all` was rotated from generation 1 to 2 by Rae Kim <rae.kim@example.com> on 2026-12-02T23:06:26Z (git author); the new key is held by Rae Kim <rae.kim@example.com>; verified: signed by the previous key
+your files are now also encrypted to scope `platform` (generation 1, key added by Rae Kim <rae.kim@example.com> on 2026-12-02T23:05:55Z (git author)), held by every reader of `all`; verified: signed by the `all` key
 scope `web` has no key any more, so your files are no longer encrypted to it
-scope `all` has a key again (generation 2, added by Rae Kim <rae.kim@example.com> on 2026-12-02T23:47:48Z (git author)) after generation 1 was retired; the new key is held by Rae Kim <rae.kim@example.com>. What you published before is not readable with the new key until your next publish, which re-encrypts your files to it
 ```
 
-For each one, check three things:
+"verified: signed by the previous key" means the person's tool checked the new key's signature against the key it had pinned: whoever made the new key held the old one. For a team's first key the signer is the `all` key. After several rotations the person did not see, it reads "(3 key changes, each signed by the key before it)".
 
+For each one, check four things:
+
+0. **That a key change says "verified".** One that does not is covered below.
 1. **Who.** Is the person named after "by" someone who manages this vault? `(git author)` means the name comes from the commit, which is self-declared.
 2. **Who holds the new key.** The list after "held by" should be the readers you expect. `nobody listed in readers.json` is a red flag.
 3. **Whether it matches something you were told.** A removal or a rotation is normally announced by whoever did it.
 
-Two more forms stop publishing under both policies. The first appears only after someone ran `readers recover`:
+The remaining forms stop publishing under both policies.
+
+**NOT SIGNED BY THE PREVIOUS KEY.**
+
+```text
+NOT SIGNED BY THE PREVIOUS KEY: the key of scope `all` was rotated from generation 1 to 2 by Mal Lory <mal@example.com> on 2026-12-02T23:51:10Z (git author); the new key is held by Rae Kim <rae.kim@example.com>. What the check found: it carries no signature. Every key change made with agentscan by someone who holds the previous key is signed with it, so this one was made without that key: by someone who can push to the vault, or by hand. Do not confirm it until the vault's owner has told you, outside the vault, that it was meant
+```
+
+What it means: a new key is in the vault, and the key before it did not sign it. A reader using agentscan cannot produce this by rotating or removing, so one of three things happened. Someone with push access and no key added it, which is the attack this check exists for. Or someone edited `keys/scopes.json` by hand. Or it is the one ordinary case: the scope was retired and given a key again, when nobody held the old key (the sentence then says "has a key again ... after generation 1 was retired"), and whoever did it should have told the team.
+
+`vault status`, `readers list` and `doctor` show the same thing to everyone who looks, readers or not. `Key history` lists every generation with what signed it: `signed by generation 1` for a real rotation, `NOT SIGNED by generation 1, which was there to sign it` or `CLAIMS a signature by generation 1 that DOES NOT VERIFY` for one that was pushed in, and `doctor` fails `scope-keys` for those two.
+
+What to do as the owner: if it was you, tell people so on a channel that is not the vault, and they run `readers confirm`. If it was not, tell everyone not to confirm, treat it as an incident, find who pushed the commit in the host's push log (the name in the notice is whatever the commit claims, and the "held by" list is whatever the vault claims), remove the forged generation, and restrict pushes to `keys/`. Nothing was encrypted to the forged key by anyone who did not confirm.
+
+What to do as a person: do not confirm because the name looks right. Ask the owner.
+
+**NOT SIGNED BY A KEY YOUR TOOL ACCEPTED.** The same stop for a scope the person's tool was not encrypting to before, where there is no previous key on their machine. Two causes. The person has just changed their own team to one whose key was last vouched for by an `all` key older than the one their tool holds; signatures run forward only, so their tool cannot check it, and `vault join` (which shows them who reads that team) takes the key as it is. Or someone gave their team a first key that `all` did not sign, which is the forged case above for a team that had no key. The message names both and tells the person which is which: if they did not just change teams, they ask you.
+
+**NOT CHECKED.** The person's machine has no `ssh-keygen`, or one older than OpenSSH 8.1, so their tool could not check the signature and did not accept the key. They install OpenSSH and publish again; a signed change then goes through by itself under `notify`. If they cannot install it, they ask you whether the change is yours and then run `readers confirm`.
+
+**A FORK IN THE KEY HISTORY**, or a key that "changed without a new generation". The person's tool accepted one key for a generation and the vault now shows another, or lists the generation twice. agentscan never writes that. It is what a removed reader's competing key looks like to someone who took the real one first, and what a hand edit looks like. Nobody confirms until you have worked out which key is yours and repaired `keys/scopes.json`.
+
+**Signatures start now.** Not a stop, and seen once per scope in a vault made before key changes were signed: "not signed, because the key before it was made before agentscan signed key changes and could not sign. Signatures start now". Expected after your first rotation of such a vault, and only then.
+
+The next form appears only after someone ran `readers recover`:
 
 ```text
 THE KEY OF SCOPE `all` WAS REPLACED WITHOUT THE OLD KEY: generation 1 was declared lost and generation 2 was started with `readers recover` by Mia Wu <mia.wu@example.com> on ... Anyone who can push to the vault can do this, so check with the vault's owner that it was meant before you confirm. ...
 ```
 
-Confirm it only when the vault's owner has told you the key was lost and who recovered it. The second should never appear in normal use:
+Confirm it only when the vault's owner has told you the key was lost and who recovered it. The last should never appear in normal use:
 
 ```text
-the public key of scope `all` changed without a new generation ... agentscan never does this: someone edited keys/scopes.json by hand
+the public key of scope `all` changed without a new generation (pinned generation 2, now 2): your tool accepted one key for that generation and the vault now shows another, a fork in the key's history. agentscan never does this: someone edited keys/scopes.json by hand
 ```
 
 Do not confirm it. Find out who edited the file.
@@ -639,8 +686,8 @@ When a reader leaves the company or stops being a reader:
 
 1. **Remove them as a reader**, which rotates every key they held: `readers remove --email E`. Run it as another reader of the same scopes. Under `confirm` it needs `--yes`. If they were the last reader of `all` the command refuses: add their successor first.
 2. **Take them off the roster**: `vault remove-person --email E`. Add `--delete-data` if what they published themselves should leave the vault's tree too.
-3. **Remove their access to the repository** on GitHub, so they cannot fetch what is published from now on. Take them off the ruleset's bypass list.
-4. **Tell the team.** People get a notice naming you as the person who rotated. Under `confirm`, each of them has to run `readers confirm` before their next publish.
+3. **Remove their access to the repository** on GitHub, straight away, so they cannot fetch what is published from now on and cannot push a competing key signed with the one they held. Take them off the ruleset's bypass list.
+4. **Tell the team.** People get a notice naming you as the person who rotated, ending "verified: signed by the previous key". Under `confirm`, each of them has to run `readers confirm` before their next publish.
 5. **Check the result** with `readers list` and `doctor`: the reader is gone, each scope shows a new generation with the holders you expect, `scope-keys` is `ok`, and `scope-holders` does not warn that a scope is down to one holder.
 6. **Know what stays readable.** Everything published before the rotation, if they kept a copy of the repository and their key. Each person's files move to the new keys only at that person's next publish, so data already in the vault from someone who never publishes again stays under the old generation.
 
@@ -656,8 +703,8 @@ When a reader's laptop is lost and the reader stays: they generate a new key on 
 | Who | Can | Cannot | What protects you |
 | --- | --- | --- | --- |
 | A teammate who can clone the repository | See the roster, the readers list, public keys, who published and when and for which months, file sizes, the audit log, and any unencrypted team report | Open anyone's episodes, summaries, scan windows or inventory | Encryption to the scope keys |
-| A teammate who can push (every publisher) | Publish their own folder. Edit `agentscan.json`, the policies included. Take someone off the roster or delete a folder with `vault remove-person`, or by hand. Push to `keys/` unless a ruleset stops them, which under `notify` lets them direct future data to a key of their own. Run `readers recover`, which replaces a key for future data and stops every person until each has confirmed it | Read anything already published. Make themselves or anyone else a reader of existing data: a hand-typed `readers.json` entry opens nothing | The key model. A push ruleset on `readers.json` and `keys/`, or the `confirm` policy. A recovered key is never accepted without each person's confirmation. Notices to every person, and a failing `doctor` and `sync` for the real readers. Each person's own switch for project names. Git history and the audit log |
-| A removed reader | Read what was published before the rotation, if they kept a copy of the repository and their key. With `--no-rotate`, also what is published later, for as long as they can fetch the repository | Read what is published after the rotation | Rotation on removal, removing repository access, and care about who becomes a reader |
+| A teammate who can push (every publisher) | Publish their own folder. Edit `agentscan.json`, the policies included. Take someone off the roster or delete a folder with `vault remove-person`, or by hand. Push to `keys/` unless a ruleset stops them: a key they add there is not signed by the previous one, so it stops every person until each has asked you and confirmed or you have removed it, and nobody's data goes to it. Run `readers recover`, which replaces a key for future data and stops every person until each has confirmed it | Read anything already published. Make themselves or anyone else a reader of existing data: a hand-typed `readers.json` entry opens nothing. Redirect anyone's future data to a key of their own, under either policy, unless that person confirms it | The key model, and the signature on every key change, which only a holder of the previous key can make. A push ruleset on `readers.json` and `keys/` as a second lock. A key that is not signed, and a recovered key, are never accepted without each person's confirmation. Notices to every person, and a failing `doctor` and `sync` for the real readers. Each person's own switch for project names. Git history and the audit log |
+| A removed reader | Read what was published before the rotation, if they kept a copy of the repository and their key. With `--no-rotate`, also what is published later, for as long as they can fetch the repository. If they kept their key and can still push: sign a competing next key with the old one, which under `notify` is taken by people whose tools have not yet seen the real rotation | Read what is published after the rotation by anyone whose tool saw the real rotation first. Get a competing key past such a tool: it stops on the conflict | Rotation on removal, removing repository access at the same time, a push ruleset on `keys/`, the `confirm` policy, and care about who becomes a reader |
 | A GitHub organization owner who is not a reader | Everything a teammate with push access can do, and bypass or change the ruleset | Read anything already published | The same as for push access. If you do not want to rely on the ruleset against owners, use `confirm` |
 | Someone who obtains a reader's key file | Open everything that reader's scopes open, given a copy of the repository | Open other scopes | The key file's 0600 mode, which `doctor` checks. Rotate with `readers rotate` as soon as you suspect it |
 
@@ -686,7 +733,10 @@ Ask them for the exit code and the first line of the message.
 | --- | --- | --- |
 | Exit 2, `the keys your files are encrypted to are not the ones you confirmed` | A key changed and the policy is `confirm`, or their tool still remembers `confirm` | They read the change with `readers list` and, if they recognize it, run `readers confirm` |
 | Exit 2, `you have not confirmed who can read what you publish to this vault` | They set up against a vault that already had readers and never confirmed | The same: `readers list`, then `readers confirm` |
-| Exit 2, a message about a key that `changed without a new generation` | `keys/scopes.json` was edited by hand | Nobody confirms. Find out who edited it |
+| Exit 2, a message beginning `NOT SIGNED BY THE PREVIOUS KEY` | A new key is in the vault that the key before it did not sign. Stops everyone under both policies | If you made it (an `all` key after a retired one): tell them so, and they run `readers confirm`. If not: nobody confirms, and see [Read a "readers changed" notice](#read-a-readers-changed-notice) |
+| Exit 2, a message beginning `NOT SIGNED BY A KEY YOUR TOOL ACCEPTED` | A team key their tool has no earlier key to check against | If they have just changed their own team: `vault join`. If not: as the row above |
+| Exit 2, a message beginning `NOT CHECKED` | Their machine has no `ssh-keygen`, or one older than OpenSSH 8.1, so the new key's signature could not be checked | They install OpenSSH and publish again. `doctor` shows `binary:ssh-keygen` |
+| Exit 2, a message about a key that `changed without a new generation`, or `A FORK IN THE KEY HISTORY` | `keys/scopes.json` was edited by hand, or two keys were pushed for one generation | Nobody confirms. Find out who pushed it, and repair the file |
 | Exit 2, `WAS REPLACED WITHOUT THE OLD KEY` | Someone ran `readers recover`. Stops everyone under both policies | If it was you or another owner: tell them so, and they run `readers confirm`. If nobody owns up: nobody confirms |
 | Exit 2, with privacy gate findings | Their shareable copy contains something shaped like a secret, an email address, a file path or similar | Their side, not yours: `validate` lists the findings, and the share mode explains each rule |
 | Exit 1, `no reader in the vault covers you` | The vault has no reader whose scope includes them | Add a reader of `all`, or of their team |
@@ -700,7 +750,7 @@ With automatic sharing on, a blocked publish does not fail in front of anyone. I
 `readers list` shows `held by NOBODY` for a scope, and `doctor` fails `scope-keys` with `has no holder in readers.json: nobody can open what is encrypted to it`.
 
 - **For a team scope**, a reader of `all` adds a reader for it: `readers add ... --scope TEAM`. If the team key is wrapped to `all` (`every reader of all` in the list), readers of `all` already hold it and this is not a problem.
-- **For `all`**, when the last holder removed themselves with `--retire-scope`, the key is retired and `readers list` no longer shows the scope. The next `readers add --scope all` creates a new generation and says that earlier data is not readable with it. Each person's next publish moves their files to the new key.
+- **For `all`**, when the last holder removed themselves with `--retire-scope`, the key is retired and `readers list` no longer shows the scope. The next `readers add --scope all` creates a new generation and says that earlier data is not readable with it and that nothing could sign it. Each person confirms the new key (`readers confirm`) after hearing from you, and their next publish moves their files to it.
 
 ### The only reader of a scope lost their key
 
@@ -713,7 +763,7 @@ Two readers of `all` and a backup of each reader key mean you never need the sec
 
 ## How far this has been tested
 
-The reader and key model is covered by the project's test suite, which drives these commands against local bare git repositories with synthetic people: a new reader opening history at once, non-readers failing to grant, removal and rotation, the last-reader refusal, recovery of a lost key, removing a person, team names in several spellings, both policies, and the replaced-key case. The excerpts on this page come from such a run.
+The reader and key model is covered by the project's test suite, which drives these commands against local bare git repositories with synthetic people: a new reader opening history at once, non-readers failing to grant, removal and rotation, the last-reader refusal, recovery of a lost key, removing a person, team names in several spellings, both policies, and signed key changes: a real rotation verifying, a generation forged by someone with push access being blocked under `notify` with nothing readable by the forger's key, forged, copied and replayed signatures, a removed reader's competing key, a vault from before signing, and a machine without `ssh-keygen`. Those tests ran with OpenSSH 9.6; nothing older was tried, and OpenSSH 8.1 as the minimum comes from its release notes (the first version with `ssh-keygen -Y sign`), not from a run. The excerpts on this page come from such a run.
 
 Notices at session start were tested by running the installed hook command the way a coding agent would. No hook has been observed firing inside a real coding agent: [Automatic mode](automatic-mode.md) says what was checked for each tool.
 

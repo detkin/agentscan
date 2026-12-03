@@ -6,7 +6,7 @@ It assumes someone has already created the vault. If that someone is you, start 
 
 ## Part 1: an engineer joins and shares
 
-You need Python 3.9 or newer, git, [age](https://github.com/FiloSottile/age), a coding agent, and push access to the team's vault repository.
+You need Python 3.9 or newer, git, [age](https://github.com/FiloSottile/age), OpenSSH's `ssh-keygen` (8.1 or newer; your tool uses it to check that a replaced vault key is signed by the old one), a coding agent, and push access to the team's vault repository.
 
 ### 1. Clone agentscan and join the vault
 
@@ -31,7 +31,7 @@ All readers:
   Rae Kim <rae.kim@example.com> scopes=all key=age1...
 Readers who can open what you publish: rae.kim@example.com
 Your teams: platform
-A reader added later can open what you publish without asking you; you are told. When a key is rotated you are told and your publishing carries on (vault policy readers_changes: notify). A key replaced with `readers recover` always waits for your confirmation.
+A reader added later can open what you publish without asking you; you are told. When a key is rotated, your tool checks that the new key is signed by the one you see now, and you are told and your publishing carries on (vault policy readers_changes: notify). A new key that is not signed by the previous one, and a key replaced with `readers recover`, always wait for your confirmation.
 No session-start hook is installed, so you see a change of readers at your next `share show`, publish, or run of any agentscan mode. To be told at the start of every coding-agent session, with nothing collected or published: agentscan.py auto enable --notices-only
 ```
 

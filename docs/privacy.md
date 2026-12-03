@@ -50,15 +50,16 @@ A team vault is one git repository, and git has no per-folder read permission. S
 
 ## Who can become a reader
 
-Your files are encrypted to the vault's keys, and whoever holds a key is a reader. Four things follow.
+Your files are encrypted to the vault's keys, and whoever holds a key is a reader. Six things follow.
 
 - **You do not approve each reader.** Someone who already holds a key can give it to a new reader, who can then open what you have already published, history included. That is how a company adds a manager without waiting for everyone. `share show` always lists who can read, and you are told about a new reader once. With a session-start hook installed (automatic mode, or the notice-only hook that setup offers when you say no to automatic mode) that is one line at the start of your next coding-agent session; the hook looks at the vault at most once an hour. With no hook it is at your next `share show`, publish, or run of any agentscan mode.
 - **Nobody can add themselves.** Someone who does not hold a key cannot give it to anyone, themselves included.
 - **A lost key can be replaced without the old one, and that always waits for you.** When the only holder of a key loses it, someone with push access can start a new key with `readers recover`. Your tool does not encrypt to that key until you have run `readers confirm`, under either policy, and the notice names who did it. Readers cannot open what you published before until you publish again.
 - **Removing a reader protects new records only.** Removal replaces the keys, and your next publish moves your files to the new ones. A removed reader who kept a copy of the repository and their key can still read what was published before. A leaked reader key exposes what its keys open, to anyone with a copy of the repository.
-- **Under the default policy, push access to the vault's `keys/` folder is the trust boundary for future data.** When a key is replaced, your tool accepts the new one and tells you who replaced it, when, and who holds it. Someone who can push to the vault and is not a reader could replace a key with their own, and your next publish would be encrypted to it. agentscan cannot prevent that. It makes it loud: you get the notice, and the real readers' `doctor` and `sync` fail at once. Vault owners guard against it by restricting who can push to those paths, or by setting the vault to `confirm`, which stops your next publish until you have looked at the change. [The admin guide](admin.md#choose-the-approval-policy) covers both.
+- **A new key has to be signed by the old one.** Your tool remembers the keys it encrypts to. When a key is replaced, the new one must carry a signature made with the one before it, which only that key's holders can make, and your tool checks it (with OpenSSH's `ssh-keygen`). When it verifies, the default policy accepts the new key and tells you who replaced it, when, who holds it, and that it was signed by the previous key; a vault set to `confirm` stops your next publish until you have looked. When it does not verify, or your machine has no `ssh-keygen` to check it with, your tool does not encrypt to the new key under either policy. It stops and tells you, in capitals, that the key is NOT SIGNED BY THE PREVIOUS KEY and who put it there. So a teammate who can push to the repository and is not a reader cannot quietly point your next publish at a key of their own.
+- **What that check cannot tell you.** The signature proves that someone who held the previous key made the new one. A current reader can do that, which is how removals work. So can a reader who was removed a moment ago, if they kept their key and can still push to the repository: your tool stops if it has already seen the real new key, and cannot tell the difference if it has not. The keys you were shown when you joined are taken on trust. And in a vault made before key changes were signed, a key's first replacement cannot be checked; your notice then says that signatures start now. Vault owners narrow all of this by removing push access along with a reader and by restricting who can push to the vault's `keys/` folder. [The admin guide](admin.md#choose-the-approval-policy) covers it.
 
-If a notice names a reader or a key change you do not recognize, do not confirm anything, and ask the vault's owner.
+If a notice names a reader or a key change you do not recognize, or says a key is not signed, do not confirm anything, and ask the vault's owner on a channel that is not the vault. A name in a notice comes from the commit, and anyone can write any name on a commit.
 
 ## The privacy gate
 
@@ -111,8 +112,9 @@ A reader may also store a team version that everyone with repository access can 
 
 ## What is not enforced by code
 
-- A team's choice of who becomes a reader.
+- A team's choice of who becomes a reader, and what a reader, or one removed a moment ago who still has push access, does with a key they hold.
 - Protection of the vault's `readers.json` and `keys/` on the git host.
+- Your own confirmation. `readers confirm` accepts whatever keys the vault shows, signed or not.
 - What an agent writes into an objective or summary, beyond the patterns the gate knows. This matters more under automatic sharing.
 
 All of this has run on synthetic data only. [Status](status.md) says what that covers.

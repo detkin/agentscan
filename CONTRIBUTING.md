@@ -38,7 +38,7 @@ The README stays short. User-facing detail goes into a guide under `docs/` that 
 make test
 ```
 
-That runs `python3 -m unittest discover -s tests -t . -v`. The tests need `git` and the `age` binary on the PATH (the `age` package also provides `age-keygen`). They must pass on Python 3.9 and on a current Python, which is what CI runs.
+That runs `python3 -m unittest discover -s tests -t . -v`. The tests need `git`, the `age` binary (the `age` package also provides `age-keygen`) and OpenSSH's `ssh-keygen`, version 8.1 or newer, on the PATH. Tests that need a binary skip when it is missing, so check the summary line for skips before you trust a green run; CI sets `AGENTSCAN_REQUIRE_BINARIES=1`, which turns a missing binary into a failure. They must pass on Python 3.9 and on a current Python, which is what CI runs.
 
 When you experiment by hand, use a throwaway data root so nothing reads or creates your real `~/.agentscan`:
 
@@ -50,7 +50,7 @@ AGENTSCAN_HOME="$(mktemp -d)" python3 scripts/agentscan.py doctor
 
 These come from [AGENTS.md](AGENTS.md), which is also what coding agents follow here.
 
-- **Standard library only.** Python 3.9 or newer, no third-party packages. The single external dependency is the `age` binary.
+- **Standard library only.** Python 3.9 or newer, no third-party packages. The external dependencies are two binaries: `age`, and OpenSSH's `ssh-keygen` (8.1 or newer) for signing key changes. All use of `ssh-keygen` goes through `scripts/sigs.py`.
 - **Skills carry the logic.** Analysis and judgment live in `modes/*.md`. Scripts in `scripts/` do deterministic work: collection, redaction, stats, validation, encryption, vault I/O. Do not move judgment into scripts or arithmetic into modes.
 - **One script, one job, with tests** under `tests/`. Fixtures are synthetic.
 - **Files are canonical.** Vault records are JSON or JSONL validated by `schemas/`. Change a shape in [docs/SPEC.md](docs/SPEC.md) first, then in `schemas/`.

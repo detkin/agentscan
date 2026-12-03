@@ -46,9 +46,11 @@ def _lines(result):
     lines = ["Readers (%d):" % len(result["readers"])]
     lines += ["  " + readers.describe(r) for r in result["readers"]] or ["  (no readers)"]
     lines += access.overview_lines(result)
-    lines.append("When a key is rotated or a scope gets its first key, people are %s (vault policy "
-                 "readers_changes: %s). A key replaced with `readers recover` always waits for each person's "
-                 "confirmation." % ("asked to confirm before their next publish"
+    lines.append("When a key is rotated or a scope gets its first key, each person's tool checks that the new "
+                 "key is signed by the one before it (or, for a team's first key, by `all`). When it is, people "
+                 "are %s (vault policy readers_changes: %s). A new key that is not signed, one a person's "
+                 "machine cannot check (no ssh-keygen), and a key replaced with `readers recover` always wait "
+                 "for each person's confirmation." % ("asked to confirm before their next publish"
                                     if result["policy"] == access.CONFIRM else
                                     "told and keep publishing", result["policy"]))
     if result["policy_downgraded"]:
@@ -148,8 +150,14 @@ def _rotation_lines(rotated):
                          "their files to it, and only then are they readable again."
                          % (row["scope"], row["scope"]))
         else:
-            lines.append("Rotated `%s`: generation %d -> %d." % (row["scope"], row["from_generation"],
-                                                               row["generation"]))
+            lines.append("Rotated `%s`: generation %d -> %d%s" % (
+                row["scope"], row["from_generation"], row["generation"],
+                ", signed with the key of generation %d: people's tools check that signature before they "
+                "encrypt to the new key." % row["from_generation"] if row.get("signed") else
+                ". Generation %d was made before key changes were signed and could not sign this one, so "
+                "people's tools take it under the vault's policy this once. Signatures start now: the next "
+                "change of this key is signed, and refused by everyone's tool when it is not."
+                % row["from_generation"] if row.get("signatures_start") else "."))
     if [row for row in rotated if not row["retired"]]:
         lines += ["Each person's next publish re-encrypts their files to the new keys. What was published before "
                   "stays encrypted to the old ones: remaining readers still open it, and so can a removed reader "
@@ -168,6 +176,11 @@ def _created_lines(created, email=""):
                          "People's tools treat this as a rotation: each person's next publish re-encrypts all "
                          "of their files to the new key, and only from then on can %s open them."
                          % (scope, made["previous_generation"], generation, who))
+            if made.get("unsigned"):
+                lines.append("Nothing could sign the new key of `%s`: nobody held the retired one, and there is "
+                             "no `all` key to vouch for it. Everyone whose tool had accepted the old key is "
+                             "stopped, under both policies, until they run `readers confirm`. Tell them it was "
+                             "you, so they know to confirm." % scope)
         elif scope == access.ALL:
             lines.append("Scope `all` did not have a key; one was created (generation 1). People are told, and "
                          "encrypt to it from their next publish.")

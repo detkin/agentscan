@@ -19,6 +19,33 @@
      "created_by": {
       "type": "string"
      },
+     "endorsement": {
+      "additionalProperties": false,
+      "properties": {
+       "generation": {
+        "minimum": 1,
+        "type": "integer"
+       },
+       "scope": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "signature": {
+        "maxLength": 2000,
+        "pattern": "^-----BEGIN SSH SIGNATURE-----\\n[A-Za-z0-9+/=\\n]+-----END SSH SIGNATURE-----\\n$",
+        "type": "string"
+       }
+      },
+      "required": [
+       "generation",
+       "scope",
+       "signature"
+      ],
+      "type": [
+       "object",
+       "null"
+      ]
+     },
      "follows_retired": {
       "type": "boolean"
      },
@@ -43,6 +70,13 @@
      "scope": {
       "minLength": 1,
       "type": "string"
+     },
+     "signing_key": {
+      "pattern": "^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$",
+      "type": "string"
+     },
+     "unsigned_predecessor": {
+      "type": "boolean"
      }
     },
     "required": [
