@@ -69,6 +69,8 @@ Then offer the next step: `analyze`.
 | `droid` | Factory Droid | `~/.factory/sessions` |
 | `goose` | Goose | `~/.local/share/goose/sessions/sessions.db` |
 
+Forks and sub-agents are counted once. A Claude Code or Codex fork starts with a copy of its parent's history; the copy is left out when the parent's own file is on disk, so each prompt belongs to the session it was typed in. Codex sub-agents and Cowork's dispatched children are folded into the session that started them, as Claude Code's sub-agents are. Other tools may have the same kind of copy and are not yet handled.
+
 One source id can write threads under more than one name. `copilot` writes `copilot-cli`, `copilot-vscode` and `copilot-chat`; `cursor` writes `cursor` and `cursor-agent`. The summary lists the names it wrote.
 
 ## What is not read
