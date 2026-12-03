@@ -23,9 +23,7 @@ agentscan shows you, and your team, how you really work with AI coding agents. C
 
 <p align="center"><img src="docs/images/dashboard-summary.png" alt="Part of the reader dashboard, built from synthetic data: team totals and usage by week" width="720"></p>
 
-That is the top of the reader dashboard. [The team guide](docs/team-guide.md) shows the whole page.
-
-*The reader dashboard, here built from made-up data. It is one static HTML file on the reader's own machine.*
+*Part of the reader dashboard, here built from made-up data. It is one static HTML file on the reader's own machine. [The team guide](docs/team-guide.md) shows the whole page.*
 
 ## The 2-minute version
 

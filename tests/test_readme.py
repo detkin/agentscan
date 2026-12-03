@@ -219,10 +219,15 @@ class ReadmeContentTest(unittest.TestCase):
 
     def test_images_are_small_and_named_in_the_readme(self):
         text = read("README.md")
-        for name in SVGS[:2] + ("dashboard.png",):
+        for name in SVGS[:2] + ("dashboard-summary.png",):
             self.assertIn("docs/images/" + name, text)
+        # The README shows a small clipped image; the full page lives in the team guide.
+        self.assertNotIn("docs/images/dashboard.png", text)
+        with open(os.path.join(ROOT, "docs", "team-guide.md"), encoding="utf-8") as handle:
+            self.assertIn("images/dashboard.png", handle.read())
         self.assertLess(os.path.getsize(os.path.join(IMAGES, "dashboard.png")), 400 * 1024)
-        with open(os.path.join(IMAGES, "dashboard.png"), "rb") as handle:
+        self.assertLess(os.path.getsize(os.path.join(IMAGES, "dashboard-summary.png")), 200 * 1024)
+        with open(os.path.join(IMAGES, "dashboard-summary.png"), "rb") as handle:
             self.assertEqual(handle.read(8), b"\x89PNG\r\n\x1a\n")
 
 
