@@ -12,7 +12,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import paths
-from collect import core
+from collect import connectors, core
 from collect.core import AUTO_MARKER, active_minutes, app_data_dirs, home, iso_z, parse_ts, read_json, redact
 from collect.sources import SOURCE_IDS, SOURCES, present_stores
 
@@ -105,9 +105,24 @@ def _counts(counter):
     return {k: v for k, v in sorted(counter.items()) if v}
 
 
+def _relabel(uses, names):
+    """`uses` with each mcp:<server> key under its readable name."""
+    out = Counter()
+    for key, n in (uses or {}).items():
+        kind, _, name = key.partition(":")
+        out[kind + ":" + names.get(name, name) if kind == "mcp" else key] += n
+    return out
+
+
 def session_to_thread(s, salt, automated=False):
-    """A core.Session as the spec's Thread record."""
-    prompts = [{"n": i, "ts": iso_z(p["ts"]), "text": p["text"], "work": _counts(p["work"])}
+    """A core.Session as the spec's Thread record. MCP servers named only by an id get a readable
+    label (collect/connectors.py), the same in the session's counts and in each prompt's uses."""
+    names = {server: connectors.label(server, s.mcp_tools.get(server)) for server in s.mcp}
+    mcp = Counter()
+    for server, n in s.mcp.items():
+        mcp[names[server]] += n
+    prompts = [{"n": i, "ts": iso_z(p["ts"]), "text": p["text"], "work": _counts(p["work"]),
+                "uses": _counts(_relabel(p.get("uses"), names))}
                for i, p in enumerate(s.prompts, 1)]
     return {
         "schema_version": SCHEMA_VERSION,
@@ -118,13 +133,13 @@ def session_to_thread(s, salt, automated=False):
         "started": iso_z(s.start),
         "ended": iso_z(s.end),
         "active_minutes": int(round(active_minutes(s.timestamps))),
-        "models": sorted(m for m in s.models if isinstance(m, str) and m),
+        "models": sorted(m for m in s.models if isinstance(m, str) and m and not m.startswith("<")),
         "tokens": {k: int(s.tokens.get(k, 0)) for k in TOKEN_KEYS},
         "prompts": prompts,
         "subagents": [dict(a) for a in s.subagents],
         "tools": _counts(s.tools),
         "skills": _counts(s.skills),
-        "mcp_servers": _counts(s.mcp),
+        "mcp_servers": _counts(mcp),
         "slash": _counts(s.slash),
         "signals": _counts(s.signals),
         "automated": bool(automated),

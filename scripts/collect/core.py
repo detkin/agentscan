@@ -235,7 +235,7 @@ def classify_tool(name, inp):
     if n in SKILL_TOOLS:
         return "skill", _arg(inp, "skill", "name", "skill_name") or "unknown"
     if n in SUBAGENT_TOOLS:
-        return "subagent", ""
+        return "subagent", _arg(inp, "subagent_type", "agent_type", "agentType", "agent_role")
     if n in PLAN_MODE_TOOLS:
         return "plan", ""
     if n in TODO_TOOLS:
@@ -401,6 +401,7 @@ class Session:
         self.signals = Counter()
         self.tokens = Counter()    # input, output, cache_read, cache_create
         self.seen_ids = set()
+        self.mcp_tools = {}        # MCP server -> Counter of its tool names, to label unnamed connectors
         self._cur = None
 
     def touch(self, ts):
@@ -427,7 +428,7 @@ class Session:
                 self.signals["clear"] += 1
             if cmd == "/compact":
                 self.signals["compact"] += 1
-        self._cur = {"ts": ts, "text": clip(redact(text), MAX_PROMPT_CHARS), "work": Counter()}
+        self._cur = {"ts": ts, "text": clip(redact(text), MAX_PROMPT_CHARS), "work": Counter(), "uses": Counter()}
         self.prompts.append(self._cur)
 
     def prompt_at(self, ts):
@@ -453,16 +454,21 @@ class Session:
             target = self._cur
         work = target["work"] if target is not None else None
         kind, detail = classify_tool(name, inp)
+        use = None  # the skill, MCP server or agent type this call used, counted on its prompt
         if kind == "skill":
             self.skills[detail] += 1
+            use = "skill:" + detail
         elif kind == "mcp":
             self.mcp[detail] += 1
+            self.mcp_tools.setdefault(detail, Counter())[name.rsplit("__", 1)[-1]] += 1
+            use = "mcp:" + detail
             if mcp_pr(name):
                 # Counted with `gh pr create` and `gh pr merge`; the work kind says where it came from.
                 self.signals["pr"] += 1
                 kind = "mcp:pr"
         elif kind == "subagent":
             self.signals["subagent"] += 1
+            use = "agent:" + (detail or "subagent")
         elif kind == "plan":
             self.signals["plan_mode"] += 1
         elif kind == "todo":
@@ -474,6 +480,8 @@ class Session:
             rec = "sub:" + kind
         if work is not None:
             work[rec] += 1
+            if use:
+                target.setdefault("uses", Counter())[use] += 1
         return work, rec
 
     def add_subagent(self, agent_type, goal):

@@ -13,6 +13,7 @@ Two kinds of rollout hold more than their own session:
 import itertools
 import json
 import os
+from collections import Counter
 
 from collect.core import Session, home, iter_jsonl, mtime, parse_ts
 from collect.lineage import Lineage, own_lines
@@ -123,6 +124,10 @@ def _read(path, s, lineage, rollouts):
                     work["mcp"] += 1
                 s.tools["mcp__%s__%s" % (server, inv.get("tool") or "")] += 1
                 s.mcp[server] += 1
+                s.mcp_tools.setdefault(server, Counter())[inv.get("tool") or ""] += 1
+                target = s.prompt_at(ts)
+                if target is not None:
+                    target.setdefault("uses", Counter())["mcp:" + server] += 1
             else:
                 s.add_tool("mcp__%s__%s" % (server, inv.get("tool") or ""), ts=ts)
     _set_tokens(s, usage, base)

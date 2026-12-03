@@ -64,7 +64,7 @@ class ThreadShapeTest(FixtureHomeCase):
             self.assertLessEqual(t["started"], t["ended"])
             self.assertEqual([p["n"] for p in t["prompts"]], list(range(1, len(t["prompts"]) + 1)))
             for p in t["prompts"]:
-                self.assertEqual(set(p), {"n", "ts", "text", "work"})
+                self.assertEqual(set(p), {"n", "ts", "text", "work", "uses"})
                 self.assertRegex(p["ts"], ISO_Z)
                 self.assertTrue(p["text"])
                 self.assertLessEqual(len(p["text"]), core.MAX_PROMPT_CHARS + 3)

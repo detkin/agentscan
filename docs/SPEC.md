@@ -324,11 +324,14 @@ Every record has `"schema_version": 1`. Schemas live in `schemas/{name}.json` an
 {"schema_version": 1, "id": "<native session id>", "thread": "<sha256(salt + source + id)[:16]>",
  "source": "claude-code", "project": "billing-api", "started": "...Z", "ended": "...Z", "active_minutes": 42,
  "models": ["..."], "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_create": 0},
- "prompts": [{"n": 1, "ts": "...Z", "text": "<redacted, clipped>", "work": {"edit:code": 3, "bash:test": 1}}],
+ "prompts": [{"n": 1, "ts": "...Z", "text": "<redacted, clipped>", "work": {"edit:code": 3, "bash:test": 1},
+              "uses": {"skill:name": 1, "mcp:name": 2, "agent:Explore": 1}}],
  "subagents": [{"type": "", "goal": ""}], "tools": {"Edit": 3}, "skills": {"name": 1},
  "mcp_servers": {"name": 2}, "slash": {"/cmd": 1}, "signals": {"test": 1},
  "automated": false, "first_prompt_fingerprint": "<sha256>"}
 ```
+
+A prompt's `uses` counts the skills, MCP servers and sub-agent types its calls used (`skill:`, `mcp:`, `agent:` and the name), so an episode lists only the names its own prompts used. An MCP server a log names only by a UUID (a connector added through claude.ai) is recorded under a label from `scripts/collect/connectors.py`: the service its tool names belong to, such as `Gmail (claude.ai connector)`, else `connector 1a2b3c4d (claude.ai connector)`. Model names in angle brackets (`<synthetic>`, Claude Code's placeholder for messages it wrote itself) are left out of `models`.
 
 Work kinds: `edit:code|docs|config|data|other`, `bash`, `bash:test|build|commit|pr`, `read`, `skill`, `mcp`, `mcp:pr`, `subagent`, `plan`, `todo`, `other`; a `sub:` prefix means a sub-agent did it. `bash:pr` is a shell command with `gh pr create` or `gh pr merge`. `mcp:pr` is an MCP tool call whose tool name contains `create_pull_request` or `merge_pull_request` (the names GitHub's MCP server uses); it also counts in the thread's `mcp_servers` and adds one to its `pr` signal. In an episode's `work_mix` it is folded into `mcp`, so the kind stays local. A thread is `automated` when its first prompt appears five or more times across the collected threads, or when its first prompt starts with `[agentscan:auto]`, the marker line of the prompt agentscan's own unattended analysis uses (`modes/auto-analyze.md`). Automated threads are kept, counted in coverage and left out of batches and analysis.
 

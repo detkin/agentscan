@@ -31,10 +31,14 @@ How the numbers are computed (the rules later phases rely on):
   be placed on a prompt and go to the thread's first episode.
 - `subagents` is the number of sub-agent launches in the episode's work.
 - `models` is the thread's list: the thread file does not say which prompt used which model.
-- `skills` and `mcp_servers`: the thread file has names per thread, not per prompt. An episode
-  gets the thread's names only when its own work includes that kind of call. When a sensitive
-  episode of the same thread also made that kind of call the names cannot be told apart, so the
-  `ok` episodes get an empty list (rule 6: when unsure, sensitive).
+- `augmentations`: the skills, MCP servers and sub-agent types the episode's own prompts used,
+  each with its number of calls, from each prompt's `uses`. `skills` and `mcp_servers` list the
+  same names.
+- A thread collected before prompts carried `uses` has names per thread only. An episode then
+  gets the thread's names only when its own work includes that kind of call, with no call counts
+  (`augmentations` is empty). When a sensitive episode of the same thread also made that kind of
+  call the names cannot be told apart, so the `ok` episodes get an empty list (rule 6: when
+  unsure, sensitive).
 """
 
 import json
@@ -282,6 +286,7 @@ def build_thread(thread, rows, person):
             mix[MCP] = mix.get(MCP, 0) + count
 
     names = {"skill": sorted(thread.get("skills") or {}), "mcp": sorted(thread.get("mcp_servers") or {})}
+    per_prompt = any("uses" in p for p in prompts)
     withheld = {kind: any(row["sensitivity"] == "sensitive" and mix.get(kind) for row, mix in zip(rows, mixes))
                 for kind in names}
     thread_signals = thread.get("signals") or {}
@@ -302,10 +307,14 @@ def build_thread(thread, rows, person):
                 if extra > 0:
                     signals[name] = signals.get(name, 0) + extra
         ended = starts[i + 1] if i + 1 < len(rows) else (_stamp(thread.get("ended")) or starts[i])
-        listed = {}
-        for kind in names:
-            hide = withheld[kind] and row["sensitivity"] != "sensitive"
-            listed[kind] = names[kind] if mix.get(kind) and not hide else []
+        uses = _uses(span)
+        if per_prompt:
+            listed = {kind: sorted(n for (k, n) in uses if k == kind) for kind in names}
+        else:
+            listed = {}
+            for kind in names:
+                hide = withheld[kind] and row["sensitivity"] != "sensitive"
+                listed[kind] = names[kind] if mix.get(kind) and not hide else []
         out.append({
             "schema_version": SCHEMA_VERSION,
             "id": "%s:%d" % (thread["thread"], row["ordinal"]),
@@ -330,12 +339,24 @@ def build_thread(thread, rows, person):
             "work_mix": {kind: mix[kind] for kind in sorted(mix) if mix[kind]},
             "skills": listed["skill"],
             "mcp_servers": listed["mcp"],
+            "augmentations": [{"kind": k, "name": n, "calls": uses[(k, n)]} for k, n in sorted(uses)],
             "subagents": mix.get("subagent", 0),
             "signals": {name: signals[name] for name in sorted(signals) if signals[name]},
             "session_id": str(thread.get("id") or ""),
             "first_prompt": row["first_prompt"],
             "last_prompt": row["last_prompt"],
         })
+    return out
+
+
+def _uses(span):
+    """(kind, name) -> calls over the prompts of one episode."""
+    out = {}
+    for prompt in span:
+        for key, count in (prompt.get("uses") or {}).items():
+            kind, _, name = key.partition(":")
+            if kind in ("skill", "mcp", "agent") and name:
+                out[(kind, name)] = out.get((kind, name), 0) + int(count or 0)
     return out
 
 

@@ -2,6 +2,35 @@
  "$schema": "http://json-schema.org/draft-07/schema#",
  "additionalProperties": false,
  "properties": {
+  "augmentations": {
+   "items": {
+    "additionalProperties": false,
+    "properties": {
+     "calls": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "kind": {
+      "enum": [
+       "skill",
+       "mcp",
+       "agent"
+      ],
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "name",
+     "calls"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  },
   "active_minutes": {
    "minimum": 0,
    "type": "number"
@@ -128,6 +157,7 @@
   }
  },
  "required": [
+  "augmentations",
   "active_minutes",
   "activity",
   "ended",

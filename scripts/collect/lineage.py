@@ -15,6 +15,7 @@ person's sessions with their children folded in.
 Import as `from collect.lineage import Lineage` with scripts/ on sys.path."""
 
 import json
+from collections import Counter
 
 from collect.core import iter_jsonl
 
@@ -122,6 +123,11 @@ def fold(parent, child, agent_type):
         if target is not None:
             for kind, n in p["work"].items():
                 target["work"][_sub(kind)] += n  # a grandchild's sub: work adds up with the child's own
+            uses = target.setdefault("uses", Counter())
+            for name, n in (p.get("uses") or {}).items():
+                uses[name] += n
+    for server, tools in child.mcp_tools.items():
+        parent.mcp_tools.setdefault(server, Counter()).update(tools)
     goal = child.prompts[0]["text"] if child.prompts else ""
     parent.add_subagent(agent_type, goal)
     parent.subagents.extend(child.subagents)

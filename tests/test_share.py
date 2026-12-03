@@ -227,6 +227,19 @@ class ShareBuildTest(ShareCase):
         # 9 sessions were scanned; the one that is sensitive throughout (T2) is not counted (see below).
         self.assertEqual([r["sessions"] for r in november if r["source"] == "claude-code"], [8])
 
+    def test_several_collects_on_one_day_keep_the_widest_window(self):
+        end = "2026-11-28T10:00:00Z"
+        lines = [coverage(end, sessions=5, captured_start="2026-10-29T10:00:00Z", scanned_at="2026-11-28T10:00:00Z"),
+                 coverage("2026-11-28T10:05:00Z", sessions=18, captured_start="2026-08-30T10:05:00Z",
+                          scanned_at="2026-11-28T10:05:00Z"),
+                 coverage("2026-11-28T10:09:00Z", sessions=18, captured_start="2026-08-30T10:09:00Z",
+                          scanned_at="2026-11-28T10:09:00Z")]
+        write_local(coverage_lines=lines)
+        share.build()
+        rows = [r for r in shared("coverage/2026-11.jsonl") if r["source"] == "claude-code"]
+        self.assertEqual([(r["captured_start"], r["scanned_at"]) for r in rows],
+                         [("2026-08-30T10:05:00Z", "2026-11-28T10:05:00Z")])
+
     def test_coverage_leaves_out_sessions_that_are_sensitive_throughout(self):
         """A per-tool session count that included a held-back session would say which tool it was in."""
         nov = "2026-11-28T10:00:00Z"

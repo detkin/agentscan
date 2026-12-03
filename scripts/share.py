@@ -184,16 +184,31 @@ def _visible_sessions(row, hidden):
     return max(total - gone, floor, 0) if gone else total
 
 
+def _wider(row, kept):
+    start, kept_start = str(row.get("captured_start")), str(kept.get("captured_start"))
+    if start != kept_start:
+        return start < kept_start
+    return str(row.get("scanned_at")) >= str(kept.get("scanned_at"))
+
+
 def _coverage_by_month(person, hidden=()):
-    """{month: [coverage lines]}; one line per (source, window), the most recently scanned one."""
-    latest = {}
+    """{month: [coverage lines]}. The same window scanned again keeps its latest scan. Every
+    collect records a window ending when it ran, so several runs on one day are several windows:
+    of those, one line per source and UTC day of scanning, the widest (the latest on a tie), whose
+    session count is that window's."""
+    windows = {}
     for number, line in enumerate(jsonio.read_jsonl(paths.coverage_file()), 1):
         month = _month(line, "captured_end", "local/coverage.jsonl", number)
         row = dict(line)
         row["person"] = person
         row["sessions"] = _visible_sessions(row, hidden)
         key = (month, str(row.get("source")), str(row.get("captured_start")), str(row.get("captured_end")))
-        if key not in latest or str(row.get("scanned_at")) >= str(latest[key].get("scanned_at")):
+        if key not in windows or str(row.get("scanned_at")) >= str(windows[key].get("scanned_at")):
+            windows[key] = row
+    latest = {}
+    for (month, source, _start, _end), row in windows.items():
+        key = (month, source, str(row.get("scanned_at"))[:10])
+        if key not in latest or _wider(row, latest[key]):
             latest[key] = row
     by_month = {}
     for key in sorted(latest):

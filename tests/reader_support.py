@@ -134,7 +134,7 @@ def episode(row):
                 ordinal=ordinal, objective="Synthetic objective %s %d" % (thread[:2], ordinal),
                 summary="Synthetic summary for %s." % work_type.lower(), work_type=work_type, activity=activity,
                 started=started, ended=started, active_minutes=minutes, prompts=4, tool_calls=calls,
-                tokens=tokens, skills=[], mcp_servers=[], work_mix={"edit:code": calls})
+                tokens=tokens, skills=[], mcp_servers=[], augmentations=[], work_mix={"edit:code": calls})
 
 
 def episodes_for(person, period):

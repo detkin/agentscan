@@ -15,12 +15,14 @@ Rules (the ones a reader of the numbers needs):
 - `habits.peak_parallel_sessions`: the largest number of threads (those with a counted episode
   in the period) whose started..ended intervals overlap. An interval that ends at the instant
   another starts does not overlap it.
-- `augmentations`: names come from the episodes, so the withholding rule in episodes.py applies.
-  `sessions` is the number of threads in the period with a counted episode listing the name.
-  `calls` is the thread's own count for that name; the thread file has no per-prompt names, so a
-  thread's calls are counted once, in the period of its first counted episode listing the name.
-  `agent` entries are sub-agent types, taken from threads that have no sensitive episode with
-  sub-agent work.
+- `augmentations`: from each counted episode's own `augmentations` (the skills, MCP servers and
+  sub-agent types its prompts used, with calls). `sessions` is the number of threads in the
+  period with a counted episode using the name.
+- A thread collected before prompts carried `uses` has names per thread only. For its episodes
+  the names come from the episode's `skills` and `mcp_servers` (the withholding rule in
+  episodes.py applies), `calls` is the thread's own count, counted once, in the period of its
+  first counted episode listing the name, and `agent` entries are sub-agent types taken from
+  threads that have no sensitive episode with sub-agent work.
 - `narrative` is merged from local/analysis/narrative/{period}.json when the analyze mode wrote
   one. A malformed file is rejected and nothing is written.
 """
@@ -138,6 +140,27 @@ def verified_edit_share(prompts):
 
 def _augmentations(period, ok_all, threads):
     """See the module docstring for the counting rule."""
+    per_prompt = {h for h, t in threads.items() if any("uses" in p for p in t.get("prompts") or [])}
+    counted = {}       # (kind, name) -> [calls, set of threads]
+    for e in ok_all:
+        if e["thread"] not in per_prompt or e["started"][:7] != period:
+            continue
+        for a in e.get("augmentations") or []:
+            row = counted.setdefault((a["kind"], a["name"]), [0, set()])
+            row[0] += a["calls"]
+            row[1].add(e["thread"])
+    legacy = [e for e in ok_all if e["thread"] not in per_prompt]
+    for row in _legacy_augmentations(period, legacy, threads):
+        mine = counted.setdefault((row["kind"], row["name"]), [0, set()])
+        mine[0] += row["calls"]
+        mine[1].update("legacy:%d" % i for i in range(row["sessions"]))
+    rows = [{"kind": k, "name": n, "calls": c, "sessions": len(t)} for (k, n), (c, t) in counted.items()]
+    rows.sort(key=lambda row: (row["kind"], -row["calls"], row["name"]))
+    return rows
+
+
+def _legacy_augmentations(period, ok_all, threads):
+    """The counting rule for threads collected before prompts carried `uses`."""
     sensitive_subagent = set()
     for e in episodes_mod.load():
         if e["sensitivity"] == "sensitive" and e["work_mix"].get("subagent"):
