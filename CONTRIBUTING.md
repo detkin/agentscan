@@ -29,8 +29,19 @@ If you are unsure whether something is personal or sensitive, treat it as sensit
 | [docs/HOOKS.md](docs/HOOKS.md) | The session hook and unattended command for each tool, and how far each was verified |
 | [AGENTS.md](AGENTS.md) | The guide coding agents follow in this repository |
 | [docs/status.md](docs/status.md) | What is tested, the known limits and the roadmap |
+| [docs/install.md](docs/install.md) | The installer, the plugin and the clone route, and where the installed pieces go |
 
 The README stays short. User-facing detail goes into a guide under `docs/` that the README's Documentation table links to, and each guide ends with a link to the next one.
+
+## Working from a clone
+
+Contributors do not need the installer. Clone the repository and open your coding agent in the clone: the skill is found at project level and every command is `python3 scripts/agentscan.py ...`. To try the installer with your checkout, uncommitted files included, give it throwaway folders so that nothing lands in your real home:
+
+```bash
+HOME="$(mktemp -d)" AGENTSCAN_HOME="$(mktemp -d)" sh install.sh --from . --dry-run
+```
+
+`--from` clones your checkout into the app directory and copies the files you have not committed on top. Hooks and scheduled jobs record the absolute path of `scripts/agentscan.py`, so code that installs one must refuse a path that will not outlive an update (`apppaths.unstable_reason`). App-install paths are built in `scripts/apppaths.py` only, the same way data-root paths are built in `scripts/paths.py` only. [docs/install.md](docs/install.md) describes the three routes and [docs/INSTALL-RESEARCH.md](docs/INSTALL-RESEARCH.md) records where each coding agent looks for user-level skills.
 
 ## Running the tests
 

@@ -37,6 +37,13 @@ The dry run prints what the mode will do in plain words, then each settings file
 
 `auto disable` removes exactly these things.
 
+**The hooks record where agentscan lives.** Each entry holds the absolute path of the script and of the Python interpreter, so the code has to stay at one place. [The installer](install.md) gives it one, and an update there does not move it. `auto enable` refuses when agentscan runs from a coding agent's plugin cache, because that folder is replaced on every plugin update. If you turned automatic mode on from a clone and installed later, your hooks still run the clone: `python3 scripts/agentscan.py install status` shows that, and one command moves them, keeping your choices:
+
+```bash
+python3 scripts/agentscan.py auto repair --dry-run    # see every file it would change
+python3 scripts/agentscan.py auto repair
+```
+
 **When the hourly entry cannot be installed.** On Linux without the `crontab` command, or on a platform with neither launchd nor cron, there is no hourly entry. `auto enable` still turns automatic mode on when at least one hook was installed, and says what that costs:
 
 ```text

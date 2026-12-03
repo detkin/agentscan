@@ -1,7 +1,13 @@
 """update check | apply: see whether the tool's own checkout is behind its origin, and fast-forward it.
 
-This works on the tool repository only. It never reads or writes the data root. `AGENTSCAN_REPO`
-points it at another checkout (tests use that; so can someone who keeps the tool elsewhere).
+This works on the copy of the tool the command runs from: the installed app directory when it is
+started through the `agentscan` launcher, a contributor's clone when it is started there. It never
+reads or writes the data root. `AGENTSCAN_REPO` points it at another checkout (tests use that; so
+can someone who keeps the tool elsewhere).
+
+After `apply`, when that copy is an installed app (an `install.json` beside it names it), the
+updated code's own `install` runs once more: a copied skill is refreshed and a coding agent that
+became supported gets its entry.
 """
 
 import json
@@ -146,6 +152,27 @@ def run_doctor(repo):
     return {"ran": True, "ok": bool(doc.get("ok")), "checks": doc.get("checks") or []}
 
 
+def refresh_install(repo):
+    """Re-run the link step of an installed app with the code now on disk. None for a plain checkout."""
+    import apppaths  # noqa: PLC0415
+    script = apppaths.cli(repo)
+    try:
+        with open(apppaths.state_file(repo), "r", encoding="utf-8") as handle:
+            recorded = json.load(handle).get("app")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not recorded or os.path.realpath(recorded) != os.path.realpath(repo) or not os.path.isfile(script):
+        return None
+    try:
+        done = subprocess.run([sys.executable, script, "install", "--refresh", "--json"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+        doc = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        return {"ran": False, "detail": "the install was not refreshed: %s" % exc, "links": []}
+    return {"ran": True, "detail": "", "links": [dict((key, row.get(key)) for key in ("path", "method", "action"))
+                                                 for row in doc.get("links") or []]}
+
+
 def version_on_disk(repo):
     script = os.path.join(repo, "scripts", "agentscan.py")
     if not os.path.isfile(script):
@@ -172,7 +199,7 @@ def apply(repo=None):
                         "them yourself, then run update apply again." % ", ".join(before["changed_files"][:5]))
     result = {"updated": False, "repo": repo, "branch": before["branch"], "from": before["commit_short"],
               "to": before["commit_short"], "commits": [], "version_before": before["version"],
-              "version_after": before["version"], "doctor": None}
+              "version_after": before["version"], "doctor": None, "install": None}
     if state == BEHIND:
         code, _, err = git(repo, "pull", "--ff-only", "--quiet", REMOTE, before["branch"], timeout=FETCH_TIMEOUT)
         if code != 0:
@@ -180,6 +207,7 @@ def apply(repo=None):
         _, head, _ = git(repo, "rev-parse", "HEAD")
         result.update(updated=True, to=head[:7], commits=before["incoming"],
                       version_after=version_on_disk(repo) or before["version"])
+    result["install"] = refresh_install(repo)
     result["doctor"] = run_doctor(repo)
     return result
 
@@ -213,6 +241,13 @@ def apply_cmd(args):
                                                                len(result["commits"]), result["version_after"])]
     else:
         lines = ["Already up to date at %s. Nothing was pulled." % result["to"]]
+    refreshed = result["install"]
+    if refreshed and not refreshed["ran"]:
+        lines.append("Install: %s" % refreshed["detail"])
+    elif refreshed:
+        changed = [row for row in refreshed["links"] if row["action"] in ("create", "update")]
+        lines.append("Install: %s." % ("refreshed %s" % ", ".join(row["path"] for row in changed) if changed
+                                       else "skill entries and launcher are current"))
     if not doctor["ran"]:
         lines.append("Doctor: %s" % doctor["detail"])
     else:

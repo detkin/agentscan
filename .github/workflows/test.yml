@@ -43,3 +43,13 @@ jobs:
         env:
           # With this set the tests fail, and do not skip, when age or ssh-keygen is missing.
           AGENTSCAN_REQUIRE_BINARIES: "1"
+      # The installer, as a user runs it, into a throwaway home: nothing lands in the runner's own.
+      - name: Run the installer and the launcher
+        run: |
+          export HOME="$RUNNER_TEMP/home" AGENTSCAN_HOME="$RUNNER_TEMP/data"
+          mkdir -p "$HOME/.claude" "$HOME/.codex"
+          sh install.sh --from "$GITHUB_WORKSPACE" --dir "$RUNNER_TEMP/app"
+          "$HOME/.local/bin/agentscan" --version
+          "$HOME/.local/bin/agentscan" install status
+          test -L "$HOME/.claude/skills/agentscan" && test -f "$HOME/.agents/skills/agentscan/SKILL.md"
+          "$HOME/.local/bin/agentscan" uninstall

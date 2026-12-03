@@ -1,10 +1,23 @@
 # Data contract
 
-Three layers. The boundary between them is the main rule of this project.
+Three layers. The boundary between them is the main rule of this project. The system layer can be on a disk in two places, a contributor's clone and the installed app, and neither holds user data.
 
 ## 1. System layer (this repository)
 
-`AGENTS.md`, `modes/`, `scripts/`, `schemas/`, `templates/`, `.agents/`, `.claude/` (a link to the skill in `.agents/`), `.claude-plugin/`, docs. Updated by pulling the repository. Contains no user data.
+`AGENTS.md`, `modes/`, `scripts/`, `schemas/`, `templates/`, `.agents/`, `.claude/` (a link to the skill in `.agents/`), `.claude-plugin/`, `install.sh`, docs. Updated by pulling the repository. Contains no user data.
+
+### The installed app
+
+`install.sh` puts a copy of this repository, as a git checkout, at one fixed place in the home folder so that hooks and the scheduled job can record a path that stays the same. That is a fourth place on a person's disk, beside a clone, the data root and a vault, and it belongs to the system layer:
+
+| Path | What it is |
+| --- | --- |
+| `~/.local/share/agentscan/app/` | The code. `XDG_DATA_HOME`, `AGENTSCAN_APP` or the installer's `--dir` move it |
+| `~/.local/share/agentscan/install.json` | What the installer created: the app path, the branch, when, each skill link or copy, the launcher, a PATH line if one was added. Paths on this machine only; no session data, no identity, no vault address |
+| `~/.local/bin/agentscan` | A launcher that runs the app's `scripts/agentscan.py` |
+| `~/.agents/skills/agentscan` and per-agent skill folders | Links into the app (a copy for an agent that does not follow links) |
+
+None of these holds user data, and none of them is ever published. The app directory and the data root never contain each other: the installer and `agentscan.py install` both refuse that. `install` and `uninstall` do not read or write the data root. The one exception is `uninstall --purge-data --yes-delete-my-data`, which deletes it and needs both flags. A copy of the repository inside a coding agent's plugin cache is system layer too, and hooks are never pointed at it, because that folder is replaced on every plugin update.
 
 ## 2. Local layer (never shared)
 
@@ -119,6 +132,8 @@ What exists today, and the test that holds it in place:
 - **The privacy gate.** `scripts/validate.py` (`agentscan.py validate`, and again inside `share publish`) rejects a publish when any file under `local/shared/` fails its schema, includes a sensitive episode or a local-only key, matches a secret, email, credential-URL or file-path pattern, or names a project or ticket while project sharing is off. The rule names are listed in `docs/SPEC.md`. Tested in `tests/test_validate.py` and `tests/test_share.py`.
 - **The data root cannot be inside this repository.** `scripts/paths.py` refuses such a data root (including a relative `AGENTSCAN_HOME` that resolves into the checkout, or a symlink into it) before any command reads or writes. A folder vault inside this repository is refused the same way. Tested in `tests/test_layers.py`.
 - **One module per layer builds paths.** `scripts/paths.py` is the only module that builds a path under the data root, and `scripts/vault/layout.py` is the only module that builds a vault-relative path. `tests/test_layers.py` reads every script's syntax tree and fails on a literal data-root or vault path, or on path arithmetic, anywhere else. It also checks that the repository's top level holds nothing named like a local-layer or vault-layer entry.
+- **The app is its own place.** `scripts/apppaths.py` is the only module that builds an app-install path (the app directory, `install.json`, the launcher, the skill folders of each coding agent, a shell profile). `tests/test_layers.py` fails on such a path anywhere else, and `tests/test_install.py` runs the installer under a real shell in a throwaway home and checks that the app is outside the data root, that installing creates no data root, that uninstalling leaves it, and that nothing under the real home folder changes.
+- **Hooks never record a plugin-cache path.** `auto enable`, `auto repair` and `schedule install` refuse when the script they would record lies inside a coding agent's plugin cache. Tested in `tests/test_install.py`.
 - **Schemas are strict.** Every object level of every schema rejects unknown keys, apart from the free-form fields `docs/SPEC.md` lists (`report.sections`, `report.totals`, `trend.supporting_data`, `audit.data`) and a few typed maps. Tested in `tests/test_layers.py`.
 - **The whole pipeline, end to end.** `tests/test_e2e.py` drives the real commands as several simulated users on synthetic session logs and asserts that planted secrets, prompt text, local-only keys, project names and the sensitive session reach neither a vault nor a reader's cache; that a colleague's clone holds only ciphertext it cannot open; that each publish commit touches only that person's folder and the audit log; that a team-scoped reader can open exactly their team; and that a second manager added later reads the full history at once while no engineer does anything.
 - **One publish function, and it checks the consent it is given.** `scripts/publish.py` is the only code that writes a person's files to a vault. `standing` consent is refused unless `auto.enabled` and `auto.share` are both true in config; the scope-key check and the gate run for both kinds. An unattended tick that is stopped records a notice with rule names and counts and writes nothing. Tested in `tests/test_auto.py`.

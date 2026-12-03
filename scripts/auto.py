@@ -25,6 +25,7 @@ import datetime
 import fcntl
 import math
 import os
+import re
 import subprocess
 
 import access
@@ -677,6 +678,7 @@ def enable_notices_only(dry_run=False):
     Installs the session-start entry (`auto notice`) in every coding agent that can show a hook's
     line, and nothing else: no session-end entry, no hourly job. Nothing is collected, analyzed or
     published; `auto.enabled` stays false. Coming from automatic mode, this turns that off."""
+    hook_base.require_stable()
     cfg = config.load()
     auto = config.auto(cfg)
     was = bool(auto["enabled"])
@@ -729,6 +731,7 @@ def _stays_after_disable(row):
 
 
 def enable(share_flag=None, analyze_flag=None, harness_name=None, dry_run=False):
+    hook_base.require_stable()
     cfg = config.load()
     auto = config.auto(cfg)
     share_on = _on_off(share_flag, "--share")
@@ -792,6 +795,63 @@ def enable(share_flag=None, analyze_flag=None, harness_name=None, dry_run=False)
         fallback.get("mechanism") if fallback.get("installed") else "not installed"))
     result["consented_at"] = at
     return result
+
+
+def _recorded_homes(rows, entry):
+    """The data roots written into the installed hook entries and the scheduled entry (None for the default)."""
+    found = set()
+    for row in rows:
+        for words in hook_base.our_commands(hook_base.read_text(row["path"]) or ""):
+            homes = [word[len("AGENTSCAN_HOME="):] for word in words if word.startswith("AGENTSCAN_HOME=")]
+            found.add(homes[0] if homes else None)
+    if entry:
+        found.add(entry.get("agentscan_home") or None)
+    return found
+
+
+def repair(dry_run=False):
+    """Rewrite the hook entries and the scheduled entry that are installed so that they run this copy
+    with this interpreter. Changes nothing else: no hook is added where there was none, the choices
+    of `auto enable` stay as they are, and nothing is collected or published."""
+    hook_base.require_stable()
+    cfg = config.load()
+    auto = config.auto(cfg)
+    verbs = (hook_base.NOTICE,) if auto.get("notices_only") and not auto["enabled"] else None
+    rows = [row for row in hooks.overview(verbs=verbs) if row["state"] == hook_base.HOOKED]
+    try:
+        found = schedule.status()
+    except UserError as exc:
+        found = {"installed": False, "error": str(exc)}
+    entry = found.get("schedule") if found.get("installed") else None
+    mine = hook_base.data_root_for_entries()
+    other = sorted(home or "the default" for home in _recorded_homes(rows, entry) if home != mine)
+    if other:
+        raise UserError("the installed entries use another data root (%s) than this command would write (%s). "
+                        "Run repair with AGENTSCAN_HOME set the way it was when they were installed, or unset "
+                        "for the default." % (", ".join(other), mine or "the default"))
+    changes = []
+    with hook_base.only(verbs):
+        for row in rows:
+            changes.append(hooks.BY_NAME[row["harness"]].install(dry_run=dry_run))
+    fallback = {"changed": False, "installed": bool(entry)}
+    if entry:
+        before = list(entry.get("command") or [])
+        try:
+            if entry.get("kind") == schedule.AUTO:
+                fallback = schedule.install_auto(dry_run=dry_run)
+            elif entry.get("weekday") is not None:
+                fallback = schedule.install(entry["weekday"], entry["hour"], entry.get("days"), dry_run=dry_run)
+            fallback["changed"] = before != list(fallback.get("command") or before)
+        except UserError as exc:
+            fallback = {"changed": False, "installed": True, "error": str(exc)}
+    repointed = [c for c in changes if c["action"] in ("create", "update")]
+    if not dry_run and (repointed or fallback.get("changed")):
+        log("repair: hooks of %s%s now run %s" % (", ".join(c["harness"] for c in repointed) or "nothing",
+                                                 " and the scheduled entry" if fallback.get("changed") else "",
+                                                 hook_base.cli_path()))
+    return {"dry_run": bool(dry_run), "script": hook_base.cli_path(), "interpreter": hook_base.interpreter(),
+            "changes": changes, "schedule": fallback, "repaired": bool(repointed or fallback.get("changed")),
+            "nothing_installed": not rows and not entry}
 
 
 def disable():

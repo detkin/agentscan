@@ -16,6 +16,7 @@ agentscan analyzes how people work with AI coding agents. A person collects and 
 - **Files are canonical.** Vault records are JSON or JSONL validated by `schemas/`. Any index or dashboard is derived and safe to delete.
 - **One vault interface.** Modes call `scripts/agentscan.py`; they never touch vault files or git directly. Backends: `path`, `git`, later `hosted`. All path construction lives in `scripts/vault/layout.py`.
 - **Each person writes only `people/{person}/`.**
+- **Hook paths point at a stable install.** Hooks and the scheduled job record the absolute path of `scripts/agentscan.py` and of the Python interpreter. `install.sh` puts the code at one fixed place (the app directory, `~/.local/share/agentscan/app`), and `auto enable` and `schedule install` refuse a path inside a coding agent's plugin cache. All app-install paths are built in `scripts/apppaths.py`; the app directory holds no user data and never contains, or sits inside, the data root. `docs/install.md` has the routes.
 - **Team names have one spelling.** Every team or scope name that is stored or compared goes through `scripts/teams.py` (lowercase, hyphens for spaces). Do not compare team names any other way.
 
 ## Privacy rules (binding on every mode)
@@ -32,7 +33,7 @@ The full boundary is in `DATA_CONTRACT.md`.
 ## Commands
 
 - CLI: `python3 scripts/agentscan.py <command> [<sub>] [options]`. `docs/SPEC.md` has the full table of commands, flags, outputs and exit codes. Every command takes `--json`. The groups, one file each under `scripts/commands/`:
-  - setup and health: `config`, `vault`, `doctor`, `update`
+  - setup and health: `config`, `vault`, `doctor`, `update`, `install` (with `install status`), `uninstall`, `root`
   - a person's own pipeline: `collect`, `batches`, `episodes`, `summary`, `stats`, `share`, `validate`, `schedule`, `auto`
   - readers: `readers`, `sync`, `query`, `report`, `memory`, `trends`, `dashboard`
 - Tests: `make test` (needs `git`, `age` and `ssh-keygen`); must pass on Python 3.9 and current
@@ -41,6 +42,6 @@ The full boundary is in `DATA_CONTRACT.md`.
 ## Conventions
 
 - One script, one job, with tests under `tests/`.
-- Always run commands with a throwaway `AGENTSCAN_HOME` (a fresh temporary directory) in tests and experiments, so nothing reads or creates the real `~/.agentscan`. Anything that touches a coding agent's own config (`auto enable`, `scripts/hooks/`) also needs a throwaway `HOME`.
+- Always run commands with a throwaway `AGENTSCAN_HOME` (a fresh temporary directory) in tests and experiments, so nothing reads or creates the real `~/.agentscan`. Anything that touches a coding agent's own config or the home folder (`auto enable`, `scripts/hooks/`, `install`, `uninstall`, `install.sh`) also needs a throwaway `HOME`.
 - Conventional commit messages.
 - Never push without the maintainer's say-so.

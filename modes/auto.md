@@ -65,6 +65,19 @@ A user with no hooks at all hears about a change of readers at their next `share
 - For each entry in `changes` with a `note`, say the note. Codex in particular runs a new hook only after the user has trusted it with `/hooks` inside Codex.
 - A change with `"action": "refused"` was not made (a config file that is not plain JSON, or a Codex `config.toml` that already defines hooks in a way that cannot be added to safely). Show the note: it has the exact text to add by hand. Do not edit the file yourself.
 
+### When it refuses, and when the entries point at another copy
+
+`auto enable` refuses when this copy of agentscan sits inside a coding agent's plugin cache: hooks record the absolute path of the script, and that folder is replaced on every plugin update. Show the message, which names the installer (`docs/install.md`), and stop. Do not look for a way around it.
+
+A person who started from a clone and later ran the installer still has hooks that run the clone. `install status --json` lists every recorded path under `auto` and says so in `notes`. To move the entries to the copy in use now, keeping every choice as it is:
+
+```bash
+python3 scripts/agentscan.py auto repair --dry-run --json
+python3 scripts/agentscan.py auto repair --json
+```
+
+It rewrites the entries that exist and adds none. Show `changes` the way `auto enable` does.
+
 ## Show what it is doing
 
 ```bash

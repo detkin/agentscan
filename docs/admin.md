@@ -2,7 +2,7 @@
 
 For the person who owns an agentscan vault for a team or a company: how to create it, decide who can read what, add and remove readers, and protect it.
 
-Every command below is run from your clone of agentscan. Each one also has a guided form in your coding agent: `/agentscan setup` and `/agentscan readers` walk through the same steps and explain each one before running it.
+Every command below is written as `python3 scripts/agentscan.py ...`, which is how it runs inside the app directory (`~/.local/share/agentscan/app`) or a clone. If you used [the installer](install.md), `agentscan ...` is the same command from any folder. Readers and owners also need git, [age](https://github.com/FiloSottile/age) and OpenSSH's `ssh-keygen` (8.1 or newer); the installer reports which of them are missing and installs none of them. Each command also has a guided form in your coding agent: `/agentscan setup` and `/agentscan readers` walk through the same steps and explain each one before running it.
 
 The output shown on this page comes from a run against a local test repository with made-up people. See [How far this has been tested](#how-far-this-has-been-tested) before you rely on any of it.
 

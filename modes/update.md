@@ -1,6 +1,6 @@
 # Mode: update
 
-Brings this checkout of agentscan up to date with its origin. It works on the tool's own repository only and never touches the data root or a vault. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
+Brings this copy of agentscan up to date with its origin: the installed app when `PROJECT_ROOT` is the app directory, a clone when the session runs in one. It works on the tool's own repository only and never touches the data root or a vault. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
 
 ## 1. Check
 
@@ -47,9 +47,10 @@ python3 scripts/agentscan.py update apply --json
 
 - `from` and `to`, the number of `commits`, and `version_before` and `version_after`;
 - every doctor check that is not `ok`, with what `modes/doctor.md` says to do about it. Exit code 1 with complete JSON means the update worked and a doctor check failed;
-- if `doctor.ran` is false, run `doctor --json` yourself and report that.
+- if `doctor.ran` is false, run `doctor --json` yourself and report that;
+- `install`, which is null for a clone. For an installed app the skill entries were redone with the updated code: name every entry in `install.links` whose `action` is `create` or `update` (a refreshed copy, or a coding agent that is now supported). If `install.ran` is false, show `install.detail` and offer to run `install --refresh --json`.
 
-If the version changed, tell the user to start a new agent session so the router and modes are read fresh. If a schedule is installed (`schedule status --json`), it keeps working as long as the checkout has not moved.
+If the version changed, tell the user to start a new agent session so the router and modes are read fresh. If a schedule is installed (`schedule status --json`), it keeps working as long as the checkout has not moved. An installed app does not move, which is why hooks belong there.
 
 ## Do not
 

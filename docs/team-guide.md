@@ -8,14 +8,15 @@ It assumes someone has already created the vault. If that someone is you, start 
 
 You need Python 3.9 or newer, git, [age](https://github.com/FiloSottile/age), OpenSSH's `ssh-keygen` (8.1 or newer; your tool uses it to check that a replaced vault key is signed by the old one), a coding agent, and push access to the team's vault repository.
 
-### 1. Clone agentscan and join the vault
+### 1. Install agentscan and join the vault
 
 ```bash
-git clone https://github.com/detkin/agentscan.git && cd agentscan
-claude        # or codex, gemini, or any agent that reads files and runs commands
+curl -fsSL https://raw.githubusercontent.com/detkin/agentscan/main/install.sh | sh
 ```
 
-Then `/agentscan setup`, choosing "my team already has a vault". It asks for your work email, name, role and teams. Use the team names your teammates use: they decide which team leads can read you. Capitals and spaces do not matter, because names are stored lowercase with hyphens (`Data Platform` becomes `data-platform`), but a misspelling is a different team. Underneath, setup runs:
+That puts the code in your home folder, links the skill into every coding agent on the machine, and adds an `agentscan` command ([Install](install.md) has the details and the other routes). The commands on this page are written as `python3 scripts/agentscan.py ...`, which is how they run inside the app directory or a clone. With the installer, `agentscan ...` is the same command from any folder.
+
+Open your coding agent in any project. Then `/agentscan setup`, choosing "my team already has a vault". It asks for your work email, name, role and teams. Use the team names your teammates use: they decide which team leads can read you. Capitals and spaces do not matter, because names are stored lowercase with hyphens (`Data Platform` becomes `data-platform`), but a misspelling is a different team. Underneath, setup runs:
 
 ```bash
 python3 scripts/agentscan.py config set --email you@example.com --name "Your Name" --role engineer --team platform

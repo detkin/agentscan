@@ -2,22 +2,27 @@
 
 Every `/agentscan` mode: who it is for, when to use it, and what it writes.
 
-A mode is a set of instructions your coding agent follows, backed by plain commands (`python3 scripts/agentscan.py ...`) that do the counting, checking and encrypting. You can always ask the agent which command it is about to run.
+A mode is a set of instructions your coding agent follows, backed by plain commands (`agentscan ...` after the installer, `python3 scripts/agentscan.py ...` in a clone) that do the counting, checking and encrypting. You can always ask the agent which command it is about to run.
 
 ## Running a mode
 
-- **Claude Code, in the clone.** Type `/agentscan <mode>`. There is nothing to install: `.claude/skills/agentscan` is a link to the router in `.agents/skills/agentscan`, and Claude Code picks up project skills from `.claude/skills/`.
-- **Codex, Gemini CLI, Cursor, OpenCode and others.** `AGENTS.md` is the entry point and the router is `.agents/skills/agentscan/SKILL.md`. Agents that discover skills under `.agents/skills/` offer `agentscan` directly. With any other, ask it to follow that file with the mode you want.
+After [the installer](install.md), the skill is available in every project, in every coding agent it found on the machine:
+
+- **Claude Code.** Type `/agentscan <mode>`. The installer linked the skill into `~/.claude/skills`.
+- **Codex, Gemini CLI, Cursor, Copilot, OpenCode and others.** The installer linked the skill into `~/.agents/skills`, which these agents read, and into an agent's own folder where it needs that. Use the agent's way of calling a skill (`$agentscan` in Codex, `/agentscan` in most others), or ask it to use the agentscan skill with the mode you want.
 - **`/agentscan` with no mode** lists the modes.
 
-To have the skill in every project, add the clone as a Claude Code plugin from inside Claude Code:
+Two other ways in, both covered in [Install](install.md):
+
+- **In a clone**, for contributors. Type `/agentscan <mode>` in a session opened in the clone. `.claude/skills/agentscan` is a link to the router in `.agents/skills/agentscan`, Claude Code picks up project skills from `.claude/skills/`, and agents that read `.agents/skills/` find the router directly. A session in the clone uses the clone's code.
+- **As a Claude Code plugin.** From inside Claude Code:
 
 ```text
-/plugin marketplace add /absolute/path/to/agentscan
+/plugin marketplace add detkin/agentscan
 /plugin install agentscan@agentscan
 ```
 
-The skill is then `/agentscan:agentscan <mode>`. Claude Code copies an installed plugin into its own cache, so a plugin session runs that copy and not your clone. Use a session opened in the clone for the `update` and `schedule` modes, which act on the clone itself.
+The skill is then `/agentscan:agentscan <mode>`. Claude Code keeps an installed plugin in its own cache, a folder that is replaced when the plugin updates. Modes work from there. Hooks and the scheduled job need a path that stays put, so `auto enable` and `schedule install` refuse in a plugin session until you have run the installer once, and the skill says so in one line.
 
 ## Reference
 
@@ -38,7 +43,7 @@ The skill is then `/agentscan:agentscan <mode>`. Claude Code copies an installed
 | `dashboard` | readers | Build one static HTML file over the decrypted cache |
 | `schedule` | everyone | Install, inspect or remove a weekly collect. It never analyzes or publishes |
 | `auto` | everyone | Turn automatic mode on or off, show what it is doing, explain a notice |
-| `update` | everyone | Compare the clone with its origin and fast-forward it |
+| `update` | everyone | Compare the installed copy (or the clone) with its origin and fast-forward it |
 
 "Readers" marks the modes that need a reader key to be useful. Anyone can run `readers` to see who can read their files or to confirm a key change.
 
@@ -78,7 +83,7 @@ Use it to turn automatic mode on or off, to see what it last did, or when a one-
 
 ### update
 
-Run it to bring your clone of agentscan up to date. It compares the clone with its origin, fast-forwards when that is safe, and runs `doctor` afterwards. It never merges, rebases or discards local changes, and never touches your data or a vault.
+Run it to bring agentscan up to date: the installed copy when you used the installer, the clone when you work in one. It compares that copy with its origin, fast-forwards when that is safe, refreshes the skill entries of an installed copy, and runs `doctor` afterwards. It never merges, rebases or discards local changes, and never touches your data or a vault.
 
 ## For readers
 

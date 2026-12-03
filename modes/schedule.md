@@ -50,7 +50,7 @@ What to tell the user:
 
 - macOS: a file `~/Library/LaunchAgents/io.agentscan.collect.plist` is written and loaded with `launchctl bootstrap`. If the Mac is asleep at the scheduled time, launchd runs the job when it wakes.
 - Linux: one line, ending in a marker comment, is added to their crontab. Every other line is left as it was. Cron skips a run when the machine is off at that time.
-- The job uses the Python interpreter and the checkout path in use right now, and the current `AGENTSCAN_HOME` if one is set. If they move the checkout or change interpreters, install again.
+- The job uses the Python interpreter and the checkout path in use right now, and the current `AGENTSCAN_HOME` if one is set. If they move the checkout or change interpreters, install again, or run `auto repair`, which rewrites the installed entries to the copy in use now. The command refuses when that copy is inside a coding agent's plugin cache, because that folder is replaced on every plugin update: show the message, which names the installer, and stop.
 - If the command fails with a `launchctl` or `crontab` message, show the message as is. Do not edit the crontab or the LaunchAgents folder by hand to work around it.
 - On an unsupported platform the error names the command to give to the system's own scheduler. Offer nothing beyond that.
 

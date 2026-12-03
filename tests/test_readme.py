@@ -11,7 +11,7 @@ from tests.test_plugin import routing_rows
 
 # The guides the README's Documentation table must link. Each is self-contained and ends with a "next" link.
 GUIDES = ("docs/admin.md", "docs/privacy.md", "docs/automatic-mode.md", "docs/supported-tools.md", "docs/modes.md",
-          "docs/team-guide.md", "docs/status.md")
+          "docs/team-guide.md", "docs/status.md", "docs/install.md")
 DOCS = ("README.md", "CONTRIBUTING.md", "SECURITY.md") + GUIDES
 README_MAX_LINES = 220
 # Words the maintainer does not want in user-facing prose.

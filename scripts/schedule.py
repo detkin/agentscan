@@ -349,9 +349,20 @@ def _automatic_mode_on():
         return False
 
 
+def require_stable():
+    """The scheduled entry records the absolute path of the script: refuse one inside a plugin cache."""
+    import apppaths  # noqa: PLC0415
+    reason = apppaths.unstable_reason(cli_path())
+    if reason:
+        raise UserError("%s, so a scheduled job that recorded it would break. Install agentscan at a fixed "
+                        "place first (%s), then run this from there: agentscan schedule install"
+                        % (reason, apppaths.INSTALL_ONE_LINER))
+
+
 def install_auto(dry_run=False):
     """Make the scheduled entry the hourly `auto tick`, replacing a weekly collect if there is one.
     Raises UserError where this command cannot schedule (another platform, no crontab)."""
+    require_stable()
     kind = mechanism()
     by_hand_hourly = " ".join(shlex.quote(part) for part in auto_command())
     if kind is None:
@@ -410,6 +421,7 @@ def remove_auto():
 
 def install(weekday=None, hour=None, days=None, dry_run=False):
     weekday, hour, days = check_options(weekday, hour, days)
+    require_stable()
     kind = mechanism()
     if kind is None:
         raise unsupported()

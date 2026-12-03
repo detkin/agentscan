@@ -1,4 +1,4 @@
-"""auto enable | disable | status | tick | run | notice | log: set it up once, then the data keeps flowing."""
+"""auto enable | disable | repair | status | tick | run | notice | log: set it up once, then the data keeps flowing."""
 
 import json
 import sys
@@ -266,6 +266,25 @@ def log(args):
     return 0
 
 
+def repair(args):
+    import auto  # noqa: PLC0415
+    result = auto.repair(dry_run=args.dry_run)
+    if result["nothing_installed"]:
+        lines = ["No hook and no scheduled entry is installed, so there is nothing to repair."]
+    else:
+        lines = [("Dry run. Nothing was written. " if args.dry_run else "") + (
+            "The installed entries %s run %s" % ("would" if args.dry_run else "now", result["script"])
+            if result["repaired"] else "Everything already runs %s; nothing was changed." % result["script"])]
+        lines += ["", "Hooks in your coding agents (user level):"] + _change_lines(result["changes"], args.dry_run)
+        found = result["schedule"]
+        lines += ["", "Scheduled entry:"] + (
+            ["  not rewritten: %s" % found["error"]] if found.get("error") else
+            ["  %s" % ("rewritten" if found.get("changed") else ("already current" if found.get("installed")
+                                                               else "none installed"))])
+    output.emit(args, result, lines)
+    return 0
+
+
 def register(sub):
     import headless  # noqa: PLC0415
     parser = sub.add_parser("auto", help="automatic mode: collect, analyze and share without being asked each time")
@@ -289,6 +308,12 @@ def register(sub):
     p_disable = inner.add_parser("disable", help="remove every hook and the hourly entry, and withdraw consent")
     output.add_json_flag(p_disable)
     p_disable.set_defaults(func=disable)
+    p_repair = inner.add_parser("repair", help="point the installed hooks and scheduled entry at this copy of "
+                                               "agentscan (after moving to the installer)")
+    p_repair.add_argument("--dry-run", dest="dry_run", action="store_true",
+                          help="print every file that would change and change nothing")
+    output.add_json_flag(p_repair)
+    p_repair.set_defaults(func=repair)
     p_status = inner.add_parser("status", help="what is installed, what last ran, what is waiting")
     output.add_json_flag(p_status)
     p_status.set_defaults(func=status)

@@ -2,6 +2,8 @@
 
 - Nothing the code writes under the data root can land inside this repository.
 - `scripts/paths.py` is the only module that builds a path under the data root.
+- `scripts/apppaths.py` is the only module that builds a path of the installed app, and the two
+  modules know nothing of each other.
 - `scripts/vault/layout.py` is the only module that builds a vault-relative path.
 - Every schema is strict at every object level, apart from the few fields the spec leaves free-form.
 
@@ -25,6 +27,7 @@ from errors import UserError  # noqa: E402
 from vault import layout, open_vault  # noqa: E402
 
 PATHS_MODULE = "paths.py"
+APP_MODULE = "apppaths.py"
 LAYOUT_MODULE = "vault/layout.py"
 
 # What lives at the top of each layer (DATA_CONTRACT.md).
@@ -40,6 +43,10 @@ TYPED_MAPS = {("episode", "$.work_mix"), ("episode", "$.signals"), ("summary", "
               ("inventory", "$.skills"), ("inventory", "$.commands"), ("inventory", "$.mcp_servers")}
 
 _DATA_ROOT_NAME = re.compile(r"(^|[/\\])\.agentscan([/\\]|$)")
+# Names that only an app-install path is built from: the record, the environment variables that move the app,
+# the data and bin folders in the home folder, the shared skills folder, a shell profile.
+_APP_NAME = re.compile(r"install\.json|AGENTSCAN_APP|XDG_DATA_HOME|(^|[/\\])\.local([/\\]|$)|(^|[/\\])\.agents$"
+                       r"|^\.(zshrc|bashrc|bash_profile|profile)$|config\.fish")
 _VAULT_PATH = re.compile(r"(^|/)(people|reports|memory|trends)/")
 _SLASH_FORMAT = re.compile(r"(%s|%d|\{[^}]*\})/|/(%s|%d|\{[^}]*\})")
 
@@ -101,6 +108,23 @@ def is_paths_call(node):
     return name.startswith("paths.") and name not in ("paths.person_slug", "paths.inside")
 
 
+def is_apppaths_call(node):
+    """A call to an apppaths.py function that returns a path."""
+    name = dotted(node.func) if isinstance(node, ast.Call) else ""
+    return name.startswith("apppaths.") and name not in ("apppaths.plugin_cache", "apppaths.unstable_reason",
+                                                        "apppaths.shell_name", "apppaths.agents", "apppaths.profile")
+
+
+def imported_modules(tree):
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found |= set(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.add(node.module)
+    return found
+
+
 def imports_layout(tree):
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "vault" and any(a.name == "layout" for a in node.names):
@@ -138,6 +162,20 @@ class DataRootTest(TempHomeCase):
         # The four top-level names of the local layer, and nothing else.
         tops = set(os.path.relpath(path, self.data).split(os.sep)[0] for path in found.values())
         self.assertEqual(tops, set(LOCAL_TOP))
+
+    def test_the_default_app_directory_and_the_data_root_never_contain_each_other(self):
+        import apppaths  # noqa: PLC0415
+        del os.environ["AGENTSCAN_HOME"]
+        data, app = paths.home(), apppaths.default_app()
+        for path in (app, apppaths.default_state_file(), apppaths.launcher(), apppaths.shared_skills_dir()):
+            self.assertTrue(paths.inside(path, self.fake_home), path)
+            self.assertFalse(paths.inside(path, data), path)
+        self.assertFalse(paths.inside(data, app))
+        self.assertFalse(paths.inside(apppaths.default_state_file(), app))      # beside the app, not in it
+        for row in apppaths.agents():
+            for folder in row["detect"] + ([row["own"]] if row["own"] else []):
+                self.assertFalse(paths.inside(folder, data), folder)
+                self.assertFalse(paths.inside(folder, app), folder)
 
     def test_the_default_data_root_is_under_the_users_home(self):
         del os.environ["AGENTSCAN_HOME"]
@@ -248,6 +286,32 @@ class SourceLayerTest(unittest.TestCase):
                     yield node.lineno, "appends to a paths.… result: add a function to paths.py"
 
         self.assertEqual(self.offenders(check, skip=(PATHS_MODULE,)), [])
+
+    def test_only_apppaths_py_builds_an_app_install_path(self):
+        def check(tree):
+            for line, text in strings(tree):
+                if _APP_NAME.search(text):
+                    yield line, "names a part of an app-install path: %r; add a function to apppaths.py" % text
+            for call in calls(tree, ("os.path.join", "os.path.dirname")):
+                if any(is_apppaths_call(arg) for arg in call.args):
+                    yield call.lineno, "%s(apppaths.…): add a function to apppaths.py" % dotted(call.func)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and (
+                        is_apppaths_call(node.left) or is_apppaths_call(node.right)):
+                    yield node.lineno, "appends to an apppaths.… result: add a function to apppaths.py"
+
+        self.assertIn(APP_MODULE, self.trees)
+        # The collector reads other tools' session stores, which live under some of the same folders.
+        collector = tuple(rel for rel in self.trees if rel.startswith("collect/"))
+        self.assertEqual(self.offenders(check, skip=(APP_MODULE,) + collector), [])
+        # The check sees what it should: apppaths.py itself is full of such names.
+        self.assertGreater(len(list(check(self.trees[APP_MODULE]))), 5)
+
+    def test_the_app_and_the_data_root_are_built_by_modules_that_do_not_know_each_other(self):
+        self.assertNotIn("apppaths", imported_modules(self.trees[PATHS_MODULE]))
+        self.assertNotIn("paths", imported_modules(self.trees[APP_MODULE]))
+        self.assertEqual([text for _line, text in strings(self.trees[APP_MODULE]) if _DATA_ROOT_NAME.search(text)], [])
+        self.assertEqual([text for _line, text in strings(self.trees[PATHS_MODULE]) if _APP_NAME.search(text)], [])
 
     def test_paths_py_itself_reads_the_environment_in_one_place(self):
         tree = self.trees[PATHS_MODULE]

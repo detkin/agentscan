@@ -254,13 +254,19 @@ class RouterTest(unittest.TestCase):
 
 # ---------------------------------------------------------------- documented commands
 
-PREFIX = re.compile(r"^(?:python3 )?(?:scripts/)?agentscan\.py\s+")
+# A command is written `python3 scripts/agentscan.py ...` (in a clone or the app directory) or, after the
+# installer, `agentscan ...` (the launcher). Both forms are checked.
+PREFIX = re.compile(r"^(?:python3 )?(?:(?:scripts/)?agentscan\.py|agentscan)\s+")
 FENCED = re.compile(r"^\s*python3 scripts/agentscan\.py ([^\n`]+)$", re.M)
+BASH_FENCE = re.compile(r"^```bash\n(.*?)^```", re.S | re.M)
+LAUNCHED = re.compile(r"^\s*agentscan ([^\n`]+)$", re.M)
 SPAN = re.compile(r"`([^`\n]+)`")
 FLAG = re.compile(r"^--[a-z][a-z0-9-]*")
 NUMBER_PLACEHOLDERS = ("N", "H", "X")
 # Flags of other programs that the documents mention inside code.
 FOREIGN_FLAGS = set(["--ff-only", "--stat",
+                     # install.sh's own flags; the rest of its flags are flags of `install`, which it passes on
+                     "--dir", "--from",
                      # flags of the coding agents' own command lines, quoted in docs/HOOKS.md
                      "--permission-mode", "--no-session-persistence", "--add-dir", "--sandbox",
                      "--allowed",       # `--allowedTools`: the pattern below reads lowercase letters only
@@ -272,10 +278,11 @@ NOT_COMMANDS = set([("modes/ask.md", "report ID")])      # a value for `memory a
 
 
 # The user guides under docs/ that the README links to. Each shows commands a person will type.
-GUIDES = ("docs/admin.md", "docs/automatic-mode.md", "docs/modes.md", "docs/privacy.md", "docs/status.md",
-          "docs/supported-tools.md", "docs/team-guide.md")
-# The fewest full command lines (`python3 scripts/agentscan.py ...`) each document must show.
-MIN_COMMAND_LINES = {"README.md": 19, "docs/admin.md": 18, "docs/automatic-mode.md": 8, "docs/team-guide.md": 8,
+GUIDES = ("docs/admin.md", "docs/automatic-mode.md", "docs/install.md", "docs/modes.md", "docs/privacy.md",
+          "docs/status.md", "docs/supported-tools.md", "docs/team-guide.md")
+# The fewest full command lines (`python3 scripts/agentscan.py ...`, or `agentscan ...` in a bash block) each
+# document must show.
+MIN_COMMAND_LINES = {"README.md": 19, "docs/install.md": 6, "docs/admin.md": 18, "docs/automatic-mode.md": 8, "docs/team-guide.md": 8,
                      "docs/privacy.md": 1, "docs/supported-tools.md": 1, "modes/auto.md": 1,
                      ".agents/skills/agentscan/SKILL.md": 2}
 
@@ -378,12 +385,14 @@ class DocumentedCommandsTest(unittest.TestCase):
             self.assertIn(rel, names, mode)
 
     def test_full_command_lines_parse(self):
-        """A line that starts `python3 scripts/agentscan.py` is something a person or an agent will run as
-        written: it must parse, required flags and value types included."""
+        """A line that starts `python3 scripts/agentscan.py`, or `agentscan` inside a bash block, is something
+        a person or an agent will run as written: it must parse, required flags and value types included."""
         seen, per_file, problems = 0, {}, []
         for path in documents():
             name = os.path.relpath(path, ROOT).replace(os.sep, "/")
-            for line in FENCED.findall(read(path).replace("\\\n", " ")):       # a trailing backslash continues the line
+            text = read(path).replace("\\\n", " ")                             # a trailing backslash continues the line
+            launched = [line for block in BASH_FENCE.findall(text) for line in LAUNCHED.findall(block)]
+            for line in FENCED.findall(text) + launched:
                 argv = ["1" if token in NUMBER_PLACEHOLDERS else token for token in shlex.split(line.split("  #")[0])]
                 with contextlib.redirect_stderr(io.StringIO()) as err:
                     try:
@@ -441,7 +450,9 @@ class DocumentedCommandsTest(unittest.TestCase):
               "auto enable [--share on\\|off] [--analyze on\\|off] [--harness NAME] [--dry-run]",
               "auto tick [--detach] [--trigger NAME] [--quiet]", "auto run", "auto notice --trigger NAME",
               "auto log --publishes 5", "auto disable", "vault work-types [--set \"A,B,C\"]",
-              "share show --since-last-publish", "report save --team-md --allow-small-team"]
+              "share show --since-last-publish", "report save --team-md --allow-small-team",
+              "install [--dry-run] [--no-path] [--add-to-path] [--agents A,B] [--copy]", "install status", "root",
+              "uninstall [--dry-run] [--with-auto] [--purge-data --yes-delete-my-data]", "auto repair --dry-run"]
         for text in ok:
             self.assertIsNone(check_synopsis(self.parser, text), text)
         bad = {"vault destroy": "no sub-command", "vault init --kind path": "no flag --kind",
@@ -449,6 +460,8 @@ class DocumentedCommandsTest(unittest.TestCase):
                "schedule install --share": "no flag --share", "share publish --yes --force": "no flag --force",
                "auto enable --yes": "no flag --yes", "auto publish": "no sub-command",
                "auto run --detach": "no flag --detach", "share publish --standing": "no flag --standing",
-               "query people\\|scores": "does not take", "--verbose": "no top-level flag"}
+               "query people\\|scores": "does not take", "--verbose": "no top-level flag",
+               "install --dir /x": "no flag --dir", "uninstall --purge": "no flag --purge",
+               "auto repair --force": "no flag --force"}
         for text, why in bad.items():
             self.assertIn(why, check_synopsis(self.parser, text) or "", text)

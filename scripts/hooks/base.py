@@ -74,6 +74,17 @@ def cli_path():
     return os.path.join(paths.REPO, "scripts", "agentscan.py")
 
 
+def require_stable():
+    """Hooks record the absolute path of the script. Refuse one that will not be there after an update."""
+    import apppaths  # noqa: PLC0415
+    from errors import UserError  # noqa: PLC0415
+    reason = apppaths.unstable_reason(cli_path())
+    if reason:
+        raise UserError("%s, so a hook or scheduled job that recorded it would break. Install agentscan at a "
+                        "fixed place first (%s), then run this from there: agentscan auto enable"
+                        % (reason, apppaths.INSTALL_ONE_LINER))
+
+
 def data_root_for_entries():
     """The data root to write into hook entries: only one the person chose with AGENTSCAN_HOME."""
     return paths.home() if os.environ.get("AGENTSCAN_HOME") else None
@@ -94,6 +105,33 @@ def command_line(verb, trigger):
 
 def is_ours(command):
     return isinstance(command, str) and bool(OURS.search(command))
+
+
+def our_commands(text):
+    """Every command line of ours inside a config file's text, as argument lists. The file may be
+    JSON (any shape) or not (TOML, a crontab): then each line is looked at."""
+    lines = []
+    try:
+        stack = [json.loads(text)] if (text or "").strip() else []
+    except ValueError:
+        stack, lines = [], (text or "").splitlines()
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, str):
+            lines.append(node)
+    found = []
+    for line in lines:
+        if not is_ours(line):
+            continue
+        try:
+            found.append([word.strip("'\",") for word in shlex.split(line)])
+        except ValueError:
+            found.append([word.strip("'\",") for word in line.split()])
+    return found
 
 
 # ---------------------------------------------------------------- files

@@ -29,13 +29,12 @@ agentscan shows you, and your team, how you really work with AI coding agents. C
 
 Two minutes of typing. The analysis takes as long as your agent needs to read a month of sessions.
 
-1. **Clone the repository and open your coding agent in it.** There is nothing to install: Python 3.9 and the standard library are enough to start.
-2. **Ask the agent to set you up.** In Claude Code that is `/agentscan setup`. It asks for your email, name and team, and creates a vault, which for one person is a folder on your disk.
+1. **Run the installer.** One command puts the code in your home folder, makes the skill visible to every coding agent on the machine, and adds an `agentscan` command. It needs git and Python 3.9, and it never uses sudo.
+2. **Open your coding agent in any project and ask it to set you up.** In Claude Code that is `/agentscan setup`. It asks for your email, name and team, and creates a vault, which for one person is a folder on your disk.
 3. **Ask for your report.** `/agentscan collect` reads your sessions, `/agentscan analyze` makes sense of them, and `/agentscan me` writes a private report that stays on your machine.
 
 ```bash
-git clone https://github.com/detkin/agentscan.git && cd agentscan
-claude        # or codex, gemini, or any agent that reads files and runs commands
+curl -fsSL https://raw.githubusercontent.com/detkin/agentscan/main/install.sh | sh
 ```
 
 ```text
@@ -45,7 +44,7 @@ claude        # or codex, gemini, or any agent that reads files and runs command
 /agentscan me
 ```
 
-Every mode is `/agentscan <mode>` and is backed by a plain command, `python3 scripts/agentscan.py ...`, so you can see and run each step yourself. [Modes](docs/modes.md) lists them all, and covers other agents and the Claude Code plugin.
+Every mode is `/agentscan <mode>` and is backed by a plain command, `agentscan ...`, so you can see and run each step yourself. [Modes](docs/modes.md) lists them all. [Install](docs/install.md) says where everything goes, how to update and uninstall, and covers the Claude Code plugin. Contributors can skip the installer: clone the repository, open an agent in the clone, and use `python3 scripts/agentscan.py ...` for every command below.
 
 ## Why agentscan?
 
@@ -62,16 +61,24 @@ Most teams know how much they spend on AI coding agents and very little about ho
 
 ### For yourself
 
-You need Python 3.9 or newer (standard library only, nothing to `pip install`), a coding agent that can read files and run shell commands, and macOS or Linux. Clone the repository somewhere outside your projects, open your agent in it, and run the four modes above. These are the commands underneath:
+You need git, Python 3.9 or newer (standard library only, nothing to `pip install`), a coding agent that can read files and run shell commands, and macOS or Linux. Install once, then run the four modes above in any project:
 
 ```bash
-python3 scripts/agentscan.py doctor                   # check the machine
-python3 scripts/agentscan.py config set --email you@example.com --name "Your Name" --role engineer --team platform
-python3 scripts/agentscan.py vault init --type path --url /absolute/path/agentscan-vault --org Personal
-python3 scripts/agentscan.py collect --days 30        # read and redact your sessions; nothing leaves the laptop
-python3 scripts/agentscan.py episodes build           # after /agentscan analyze, which is the agent's own work
-python3 scripts/agentscan.py summary build --period 2026-11
-python3 scripts/agentscan.py stats --period 2026-11   # the numbers behind your private report
+curl -fsSL https://raw.githubusercontent.com/detkin/agentscan/main/install.sh | sh
+agentscan install status                              # where the code is and which agents have the skill
+agentscan update apply                                # later: bring that one copy up to date
+```
+
+If `agentscan` is not found, the installer printed the one PATH line to add. These are the commands underneath the modes:
+
+```bash
+agentscan doctor                   # check the machine
+agentscan config set --email you@example.com --name "Your Name" --role engineer --team platform
+agentscan vault init --type path --url /absolute/path/agentscan-vault --org Personal
+agentscan collect --days 30        # read and redact your sessions; nothing leaves the laptop
+agentscan episodes build           # after /agentscan analyze, which is the agent's own work
+agentscan summary build --period 2026-11
+agentscan stats --period 2026-11   # the numbers behind your private report
 ```
 
 ### Set it up once
@@ -79,10 +86,10 @@ python3 scripts/agentscan.py stats --period 2026-11   # the numbers behind your 
 `/agentscan setup` asks one more question: should agentscan keep the data flowing by itself? If yes, session hooks in your coding agents and one hourly scheduled entry collect new sessions, analyze them with your own agent in the background (that uses your model quota), and, only if you choose it, publish.
 
 ```bash
-python3 scripts/agentscan.py auto enable --share off --analyze on --dry-run   # see every file it would touch
-python3 scripts/agentscan.py auto enable --share off --analyze on             # collect and analyze; you approve each publish
-python3 scripts/agentscan.py auto status
-python3 scripts/agentscan.py auto disable                                     # removes exactly what was added
+agentscan auto enable --share off --analyze on --dry-run   # see every file it would touch
+agentscan auto enable --share off --analyze on             # collect and analyze; you approve each publish
+agentscan auto status
+agentscan auto disable                                     # removes exactly what was added
 ```
 
 [Automatic mode](docs/automatic-mode.md) covers the four choices, every safeguard and what a notice means. One of the four is "off, but tell me": `auto enable --notices-only` installs a session-start hook that says when the people who can read your data change, and nothing else.
@@ -94,9 +101,9 @@ One or more people act as **readers**: whoever writes the team report. Everyone 
 **The first reader creates the vault and their key.** Start from an empty private repository that the whole team can push to.
 
 ```bash
-python3 scripts/agentscan.py readers keygen           # prints your public key; back up the private one
-python3 scripts/agentscan.py vault init --type git --url git@github.com:your-org/agentscan-vault.git --org "Your Org"
-python3 scripts/agentscan.py readers add --name "Your Name" --email you@example.com --key age1yourpublickey --scope all
+agentscan readers keygen           # prints your public key; back up the private one
+agentscan vault init --type git --url git@github.com:your-org/agentscan-vault.git --org "Your Org"
+agentscan readers add --name "Your Name" --email you@example.com --key age1yourpublickey --scope all
 ```
 
 That creates the vault's `all` key and gives you a copy locked to your own key. `--scope` is `all` or a comma-separated list of teams, for a lead who should read one team only.
@@ -104,7 +111,7 @@ That creates the vault's `all` key and gives you a copy locked to your own key. 
 **Adding another manager later is one command, and it works immediately.** The new reader runs `readers keygen` and sends you the public key. You, or anyone who already reads the vault, run:
 
 ```bash
-python3 scripts/agentscan.py readers add --name "Mia Wu" --email mia@example.com --key age1miaspublickey --scope all
+agentscan readers add --name "Mia Wu" --email mia@example.com --key age1miaspublickey --scope all
 ```
 
 Mia can open everything at once, including what was published before she was added. Nobody on the team has to approve or publish again, and each person is told who was added. Removing a reader replaces the keys for what is published afterwards.
@@ -112,10 +119,10 @@ Mia can open everything at once, including what was published before she was add
 **Each engineer joins and shares.** `/agentscan setup`, then collect and analyze as above, then `/agentscan share`, which shows the plaintext and the readers and publishes only on a yes:
 
 ```bash
-python3 scripts/agentscan.py vault join --type git --url git@github.com:your-org/agentscan-vault.git
-python3 scripts/agentscan.py share build
-python3 scripts/agentscan.py share show               # exactly what would leave the machine, and who can open it
-python3 scripts/agentscan.py share publish --yes
+agentscan vault join --type git --url git@github.com:your-org/agentscan-vault.git
+agentscan share build
+agentscan share show               # exactly what would leave the machine, and who can open it
+agentscan share publish --yes
 ```
 
 **Readers read** with `/agentscan sync`, `/agentscan report` and `/agentscan dashboard`.
@@ -159,7 +166,7 @@ The collector reads Claude Code, Claude Cowork, OpenAI Codex CLI, Gemini CLI, Cu
 
 ## Status
 
-Early, and honest about it. Every mode is built and the suite of over 500 tests passes on Python 3.9 and 3.13. All of it has run only against synthetic fixtures, stand-in coding agents and local git repositories: no collector format, session hook or GitHub vault has been confirmed on a real team's machines yet. Windows is unsupported. [Status and roadmap](docs/status.md) has the details and the places where an early user can help most.
+Early, and honest about it. Every mode is built and the suite of over 600 tests passes on Python 3.9 and 3.13. All of it has run only against synthetic fixtures, stand-in coding agents and local git repositories: no collector format, session hook or GitHub vault has been confirmed on a real team's machines yet. Windows is unsupported. [Status and roadmap](docs/status.md) has the details and the places where an early user can help most.
 
 ## Documentation
 
@@ -170,7 +177,8 @@ Early, and honest about it. Every mode is built and the suite of over 500 tests 
 | [Privacy](docs/privacy.md) | What stays local, every field that is shared, who can read, the privacy gate, team reports |
 | [Automatic mode](docs/automatic-mode.md) | Set it up once: what runs when, what it costs, the safeguards, notices, turning it off |
 | [Supported tools](docs/supported-tools.md) | Every tool the collector reads, which have hooks, and what is not read |
-| [Modes](docs/modes.md) | Every `/agentscan` mode, how to run one in each agent, and the Claude Code plugin |
+| [Install](docs/install.md) | The installer, the plugin and the clone route, where each agent finds the skill, updating and uninstalling |
+| [Modes](docs/modes.md) | Every `/agentscan` mode and how to run one in each agent |
 | [Status and roadmap](docs/status.md) | What is tested, the known limits, and what comes next |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to help, how to run the tests, the development rules |
 | [DATA_CONTRACT.md](DATA_CONTRACT.md) | What may live in each layer (repository, laptop, vault) and what enforces it |

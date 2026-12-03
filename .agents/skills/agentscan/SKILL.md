@@ -15,7 +15,23 @@ license: Apache-2.0
 
 ## Project root
 
-Before reading any repo-relative path, find `PROJECT_ROOT`: start at this file's directory and walk upward to the nearest directory containing both `AGENTS.md` and `modes/`. Resolve every path against it, never against the current working directory. Claude Code reaches this file through `.claude/skills/agentscan`, a link to this directory; walking up from either path ends at the same root.
+Before reading any repo-relative path, find `PROJECT_ROOT`. Resolve every path against it, never against the current working directory.
+
+1. Take the real path of this file: follow symbolic links (`realpath`, `readlink -f`, or `python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" <this file>`). Start at its directory and walk upward to the nearest directory containing both `AGENTS.md` and `modes/`. A user-level entry (`~/.claude/skills/agentscan`, `~/.agents/skills/agentscan`) is a link into the installed app, and a clone carries `.claude/skills/agentscan`, a link to this directory, so the walk ends at the right root either way. Walking up from the link's own path, unresolved, also works inside a clone.
+2. If the walk finds no such directory (your tool showed you only the link's path, or this skill is a copy: the installer copies it for an agent that does not follow links, and a skill manager such as sx distributes copies), run `agentscan root`. It prints the root. If that command is not found, read `app` from `~/.local/share/agentscan/install.json` (`$XDG_DATA_HOME/agentscan/install.json` when that variable is set).
+3. If neither names a directory that holds `AGENTS.md` and `modes/`, agentscan is not installed on this machine. Tell the user in one line to run the installer, and stop:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/detkin/agentscan/main/install.sh | sh
+```
+
+Then, once per session, run from the root you found:
+
+```bash
+python3 scripts/agentscan.py root --json
+```
+
+Use its `root` as `PROJECT_ROOT` from here on. It differs from where you are only when this copy sits in a coding agent's plugin cache and an installed copy exists. If `hint` is not empty (a plugin cache and no installed copy), show it to the user once, in one line, and carry on: every mode works from here, and only `auto enable` and `schedule install` refuse, because hooks record a path that must outlive a plugin update.
 
 ## Session start
 
