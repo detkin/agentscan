@@ -258,3 +258,27 @@ class CoworkTest(TempHomeCase):
         self.h.jsonl(COWORK + ("local_C", "audit.jsonl"), [self.user("u1", "research", self.at[0])])
         self.h.json(COWORK + ("local_C.json",), {"parentSessionId": "local_gone"})
         self.assertEqual(collector.collect(30)["sessions"], 0)
+
+
+class ReplayTest(TempHomeCase):
+
+    def test_lines_written_again_after_a_compaction_count_once(self):
+        h = _Home(self.fake_home)
+        s = _ClaudeSession(h, "s-long", CWD, h.at(days=1))
+        s.user("build the export")
+        s.tools(_edit("app/export.py"))
+        s.user("log it")
+        s.tools(_bash("git commit -m x"))
+        for i, r in enumerate(s.rows):
+            r["uuid"] = "u%d" % i
+        replay = [dict(r) for r in s.rows]
+        s.user("<command-name>/compact</command-name>")
+        s.rows[-1]["uuid"] = "compact"
+        s.rows += replay
+        s.user("log it")  # typed again: a new line, a new uuid
+        s.rows[-1]["uuid"] = "again"
+        s.save(PROJ)
+        collector.collect(30)
+        t = {x["id"]: x for x in collector.load_threads()}["s-long"]
+        self.assertEqual([p["text"] for p in t["prompts"]], ["build the export", "log it", "/compact", "log it"])
+        self.assertEqual(t["tools"], {"Bash": 1, "Edit": 1})

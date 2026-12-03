@@ -40,6 +40,19 @@ def _entry(s, e):
         blocks_to_session(s, "assistant", msg.get("content"), ts)
 
 
+def _once(lines):
+    """Each line once by its uuid. After some compactions Claude Code writes part of the
+    transcript into the file again, every line under the uuid it had the first time."""
+    seen = set()
+    for e in lines:
+        uid = e.get("uuid")
+        if uid:
+            if uid in seen:
+                continue
+            seen.add(uid)
+        yield e
+
+
 def _subagent_session(path, meta):
     """A sub-agent transcript as a child Session: its first user line is the instruction it was
     given, its assistant lines are its work. Lines are marked isSidechain, which _entry skips."""
@@ -94,7 +107,7 @@ def collect_claude_code(since):
             if not name.endswith(".jsonl") or not os.path.isfile(path) or (mtime(path) or since) < since:
                 continue
             s = Session(name[:-6], "claude-code")
-            for e in iter_jsonl(path):
+            for e in _once(iter_jsonl(path)):
                 if not lineage.copied(e.get("sessionId"), s.id):
                     _entry(s, e)
             lineage.add(s)
@@ -125,14 +138,10 @@ def _cowork_meta(dirpath):
 
 def _read_cowork(s, path):
     """Feed one audit.jsonl into `s`. Cowork writes each user line twice, the second time with
-    `isReplay`; a line is counted once by its uuid."""
-    seen = set()
-    for e in iter_jsonl(path):
-        if e.get("isReplay") or (e.get("type") == "user" and e.get("uuid") and e["uuid"] in seen):
-            continue
-        if e.get("uuid"):
-            seen.add(e["uuid"])
-        _entry(s, e)
+    `isReplay`."""
+    for e in _once(iter_jsonl(path)):
+        if not e.get("isReplay"):
+            _entry(s, e)
 
 
 def collect_cowork(since):
