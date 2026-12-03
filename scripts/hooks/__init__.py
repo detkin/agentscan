@@ -29,9 +29,29 @@ def trigger_names():
     return sorted(BY_NAME) + ["schedule", "manual"]
 
 
-def install_all(dry_run=False):
-    """Install hooks for every harness present on this machine. Returns the change records."""
-    return [h.install(dry_run=dry_run) for h in HARNESSES if h.present()]
+def install_all(dry_run=False, verbs=None):
+    """Install hooks for every harness present on this machine. Returns the change records.
+
+    `verbs=("notice",)` installs the session-start entry only (`auto enable --notices-only`): entries
+    for other events are taken out, and a harness that cannot show a hook's line gets none at all."""
+    done = []
+    with base.only(verbs):
+        for h in HARNESSES:
+            if not h.present():
+                continue
+            if verbs and base.TICK not in verbs and h.name in base.CANNOT_SHOW:
+                record = h.remove() if not dry_run else base.change(h.name, h.path(), "unchanged")
+                if record["action"] != "unchanged":
+                    done.append(record)
+                continue
+            done.append(h.install(dry_run=dry_run))
+    return done
+
+
+def installed(changes):
+    """The harness names a list of change records left hooked."""
+    return sorted(set(c["harness"] for c in changes if c["action"] in ("create", "update", "unchanged")
+                      and c["entries"]))
 
 
 def remove_all(created=()):
@@ -44,10 +64,19 @@ def remove_all(created=()):
     return done
 
 
-def overview():
+def notice_hooks():
+    """Labels of the coding agents that have our session-start entry and can show its line to the
+    person: where "you are told at your next session start" is true."""
+    return [row["label"] for row in overview() if row["state"] == base.HOOKED and row["shows_notice"]
+            and any("start" in event.lower() for event in row["events"])]
+
+
+def overview(verbs=None):
     """One row per tool: hooked, present (hook possible, not installed), present with no hook mechanism,
-    or absent."""
-    rows = [h.status() for h in HARNESSES]
+    or absent. `verbs` says which entries are expected (see `install_all`). `shows_notice` is False
+    for a tool whose hooks cannot show the person a line."""
+    with base.only(verbs):
+        rows = [dict(h.status(), shows_notice=h.name not in base.CANNOT_SHOW) for h in HARNESSES]
     covered = set(h.source_id for h in HARNESSES)
     for source_id, label, _fn in SOURCES:
         if source_id in covered:

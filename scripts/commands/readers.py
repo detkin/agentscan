@@ -1,4 +1,4 @@
-"""readers keygen | add | remove | rotate | add-scope | migrate | list | confirm."""
+"""readers keygen | add | remove | rotate | add-scope | recover | migrate | list | confirm."""
 
 import os
 
@@ -11,6 +11,7 @@ import notices
 import output
 import paths
 import readers
+import teams as team_names
 from errors import UserError
 from vault import layout, open_vault
 from vault.base import Conflict
@@ -29,7 +30,7 @@ def _result(vault, cfg, extra=None):
     found = access.review(vault, cfg)
     view = access.overview(vault, doc)
     result = {"readers": [dict(r) for r in doc["readers"]], "scopes": view["scopes"], "history": view["history"],
-              "listed_without_key": view["listed_without_key"],
+              "listed_without_key": view["listed_without_key"], "single_holder": view["single_holder"],
               "policy": found["vault_policy"], "your_policy": found["policy"],
               "policy_downgraded": found["policy_downgraded"],
               "pinned_scopes": cfg.get("pinned_scopes"), "encrypt_to": found["encrypt_set"],
@@ -46,9 +47,10 @@ def _lines(result):
     lines += ["  " + readers.describe(r) for r in result["readers"]] or ["  (no readers)"]
     lines += access.overview_lines(result)
     lines.append("When a key is rotated or a scope gets its first key, people are %s (vault policy "
-                 "readers_changes: %s)." % ("asked to confirm before their next publish"
-                                            if result["policy"] == access.CONFIRM else
-                                            "told and keep publishing", result["policy"]))
+                 "readers_changes: %s). A key replaced with `readers recover` always waits for each person's "
+                 "confirmation." % ("asked to confirm before their next publish"
+                                    if result["policy"] == access.CONFIRM else
+                                    "told and keep publishing", result["policy"]))
     if result["policy_downgraded"]:
         lines.append("That policy was `confirm` when you last agreed to it. Your tool keeps asking you until you "
                      "run: agentscan.py readers confirm")
@@ -64,9 +66,29 @@ def _lines(result):
     return lines
 
 
-def _edit(args, event, target, action, data, said):
+def _impact_lines(impact):
+    """What a key change does to other people, under the vault's policy."""
+    count = len(impact["people"])
+    if not count:
+        return ["Nobody else on the roster encrypts to %s, so nobody is told or blocked."
+                % ", ".join("`%s`" % s for s in impact["scopes"])] if impact["scopes"] else []
+    who = "%d %s" % (count, "person" if count == 1 else "people")
+    if impact["always"]:
+        return ["%s on the roster will be blocked, under both policies: the next publish of each waits until "
+                "they have read the change and run `readers confirm`." % who]
+    if impact["policy"] == access.CONFIRM:
+        return ["%s on the roster will be blocked: under this vault's `confirm` policy the next publish of each "
+                "waits until they have read the change and run `readers confirm`." % who]
+    return ["%s on the roster will be told and keep publishing (policy `notify`); nobody is blocked." % who]
+
+
+def _edit(args, event, target, action, data, said, changes=None, gate=True, always=False, skip=()):
     """Sync, run `action(vault)` (a grants function), audit and commit; once more if another writer
-    got in first. `data(done)` is the audit detail and `said(done)` the lines for the person."""
+    got in first. `data(done)` is the audit detail and `said(done)` the lines for the person.
+
+    `changes(planned)` names the scopes whose key the action changes, from a dry run made before
+    anything is written. The people on the roster who encrypt to those scopes are counted; when the
+    policy is `confirm` they would all be blocked, and with `gate` the command then needs `--yes`."""
     cfg = config.load()
     config.identity(cfg)
     vault = open_vault(cfg)
@@ -77,12 +99,23 @@ def _edit(args, event, target, action, data, said):
         if not vault.exists(layout.MANIFEST):
             raise UserError("the configured vault is not initialized; run: agentscan.py vault init")
         state["settled"] = access.review(vault, cfg)["state"] == access.MATCH
+        impact = None
+        if changes is not None:
+            scopes = changes(action(vault, dry_run=True))
+            policy = access.vault_policy(vault)
+            people = [who for who in access.affected_people(vault, scopes, vault.actor())
+                      if who not in skip] if scopes else []
+            blocked = len(people) if (always or policy == access.CONFIRM) else 0
+            impact = {"policy": policy, "scopes": scopes, "people": people, "blocked": blocked, "always": always}
+            if gate and blocked and not always and not getattr(args, "yes", False):
+                raise UserError("%s Nothing was changed. Tell them first, then run this again with --yes.\n"
+                                "They are: %s" % (_impact_lines(impact)[0], ", ".join(people)))
         done = action(vault)
         changed = list(done.pop("changed"))
         if changed:
             changed.append(audit.append(vault, event, target, data(done)))
             vault.commit("chore: %s %s" % (event, target), changed)
-        state.update(done=done, written=changed)
+        state.update(done=done, written=changed, impact=impact)
 
     try:
         step()
@@ -92,46 +125,86 @@ def _edit(args, event, target, action, data, said):
         # The change is this person's own: it does not come back to them as a notice or a block.
         access.absorb_own_change(vault, cfg)
         config.save(cfg)
-    result = _result(vault, cfg, dict(state["done"], event=event, target=target, written=state["written"]))
-    output.emit(args, result, ["%s: %s" % (event, target)] + said(state["done"]) + _lines(result))
+    extra = dict(state["done"], event=event, target=target, written=state["written"])
+    if state["impact"] is not None:
+        extra["impact"] = state["impact"]
+    result = _result(vault, cfg, extra)
+    impact_lines = _impact_lines(state["impact"]) if state["impact"] and state["written"] else []
+    output.emit(args, result, ["%s: %s" % (event, target)] + said(state["done"]) + impact_lines + _lines(result))
     return 0
+
+
+def _rename_lines(text):
+    return team_names.rename_lines(readers.scope_renames(text))
 
 
 def _rotation_lines(rotated):
     lines = []
     for row in rotated:
         if row["retired"]:
-            lines.append("Scope `%s` was retired: nobody is left to hold it, so people stop encrypting to it."
-                         % row["scope"])
+            lines.append("Scope `%s` was RETIRED: nobody is left to hold it, so people stop encrypting to it. "
+                         "What was published to it cannot be opened by a reader added later. Once a new key "
+                         "exists (agentscan.py readers add --scope %s), each person's next publish re-encrypts "
+                         "their files to it, and only then are they readable again."
+                         % (row["scope"], row["scope"]))
         else:
             lines.append("Rotated `%s`: generation %d -> %d." % (row["scope"], row["from_generation"],
                                                                row["generation"]))
-    if rotated:
+    if [row for row in rotated if not row["retired"]]:
         lines += ["Each person's next publish re-encrypts their files to the new keys. What was published before "
                   "stays encrypted to the old ones: remaining readers still open it, and so can a removed reader "
-                  "who kept a copy of the vault and their key.",
-                  "People are told who rotated and who holds the new keys; under the `confirm` policy their next "
-                  "publish waits until they run `readers confirm`."]
+                  "who kept a copy of the vault and their key."]
     return lines
+
+
+def _created_lines(created, email=""):
+    lines = []
+    who = email or "a reader added later"
+    for made in created:
+        scope, generation = made["scope"], made["generation"]
+        if made.get("previous_generation"):
+            lines.append("Scope `%s` had no current key (generation %d was retired), so a new one was created "
+                         "(generation %d). What people published before is NOT readable with the new key. "
+                         "People's tools treat this as a rotation: each person's next publish re-encrypts all "
+                         "of their files to the new key, and only from then on can %s open them."
+                         % (scope, made["previous_generation"], generation, who))
+        elif scope == access.ALL:
+            lines.append("Scope `all` did not have a key; one was created (generation 1). People are told, and "
+                         "encrypt to it from their next publish.")
+        else:
+            lines.append("Scope `%s` did not have a key; one was created (generation 1). What people on that "
+                         "team published before was not encrypted to it: %s sees each of them from that "
+                         "person's next publish, which re-encrypts their files." % (scope, who))
+    return lines
+
+
+def _created_scopes(planned):
+    return [made["scope"] for made in planned.get("created") or []]
+
+
+def _rotated_scopes(planned):
+    return [row["scope"] for row in planned.get("rotated") or []]
 
 
 def add(args):
     email = (args.email or "").strip().lower()
 
     def said(done):
-        lines = ["%s can open everything encrypted to %s now, including what is already in the vault. Nobody has "
-                 "to confirm or publish again, and nothing was re-encrypted."
-                 % (email, ", ".join("`%s`" % s for s in done["granted"]))]
+        made = set(_created_scopes(done))
+        had = [s for s in done["granted"] if s not in made]
+        lines = _rename_lines(args.scope)
+        if had:
+            lines.append("%s can open everything encrypted to %s now, including what is already in the vault. "
+                         "Nobody has to confirm or publish again, and nothing was re-encrypted."
+                         % (email, ", ".join("`%s`" % s for s in had)))
         if done["migrated"]:
             lines.append("The vault was in the earlier format: scope keys were created for the readers it listed.")
-        for made in done["created"]:
-            lines.append("Scope `%s` did not have a key; one was created (generation %d). People it covers are "
-                         "told, and their next publish also encrypts to it." % (made["scope"], made["generation"]))
-        return lines + done["notes"]
+        return lines + _created_lines(done["created"], email) + done["notes"]
 
     return _edit(args, "readers.add", email,
-                 lambda vault: grants.add(vault, args.name, email, args.key, args.scope),
-                 lambda done: {"scopes": done["granted"], "created": [m["scope"] for m in done["created"]]}, said)
+                 lambda vault, **kw: grants.add(vault, args.name, email, args.key, args.scope, **kw),
+                 lambda done: {"scopes": done["granted"], "created": [m["scope"] for m in done["created"]]}, said,
+                 changes=_created_scopes, gate=False)
 
 
 def remove(args):
@@ -145,31 +218,109 @@ def remove(args):
                 "the vault, they can read what is published from now on too." % email]
 
     return _edit(args, "readers.remove", email,
-                 lambda vault: grants.remove(vault, email, rotate_keys=not args.no_rotate),
+                 lambda vault, **kw: grants.remove(vault, email, rotate_keys=not args.no_rotate,
+                                                   retire_scope=args.retire_scope, **kw),
                  lambda done: {"scopes": done["held"], "rotate": done["rotate"],
-                               "rotated": [r["scope"] for r in done["rotated"]]}, said)
+                               "rotated": [r["scope"] for r in done["rotated"]], "retired": done["retired"]}, said,
+                 changes=_rotated_scopes, skip=(email,))      # the reader who goes is not somebody to warn
 
 
 def rotate(args):
     return _edit(args, "readers.rotate", (args.scope or "").strip(),
-                 lambda vault: grants.rotate(vault, args.scope),
+                 lambda vault, **kw: grants.rotate(vault, args.scope, **kw),
                  lambda done: {"rotated": [r["scope"] for r in done["rotated"]]},
-                 lambda done: _rotation_lines(done["rotated"]))
+                 lambda done: _rotation_lines(done["rotated"]), changes=_rotated_scopes)
 
 
 def add_scope(args):
     def said(done):
-        lines = ["Scope `%s` now has a key (generation %d), held by every reader of `all`. People on that team "
-                 "are told, and encrypt to it from their next publish." % (made["scope"], made["generation"])
-                 for made in done["created"]]
+        lines = _rename_lines(args.scope)
+        for made in done["created"]:
+            if made.get("previous_generation"):
+                lines += _created_lines([made])
+            else:
+                lines.append("Scope `%s` now has a key (generation %d), held by every reader of `all`. People on "
+                             "that team encrypt to it from their next publish." % (made["scope"], made["generation"]))
         lines += ["Scope `%s` already has a key." % name for name in done["existing"]]
         if done["created"]:
             lines.append("A team reader added later opens everything published to the scope since, at once.")
         return lines
 
     return _edit(args, "readers.add_scope", (args.scope or "").strip(),
-                 lambda vault: grants.add_scope(vault, args.scope),
-                 lambda done: {"created": [m["scope"] for m in done["created"]]}, said)
+                 lambda vault, **kw: grants.add_scope(vault, args.scope, **kw),
+                 lambda done: {"created": [m["scope"] for m in done["created"]]}, said, changes=_created_scopes)
+
+
+RECOVER_FLAG = "--accept-lost-history"
+
+
+def recover(args):
+    cfg = config.load()
+    ident = config.identity(cfg)
+    given = [bool((value or "").strip()) for value in (args.email, args.key)]
+    if any(given) and not all(given):
+        raise UserError("name the new holder with both --email and --key (and --name), or leave both out to "
+                        "hold the new key yourself")
+    if all(given):
+        name, email, key = args.name or "", args.email.strip().lower(), args.key.strip()
+    else:
+        if not os.path.isfile(paths.reader_key()):
+            raise UserError("there is no reader key on this machine to hold the new key; run `agentscan.py "
+                            "readers keygen` first, or name another holder with --name, --email and --key")
+        name, email, key = args.name or ident.get("name") or "", ident["email"], \
+            agecrypt.public_key(paths.reader_key())
+    scope = (args.scope or "").strip()
+    if not args.accept_lost_history:
+        raise UserError(
+            "`readers recover` starts a new key for `%s` WITHOUT the old one. Use it only when nobody can open "
+            "the current key any more (every holder lost their key file).\n"
+            "  - Everything encrypted to the lost key stays unreadable to every reader, the new one included. "
+            "A person's files become readable again only after that person publishes again from their own "
+            "machine. Reports, facts and trends encrypted to the lost key do not come back.\n"
+            "  - Every person is stopped until they confirm the new key, under both policies, because this "
+            "command needs no key: anyone with push access can run it.\n"
+            "  - If any holder still has their key file, stop: they can add a reader or rotate instead.\n"
+            "To go ahead, run it again with %s." % (scope, RECOVER_FLAG))
+
+    def said(done):
+        first = done["recovered"][0]
+        lines = ["RECOVERED `%s`: generation %d was declared lost. Generation %d was started without it and is "
+                 "held by %s." % (first["scope"], first["from_generation"], first["generation"], done["holder"])]
+        if len(done["recovered"]) > 1:
+            lines.append("Team scopes that were held through the lost key got a new generation too, held by "
+                         "readers of `all`: %s." % ", ".join(
+                             "`%s` (%d -> %d)" % (r["scope"], r["from_generation"], r["generation"])
+                             for r in done["recovered"][1:]))
+        before = sorted(set(who for held in done["holders_before"].values() for who in held))
+        lines.append("The lost generation was listed as held by: %s." % (", ".join(before) or "nobody"))
+        for row in done["dropped"]:
+            if row.get("key_replaced"):
+                if row["scopes"]:
+                    lines.append("%s is listed with the new key now and no longer for %s: add those again."
+                                 % (row["email"], ", ".join("`%s`" % s for s in row["scopes"])))
+                continue
+            lines.append("%s is no longer listed for %s (they hold no copy of the new key)%s. Add them again "
+                         "with `agentscan.py readers add` once they have a reader key."
+                         % (row["email"], ", ".join("`%s`" % s for s in row["scopes"]),
+                            " and was taken off the readers list" if row["removed_entry"] else ""))
+        lines += done["notes"]
+        lines += ["What is NOT recovered: everything encrypted to the lost generation is unreadable to every "
+                  "reader, %s included. A person's files become readable again after that person's next "
+                  "publish, which re-encrypts them from the plaintext on their own machine. Reports, facts and "
+                  "trends that were encrypted to the lost key are not republished by anyone." % done["holder"],
+                  "Every person is stopped until they run `readers confirm`, under both policies, and sees who "
+                  "ran this and when. Tell the team it was you, so they know to confirm.",
+                  "Add a second reader now, so a lost key does not lock the vault again: agentscan.py readers "
+                  "add --scope %s" % first["scope"]]
+        return lines
+
+    return _edit(args, "readers.recover", scope,
+                 lambda vault, **kw: grants.recover(vault, scope, name, email, key, **kw),
+                 lambda done: {"recovered": [r["scope"] for r in done["recovered"]], "holder": done["holder"],
+                               "from_generations": dict((r["scope"], r["from_generation"])
+                                                        for r in done["recovered"]),
+                               "dropped": [r["email"] for r in done["dropped"]]}, said,
+                 changes=lambda planned: [r["scope"] for r in planned["recovered"]], always=True)
 
 
 def migrate(args):
@@ -181,7 +332,7 @@ def migrate(args):
             "What is already published stays encrypted to the readers directly and still opens. Each person's "
             "next publish re-encrypts to the scope keys."]
 
-    return _edit(args, "readers.migrate", "vault", grants.migrate,
+    return _edit(args, "readers.migrate", "vault", lambda vault, **kw: grants.migrate(vault, **kw),
                  lambda done: {"created": [m["scope"] for m in done["created"]]}, said)
 
 
@@ -214,6 +365,10 @@ def confirm(args):
     return 0
 
 
+YES_HELP = ("go ahead although the vault's `confirm` policy means this blocks people until each of them runs "
+            "`readers confirm`")
+
+
 def register(sub):
     parser = sub.add_parser("readers", help="reader keys, the vault's readers and its scope keys")
     inner = parser.add_subparsers(dest="readers_command")
@@ -233,16 +388,33 @@ def register(sub):
     p_remove.add_argument("--no-rotate", dest="no_rotate", action="store_true",
                           help="do not rotate: accept that the reader could still read future data if they "
                                "kept their key and access to the vault")
+    p_remove.add_argument("--retire-scope", dest="retire_scope", action="store_true",
+                          help="remove the last holder of a scope anyway: the scope is retired, and what was "
+                               "published to it cannot be opened by any reader added later")
+    p_remove.add_argument("--yes", action="store_true", help=YES_HELP)
     output.add_json_flag(p_remove)
     p_remove.set_defaults(func=remove)
     p_rotate = inner.add_parser("rotate", help="give a scope a new key")
     p_rotate.add_argument("--scope", required=True, help="all, or one team")
+    p_rotate.add_argument("--yes", action="store_true", help=YES_HELP)
     output.add_json_flag(p_rotate)
     p_rotate.set_defaults(func=rotate)
     p_scope = inner.add_parser("add-scope", help="give teams a key before they have a reader of their own")
     p_scope.add_argument("--scope", required=True, help="team1,team2")
+    p_scope.add_argument("--yes", action="store_true", help=YES_HELP)
     output.add_json_flag(p_scope)
     p_scope.set_defaults(func=add_scope)
+    p_recover = inner.add_parser("recover", help="start a new key for a scope whose key is lost for good; "
+                                                 "history stays unreadable until people publish again")
+    p_recover.add_argument("--scope", required=True, help="all, or one team that is not held through `all`")
+    p_recover.add_argument("--accept-lost-history", dest="accept_lost_history", action="store_true",
+                           help="confirm that what is encrypted to the lost key stays unreadable until each "
+                                "person publishes again, and that every person has to confirm the new key")
+    p_recover.add_argument("--name", help="the new holder's name (default: you)")
+    p_recover.add_argument("--email", help="the new holder's email (default: you)")
+    p_recover.add_argument("--key", help="the new holder's age public key (default: this machine's reader key)")
+    output.add_json_flag(p_recover)
+    p_recover.set_defaults(func=recover)
     p_migrate = inner.add_parser("migrate", help="give a vault from before scope keys its keys")
     output.add_json_flag(p_migrate)
     p_migrate.set_defaults(func=migrate)

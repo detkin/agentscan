@@ -6,6 +6,7 @@ import secrets
 
 import jsonio
 import paths
+import teams as team_names
 from errors import UserError
 
 DEFAULT = {
@@ -22,7 +23,10 @@ DEFAULT = {
     # `share` is the standing consent to publish without a per-publish yes.
     "auto": {"enabled": False, "share": False, "analyze": False, "consented_at": "", "harness": "",
              "min_interval_minutes": 60, "analyze_min_new_sessions": 3, "analyze_max_age_hours": 24,
-             "analyze_max_sessions": 25, "analyze_timeout_minutes": 20},
+             "analyze_max_sessions": 25, "analyze_timeout_minutes": 20,
+             # `auto enable --notices-only`: only the session-start hook is installed, so the person is
+             # told when who can read their data changes. Nothing is collected, analyzed or published.
+             "notices_only": False},
     "salt": "",
 }
 
@@ -49,10 +53,38 @@ def load():
     if not isinstance(raw, dict):
         raise UserError("config file %s must hold a JSON object" % path)
     cfg = _merged(raw)
+    changed, renamed = _one_spelling(cfg)
     if not cfg.get("salt"):
         cfg["salt"] = secrets.token_hex(16)
+        changed = True
+    if changed:
         save(cfg)
+    TEAM_RENAMES[:] = renamed
     return cfg
+
+
+# Team names the last load found in an earlier spelling and rewrote: [(as stored, now)]. `vault join`
+# and `config show` read it straight after their own load and say so once.
+TEAM_RENAMES = []
+
+
+def _one_spelling(cfg):
+    """Bring team names written before they were normalized (teams.py) to the one spelling: the
+    identity's teams and the scope names of the pin. Returns (True when anything changed, [(old, new)]
+    for the identity teams that changed)."""
+    ident = cfg.get("identity") if isinstance(cfg.get("identity"), dict) else {}
+    had = [t for t in ident.get("teams") or [] if isinstance(t, str)]
+    kept = team_names.stored_list(t for t in had if team_names.stored(t) != team_names.ALL)
+    renamed = [(old, team_names.stored(old)) for old in had if old != team_names.stored(old)]
+    changed = (ident.get("teams") or []) != kept
+    if changed:
+        ident["teams"] = kept
+    for entry in cfg.get("pinned_scopes") or []:
+        if isinstance(entry, dict) and isinstance(entry.get("scope"), str) \
+                and entry["scope"] != team_names.stored(entry["scope"]):
+            entry["scope"] = team_names.stored(entry["scope"])
+            changed = True
+    return changed, renamed
 
 
 def save(cfg):

@@ -42,6 +42,7 @@ def _notice(trigger):
     if auto.inside_own_run():
         _say(_hook_stdout(trigger))
         return 0
+    auto.watch_readers()
     shown = trigger not in SILENT_JSON
     _say(_hook_stdout(trigger, auto.notice_line(consume=shown) if shown else ""))
     return 0
@@ -96,8 +97,39 @@ def _schedule_lines(found, dry_run):
     return lines
 
 
+def _fallback_lines(result):
+    if result["fallback"] == "installed":
+        return []
+    return ["  fallback: %s" % result["fallback"]]
+
+
+def _enable_notices_only(args):
+    import auto  # noqa: PLC0415
+    if args.share is not None or args.analyze is not None or args.harness is not None:
+        raise UserError("--notices-only installs the session-start notice and nothing else; it does not go "
+                        "with --share, --analyze or --harness")
+    result = auto.enable_notices_only(dry_run=args.dry_run)
+    if args.dry_run:
+        head = "Dry run. Nothing was written. This would install the session-start notice only."
+    elif result["hooked"]:
+        head = "Session-start notices are on. Automatic mode is off%s." % (
+            " (it was on and has been turned off)" if result["was_enabled"] else "")
+    else:
+        head = "Nothing was installed. Automatic mode is off."
+    lines = [head, "", "What that means:"] + ["  " + row for row in result["explain"]]
+    lines += ["", "Hooks in your coding agents (user level):"] + _change_lines(result["changes"], args.dry_run)
+    if result["was_enabled"] and not args.dry_run:
+        lines += ["", "Hourly fallback:"] + _schedule_lines(result["schedule"], False)
+    for text in result["warnings"]:
+        lines += ["", "Warning: " + text]
+    output.emit(args, result, lines)
+    return 0 if result["hooked"] or args.dry_run else 1
+
+
 def enable(args):
     import auto  # noqa: PLC0415
+    if args.notices_only:
+        return _enable_notices_only(args)
     result = auto.enable(args.share, args.analyze, args.harness, dry_run=args.dry_run)
     does = ["collect"] + (["analyze"] if result["analyze"] else []) + (["share"] if result["share"] else [])
     lines = ["Dry run. Nothing was written. Automatic mode would do: %s." % ", ".join(does) if args.dry_run
@@ -107,7 +139,9 @@ def enable(args):
         lines.append("  Coding agent for the background analysis: %s" % (
             result["harness_used"] or "none found. " + result["harness_note"]))
     lines += ["", "Hooks in your coding agents (user level):"] + _change_lines(result["changes"], args.dry_run)
-    lines += ["", "Hourly fallback:"] + _schedule_lines(result["schedule"], args.dry_run)
+    lines += ["", "Hourly fallback:"] + _schedule_lines(result["schedule"], args.dry_run) + _fallback_lines(result)
+    for text in result["warnings"]:
+        lines += ["", "Warning: " + text]
     output.emit(args, result, lines)
     return 0
 
@@ -117,7 +151,8 @@ def disable(args):
     result = auto.disable()
     lines = ["Automatic mode is off." if result["was_enabled"] else "Automatic mode was already off.",
              "Hooks removed:"] + (_change_lines(result["changes"], False) if result["changes"] else ["  none"])
-    lines += ["Hourly fallback:"] + _schedule_lines(result["schedule"], False) + [result["note"]]
+    lines += ["Hourly fallback:"] + _schedule_lines(result["schedule"], False) + [result["note"],
+                                                                                  result["notices_note"]]
     output.emit(args, result, lines)
     return 0
 
@@ -132,8 +167,13 @@ def _last(label, record):
 def status(args):
     import auto  # noqa: PLC0415
     result = auto.status()
-    if not result["enabled"]:
-        lines = ["Automatic mode is off. Turn it on with: agentscan.py auto enable"]
+    if not result["enabled"] and result["notices_only"]:
+        lines = ["Automatic mode is off. Session-start notices are on: you are told at the start of a "
+                 "coding-agent session when who can read your data changes. Nothing is collected, analyzed or "
+                 "published. Remove the hook with: agentscan.py auto disable"]
+    elif not result["enabled"]:
+        lines = ["Automatic mode is off. Turn it on with: agentscan.py auto enable. To only be told at session "
+                 "start when who can read your data changes: agentscan.py auto enable --notices-only"]
     else:
         does = ["collect"] + (["analyze"] if result["analyze"] else []) + (["share"] if result["share"] else [])
         lines = ["Automatic mode is on since %s: %s." % (result["consented_at"], ", ".join(does))]
@@ -149,9 +189,11 @@ def status(args):
         note = row["note"]
         lines.append("  %s: %s%s" % (row["label"], said, ". " + note[0].upper() + note[1:] if note else ""))
     fallback = result["schedule"]
-    lines.append("Hourly fallback: %s" % ("installed (%s)" % fallback.get("mechanism") if fallback.get("installed")
-                                          else "not installed" + (": " + fallback["error"] if fallback.get("error")
-                                                                  else "")))
+    lines.append("Hourly fallback: %s" % ("installed (%s)" % fallback.get("mechanism")
+                                          if result["fallback"] == "installed" else
+                                          "%s (%s)" % (result["fallback"].replace("-", " "),
+                                                       result["fallback_reason"])))
+    lines += ["Warning: " + text for text in result["warnings"]]
     tick = result["last_tick"]
     lines.append("Last tick: %s%s" % ("%s (trigger %s)" % (tick.get("at"), tick.get("trigger")) if tick else "never",
                                      "; one is running now" if result["tick_running"] else ""))
@@ -236,6 +278,10 @@ def register(sub):
     p_enable.add_argument("--harness", metavar="NAME",
                           help="which coding agent does the background analysis: %s (default: the first one "
                                "installed)" % ", ".join(headless.NAMES))
+    p_enable.add_argument("--notices-only", dest="notices_only", action="store_true",
+                          help="do not turn automatic mode on: install only the session-start hook, which tells "
+                               "you when who can read your data changes. Nothing is collected, analyzed or "
+                               "published, and no hourly job is installed")
     p_enable.add_argument("--dry-run", dest="dry_run", action="store_true",
                           help="print every file that would change, with the exact entries, and change nothing")
     output.add_json_flag(p_enable)
@@ -256,7 +302,8 @@ def register(sub):
                                 help="start the tick in the background and return at once (what hooks use)")
         output.add_json_flag(p_tick)
         p_tick.set_defaults(func=func)
-    p_notice = inner.add_parser("notice", help="one line when automatic mode needs you, otherwise nothing")
+    p_notice = inner.add_parser("notice", help="one line when who can read your data changed or automatic mode "
+                                               "needs you, otherwise nothing")
     p_notice.add_argument("--trigger", default="manual", metavar="NAME", help=TRIGGER_HELP)
     p_notice.set_defaults(func=notice)
     p_log = inner.add_parser("log", help="the last lines of the automatic log, and what each publish sent")

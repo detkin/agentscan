@@ -19,13 +19,22 @@
      "created_by": {
       "type": "string"
      },
+     "follows_retired": {
+      "type": "boolean"
+     },
      "generation": {
       "minimum": 1,
       "type": "integer"
      },
+     "lost": {
+      "type": "boolean"
+     },
      "public_key": {
       "pattern": "^age1[0-9a-z]{20,}$",
       "type": "string"
+     },
+     "recovered": {
+      "type": "boolean"
      },
      "retired": {
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",

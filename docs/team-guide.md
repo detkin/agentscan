@@ -15,7 +15,7 @@ git clone https://github.com/detkin/agentscan.git && cd agentscan
 claude        # or codex, gemini, or any agent that reads files and runs commands
 ```
 
-Then `/agentscan setup`, choosing "my team already has a vault". It asks for your work email, name, role and teams. Use the team names your teammates use, spelled the same way: they decide which team leads can read you. Underneath, setup runs:
+Then `/agentscan setup`, choosing "my team already has a vault". It asks for your work email, name, role and teams. Use the team names your teammates use: they decide which team leads can read you. Capitals and spaces do not matter, because names are stored lowercase with hyphens (`Data Platform` becomes `data-platform`), but a misspelling is a different team. Underneath, setup runs:
 
 ```bash
 python3 scripts/agentscan.py config set --email you@example.com --name "Your Name" --role engineer --team platform
@@ -30,7 +30,9 @@ Your files will be encrypted to: scope `all` (generation 1)
 All readers:
   Rae Kim <rae.kim@example.com> scopes=all key=age1...
 Readers who can open what you publish: rae.kim@example.com
-A reader added later can open what you publish without asking you; you are told. When a key is rotated you are told and your publishing carries on (vault policy readers_changes: notify).
+Your teams: platform
+A reader added later can open what you publish without asking you; you are told. When a key is rotated you are told and your publishing carries on (vault policy readers_changes: notify). A key replaced with `readers recover` always waits for your confirmation.
+No session-start hook is installed, so you see a change of readers at your next `share show`, publish, or run of any agentscan mode. To be told at the start of every coding-agent session, with nothing collected or published: agentscan.py auto enable --notices-only
 ```
 
 Three things to take from that screen:
@@ -39,7 +41,9 @@ Three things to take from that screen:
 - The vault's owners can add a reader later without asking you, and a new reader can open what you already published. You are told when it happens, and `share show` always lists who can read.
 - If the readers are not who you expected, stop here and ask the vault's owner before sharing anything.
 
-Setup also asks once whether to keep your data flowing automatically. You can say no now and decide later: [Automatic mode](automatic-mode.md).
+Under `Your teams` the screen also says when one of your teams has no key while other teams do, or when its name is a character or two away from a team that has a key. The second usually means a typo: fix it with `config set --team` and join again.
+
+Setup also asks once whether to keep your data flowing automatically. You can say no now and decide later: [Automatic mode](automatic-mode.md). If you say no, setup offers to install one small thing anyway: a session-start hook that tells you when the people who can read your data change, and does nothing else. The last line of the join screen says whether you have it.
 
 ### 2. Collect and analyze
 
@@ -81,7 +85,7 @@ Who can read it
   Rae Kim <rae.kim@example.com>, who reads everyone in the vault
   Nobody else can open the files, including teammates with access to the vault.
   The vault's owners can add a reader without asking you. A new reader can open everything
-  you have published, and you are told here and at your next session.
+  you have published, and you are told here and at the start of your next coding-agent session.
   Everyone with access to the vault can also see, unencrypted: that you published, when,
   which months, and the number and size of your files.
 
@@ -121,8 +125,9 @@ Readers who can open your files:
 ### 4. Later
 
 - **Next month,** run collect, analyze and share again, or turn on [automatic mode](automatic-mode.md). `share show --since-last-publish` lists only what is new.
-- **When the readers change,** the top of `share show` says so under "Since you last looked", and with automatic mode on you get one line at the start of your next session. If you do not recognize a change, ask the vault's owner before you publish again.
+- **When the readers change,** you get one line at the start of your next coding-agent session if you have a session-start hook (automatic mode, or the notice-only hook from setup). The hook looks at the vault at most once an hour. Without a hook you see it the next time you run `share show`, publish, or start any agentscan mode. The top of `share show` says it either way, under "Since you last looked". If you do not recognize a change, ask the vault's owner before you publish again.
 - **If a publish stops** with a message about keys you have not confirmed, your vault asks each person to approve key changes. Read the change with `readers list`, and run `readers confirm` once you recognize it.
+- **If the message says a key "WAS REPLACED WITHOUT THE OLD KEY",** a reader's key was lost and someone started a new one with `readers recover`. That always waits for you, whatever the vault's policy. Check with the vault's owner that it was meant before you confirm. After you confirm, publish once more: readers cannot open your earlier files until you do.
 
 [Privacy](privacy.md) lists every field that is shared.
 

@@ -17,7 +17,7 @@ from collect import run as collector
 from collect.sources import SOURCE_IDS
 
 ISO_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-WORK_KIND = re.compile(r"^(sub:)?(edit:(code|docs|config|data|other)|bash(:(test|build|commit|pr))?|read|skill|mcp|"
+WORK_KIND = re.compile(r"^(sub:)?(edit:(code|docs|config|data|other)|bash(:(test|build|commit|pr))?|read|skill|mcp(:pr)?|"
                        r"subagent|plan|todo|other)$")
 SPEC_THREAD_KEYS = {"id", "thread", "source", "project", "started", "ended", "active_minutes", "models", "tokens",
                     "prompts", "subagents", "tools", "skills", "mcp_servers", "slash", "signals", "automated",

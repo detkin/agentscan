@@ -46,7 +46,7 @@ The skill is then `/agentscan:agentscan <mode>`. Claude Code copies an installed
 
 ### setup
 
-Run it once per machine. It asks for your email, name, role and teams, creates a vault or joins your team's, shows you who can read what you publish, and asks once whether to turn on automatic mode. It writes your config under `~/.agentscan/` and, in a team vault, your entry in the roster.
+Run it once per machine. It asks for your email, name, role and teams, creates a vault or joins your team's, shows you who can read what you publish, and asks once whether to turn on automatic mode. If you say no, it offers a session-start hook that only tells you when your readers change. It writes your config under `~/.agentscan/` and, in a team vault, your entry in the roster.
 
 ### doctor
 
@@ -74,7 +74,7 @@ Use it if you want fresh data waiting without turning on automatic mode. It inst
 
 ### auto
 
-Use it to turn automatic mode on or off, to see what it last did, or when a one-line notice appeared at the start of a session. It writes hook entries into your coding agents' settings and one hourly scheduled entry, and removes exactly those when you turn it off. [Automatic mode](automatic-mode.md) is the full guide.
+Use it to turn automatic mode on or off, to see what it last did, or when a one-line notice appeared at the start of a session. It writes hook entries into your coding agents' settings and one hourly scheduled entry, and removes exactly those when you turn it off. It can also install the session-start notice alone, for people who share by hand. [Automatic mode](automatic-mode.md) is the full guide.
 
 ### update
 
@@ -84,7 +84,7 @@ Run it to bring your clone of agentscan up to date. It compares the clone with i
 
 ### readers
 
-Use it to become a reader (generate a key), to add or remove a reader, to rotate a key, or to review a key change your tool is waiting for you to confirm. Changes are one commit to the vault's `readers.json` and `keys/`. [The admin guide](admin.md) covers each task.
+Use it to become a reader (generate a key), to add or remove a reader, to rotate a key, to recover a scope whose only key was lost, to take someone who left off the roster, or to review a key change your tool is waiting for you to confirm. Changes are one commit to the vault's `readers.json` and `keys/`. [The admin guide](admin.md) covers each task.
 
 ### sync
 

@@ -364,3 +364,51 @@ class AnalysisFolderTest(TempHomeCase):
         self.assertTrue(os.path.isdir(os.path.dirname(doc["analysis_file"])))
         self.assertTrue(os.path.isdir(paths.narrative_dir()))
         self.assertFalse(os.path.exists(doc["analysis_file"]))
+
+
+class NothingAnalyzedTest(EpisodesCase):
+    def test_no_analysis_lines_writes_nothing_and_leaves_an_existing_file_alone(self):
+        # Nothing analyzed yet and no episodes file: none is created, and the result says so.
+        self.write_rows([])
+        code, doc, _err = self.build()
+        self.assertEqual(code, 0)
+        self.assertEqual((doc["written"], doc["episodes"], doc["problems"]), (False, 0, []))
+        self.assertFalse(os.path.exists(paths.episodes_file()))
+        self.assertTrue(doc["unanalyzed"])                       # the sessions still waiting are reported
+        code, out, _err = self.cli("episodes", "build")
+        self.assertEqual(code, 0)
+        self.assertIn("Nothing was written", out)
+        self.assertNotIn("Wrote 0 episode(s)", out)
+        # A file from an earlier build survives an analysis file that has been emptied or removed.
+        self.write_rows(self.rows)
+        self.assertTrue(self.build()[1]["written"])
+        with open(paths.episodes_file(), "rb") as handle:
+            before = handle.read()
+        self.assertTrue(before)
+        for emptied in (lambda: self.write_rows([]), lambda: os.remove(paths.analysis_episodes())):
+            emptied()
+            code, doc, _err = self.build()
+            self.assertEqual((code, doc["written"]), (0, False))
+            with open(paths.episodes_file(), "rb") as handle:
+                self.assertEqual(handle.read(), before)
+
+
+class PullRequestSignalTest(EpisodesCase):
+    def test_a_pull_request_opened_through_an_mcp_server_counts_like_gh_pr_create(self):
+        # The Cursor fixture session opens a pull request with GitHub's MCP tool in its second prompt.
+        thread = self.native("cur-1")
+        self.assertEqual(thread["signals"].get("pr"), 1)
+        self.assertEqual(thread["prompts"][1]["work"], {"mcp:pr": 1})
+        self.assertEqual(self.build()[0], 0)
+        mine = [e for e in self.built() if e["thread"] == thread["thread"]]
+        self.assertTrue(mine)
+        self.assertEqual(sum(e["signals"].get("pr", 0) for e in mine), 1)
+        # In what is shared it is an MCP call like any other: no new work kind leaves the machine.
+        self.assertEqual(sum(e["work_mix"].get("mcp", 0) for e in mine), 1)
+        for episode in mine:
+            self.assertNotIn("mcp:pr", episode["work_mix"])
+        self.assertEqual(self.cli("summary", "build", "--period", mine[0]["started"][:7])[0], 0)
+        summary = jsonio.read_json(paths.summary_file(mine[0]["started"][:7]))
+        shell_prs = sum(e["work_mix"].get("bash:pr", 0) for e in self.built()
+                        if e["started"][:7] == mine[0]["started"][:7] and e["sensitivity"] == "ok")
+        self.assertEqual(summary["habits"]["prs"], shell_prs + 1)

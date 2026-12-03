@@ -29,6 +29,7 @@ import jsonio
 import paths
 import readers
 import schema
+import teams as team_names
 from errors import UserError
 from vault import layout
 
@@ -50,9 +51,14 @@ def load(vault):
     except FileNotFoundError:
         return empty()
     try:
-        return schema.check(json.loads(raw.decode("utf-8")), "scopes")
+        doc = schema.check(json.loads(raw.decode("utf-8")), "scopes")
     except ValueError as exc:
         raise UserError("the vault's %s is not valid: %s" % (layout.SCOPES, exc))
+    for entry in doc["scopes"]:
+        # One spelling for scope names (teams.py). A key made as `Platform` before that rule is the
+        # key of `platform`; its folder is the same and its holder list still verifies (verified_holders).
+        entry["scope"] = team_names.stored(entry["scope"])
+    return doc
 
 
 def save(vault, doc):
@@ -86,7 +92,7 @@ def current(doc, scope):
 
 def encrypt_set(doc, teams):
     """What a person on these teams encrypts to: the current key of `all` and of each team that has one."""
-    wanted = [ALL] + sorted(set(t for t in teams or [] if t != ALL))
+    wanted = [ALL] + [t for t in team_names.stored_list(teams) if t != ALL]
     found = []
     for scope in wanted:
         entry = current(doc, scope)
@@ -100,8 +106,13 @@ def fingerprint(entries):
     return hashlib.sha256(jsonio.canonical_json(sorted(entries, key=lambda e: e["scope"])).encode("utf-8")).hexdigest()
 
 
-def create(doc, scope, actor, now):
-    """Add the next generation of a scope to `doc`. Returns (entry, secret key). The caller wraps the secret."""
+def create(doc, scope, actor, now, successor=False):
+    """Add the next generation of a scope to `doc`. Returns (entry, secret key). The caller wraps the secret.
+
+    `successor` says the new generation replaces the one before it in the same step (a rotation, a
+    recovery). Without it, a generation made for a scope whose last one was retired is marked
+    `follows_retired`: the scope had no key for a while, and whoever holds the new key was not
+    handed the old one, so what was published before does not open with it."""
     for other in names(doc):
         if other != scope and slug(other) == slug(scope):
             raise UserError("scope `%s` is too close to the existing scope `%s` (same folder name); "
@@ -110,6 +121,8 @@ def create(doc, scope, actor, now):
     public, secret = agecrypt.generate()
     entry = {"scope": scope, "generation": (past[-1]["generation"] + 1) if past else 1, "public_key": public,
              "created": now, "created_by": actor}
+    if past and past[-1].get("retired") and not successor:
+        entry["follows_retired"] = True
     doc["scopes"].append(entry)
     return entry, secret
 
@@ -180,8 +193,12 @@ def verified_holders(vault, scope, generation, secret):
     except ValueError as exc:
         raise UserError("%s is not valid (%s); nothing was changed" % (what, exc))
     holders = _sorted_holders(doc["holders"])
-    good = (doc["scope"] == scope and doc["generation"] == generation and doc["holders"] == holders
-            and hmac.compare_digest(doc["mac"], _mac(secret, scope, generation, holders)))
+    # The seal covers the scope's name as it was spelled when the list was written. A list sealed
+    # before names were normalized (`Platform`) is the list of `platform` and verifies under its own
+    # spelling; the next write seals it under the normalized one.
+    good = (team_names.stored(doc["scope"]) == scope and doc["generation"] == generation
+            and doc["holders"] == holders
+            and hmac.compare_digest(doc["mac"], _mac(secret, doc["scope"], generation, holders)))
     if not good:
         raise UserError("%s does not verify: it was not written by someone who holds the scope key. Nothing "
                         "was changed. Look at who edited %s in the vault's history before going on." % (what, rel))
@@ -223,20 +240,27 @@ class Keyring(object):
                     self._take(entry, rel, lambda data: agecrypt.decrypt(data, self.identity))
         all_secrets = [secret for (scope, _), secret in sorted(self.secrets.items()) if scope == ALL]
         if all_secrets:
+            # A team key is wrapped to the `all` key that was current when it was made. A reader who
+            # does not hold every generation of `all` (they came in after a recovery, or after `all`
+            # was retired and made again) cannot open the copies wrapped to the others, and that is
+            # not a fault in the vault.
+            every = len(all_secrets) == len(generations(self.doc, ALL))
             for entry in self.doc["scopes"]:
                 key = (entry["scope"], entry["generation"])
                 rel = layout.scope_all_key(slug(entry["scope"]), entry["generation"])
                 if entry["scope"] != ALL and key not in self.secrets and vault.exists(rel):
-                    if self._take(entry, rel, lambda data: agecrypt.decrypt_with(data, all_secrets, self.folder)):
+                    if self._take(entry, rel, lambda data: agecrypt.decrypt_with(data, all_secrets, self.folder),
+                                  report=every):
                         self.via_all.add(key)
 
-    def _take(self, entry, rel, opener):
+    def _take(self, entry, rel, opener, report=True):
         try:
             secret = opener(self.vault.read(rel)).decode("ascii", "replace").strip()
             if agecrypt.public_of(secret) != entry["public_key"]:
                 raise agecrypt.CryptError("it holds a different key than %s lists" % layout.SCOPES)
         except agecrypt.CryptError as exc:
-            self.problems.append("%s: %s" % (rel, str(exc).splitlines()[0]))
+            if report:
+                self.problems.append("%s: %s" % (rel, str(exc).splitlines()[0]))
             return False
         self.secrets[(entry["scope"], entry["generation"])] = secret
         return True

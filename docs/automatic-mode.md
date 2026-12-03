@@ -6,13 +6,16 @@ Running `collect`, `analyze` and `share` again every week gets old. Automatic mo
 
 Read [How far this has been tested](#how-far-this-has-been-tested) first if you plan to rely on it: no hook has yet fired inside a real tool.
 
-## The three choices
+## The four choices
 
 | Choice | What happens | Command |
 | --- | --- | --- |
 | Full automatic | Collects, analyzes and shares without asking each time | `auto enable --share on --analyze on` |
 | Collect and analyze only | Keeps your local picture current. You still read and approve each publish | `auto enable --share off --analyze on` |
-| Off | You run the modes yourself | `auto disable` |
+| Off, but tell me when who can read my data changes | You run the modes yourself. One session-start hook tells you when a reader is added or removed or a key changes. This is what setup installs when you say "off" | `auto enable --notices-only` |
+| Off, with no hooks | You run the modes yourself. You hear about a change of readers at your next `share show`, publish, or run of any agentscan mode | `auto disable` |
+
+The third choice is not automatic mode. [Notices without automatic mode](#notices-without-automatic-mode) says exactly what it installs.
 
 See every file it would touch before anything is written, then turn it on:
 
@@ -33,6 +36,36 @@ The dry run prints what the mode will do in plain words, then each settings file
 - **Your choices in `~/.agentscan/config.json`,** with the time you made them.
 
 `auto disable` removes exactly these things.
+
+**When the hourly entry cannot be installed.** On Linux without the `crontab` command, or on a platform with neither launchd nor cron, there is no hourly entry. `auto enable` still turns automatic mode on when at least one hook was installed, and says what that costs:
+
+```text
+Hourly fallback:
+  not installed: the `crontab` command is not installed. Install cron and run `agentscan.py auto enable` again, or have another scheduler run this once an hour: ...
+  fallback: unavailable
+
+Warning: The hourly fallback is unavailable (...). Automatic mode runs from the hooks of Claude Code only: sessions in tools without a hook are not collected until you run `agentscan.py auto run` or the collect mode yourself, and a hook that does not fire is not made up for.
+```
+
+The JSON result carries the same as `fallback` (`installed` or `unavailable`), `fallback_reason` and `warnings`, and `auto status` repeats the warning for as long as it holds. When no hook could be installed either, nothing would ever start a tick, so `auto enable` exits 1 and turns nothing on.
+
+## Notices without automatic mode
+
+```bash
+python3 scripts/agentscan.py auto enable --notices-only --dry-run
+python3 scripts/agentscan.py auto enable --notices-only
+```
+
+This is for people who share by hand and still want to hear, at the start of a session, that the people who can read their data changed. What it installs:
+
+- **One session-start entry in each coding agent that can show a hook's line.** It runs `auto notice`. Cursor and Antigravity get none, because a hook there has no documented way to show you anything.
+- **Nothing else.** No session-end entry, no hourly entry. Nothing is collected, analyzed or published, and `auto status` shows automatic mode as off.
+
+What the entry does at each session start: at most once an hour it looks at your vault, for a few seconds at most, and compares who holds the keys your files are encrypted to with what you were last told. It prints one line when a reader was added or removed, when a key was rotated, or when a key change needs your confirmation. Offline, it prints nothing and tries again an hour later. Automatic mode's session-start entry does the same.
+
+Run after automatic mode was on, the command turns automatic mode off and keeps the session-start entry. `auto disable` removes it.
+
+With no hook at all, the same check runs whenever you start an agentscan mode in your coding agent, and `share show` and `share publish` always say what changed. You are then told at one of those moments, not at session start.
 
 ## What runs, and when
 
@@ -76,7 +109,8 @@ These apply to every automatic publish, and no flag turns them off.
 
 - **The privacy gate runs before every publish.** Any finding stops the publish.
 - **Sensitive episodes never leave the machine.** Only their count does.
-- **A new reader does not stop anything and is never silent.** The vault's owners can add a reader without asking you, and that reader can open what you already published. You are told at your next session.
+- **A new reader does not stop anything and is never silent.** The vault's owners can add a reader without asking you, and that reader can open what you already published. You are told at the start of your next session: the session-start hook looks at the vault itself, at most once an hour.
+- **A key replaced with `readers recover` always waits for you.** When a reader's key was lost and a new one was started without it, your tool does not encrypt to the new key until you have confirmed it, whatever the vault's policy says.
 - **A replaced key follows the vault's policy.** Under `notify` your tool accepts a rotation and tells you who rotated. Under `confirm` publishing pauses until you confirm. A key that changed without a new generation always pauses it.
 - **A stop is never silent.** It is recorded, shown as one line at the start of your next coding-agent session, and listed by `auto status`.
 - **The agent's own session is set aside.** The background analysis is marked so the collector does not count it as your work.
@@ -85,13 +119,14 @@ What changes with automatic sharing is who looks, and the checks stay the same: 
 
 ## Notices, and what to do
 
-A notice is one line starting with `agentscan:`. The session-start hook prints it, and so does `/agentscan` at the start of a session.
+A notice is one line starting with `agentscan:`. The session-start hook prints it, and so does `/agentscan` at the start of a session. The two lines about readers and keys are found by a look at the vault that the same command makes at most once an hour, whether automatic mode is on or off.
 
 | The line says | Means | What to do |
 | --- | --- | --- |
 | `automatic mode is on (...)` | Shown once after you turn it on | Nothing |
 | `the readers of your data changed: ...` | News, shown once: a reader was added or removed, or a key was rotated, with who did it. Publishing carried on | Read it. If you do not recognize it, ask the vault's owner, and stop sharing with `auto disable` in the meantime |
 | `automatic sharing is paused: the keys your files are encrypted to changed ...` | A key change needs your confirmation. Nothing is published until you give it | `readers list` to read the change, then `readers confirm` if you recognize it |
+| `the keys your files are encrypted to changed and need your confirmation: ...` | The same, found at session start before any publish was tried. It is repeated at every session start until you confirm. With `WAS REPLACED WITHOUT THE OLD KEY` in it, a lost key was replaced with `readers recover` | As above. For a recovered key, first check with the vault's owner that it was meant |
 | `automatic sharing is paused: the privacy gate found ...` | The gate stopped a publish. The line gives rule names and counts, never the matched text | `validate` to see the findings, reword the line in your analysis, rebuild. `/agentscan share` walks through it |
 | `automatic analysis has failed 3 times in a row ...` | The background agent could not finish | `auto status` for the reason, or run `/agentscan analyze` yourself |
 | `an automatic publish did not go through ...` | The vault was unreachable or kept changing | Usually nothing. It is retried on the next tick |
@@ -149,7 +184,9 @@ The log holds one line per step of every tick, with counts, names and times. The
 python3 scripts/agentscan.py auto disable
 ```
 
-This removes every hook entry it added and the hourly entry, and withdraws your consent. Nothing more is collected, analyzed or published automatically. What you already published stays in the vault, and readers who pulled it keep it.
+This removes every hook entry it added, the session-start one included, and the hourly entry, and withdraws your consent. Nothing more is collected, analyzed or published automatically. What you already published stays in the vault, and readers who pulled it keep it.
+
+To keep hearing at session start when your readers change, follow it with `auto enable --notices-only`. See [Notices without automatic mode](#notices-without-automatic-mode).
 
 If you want something lighter than automatic mode, `/agentscan schedule` installs a weekly collect and nothing else. The next time you open a session, the agent mentions that new data is waiting. Analysis and sharing remain yours to start.
 

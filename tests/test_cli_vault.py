@@ -38,17 +38,23 @@ class ConfigCliTest(CliCase):
         shown = self.run_json("config", "show")
         self.assertEqual(shown["identity"]["email"], "")
         self.assertEqual(shown["person"], "")
-        self.assertRegex(shown["salt"], "^[0-9a-f]{32}$")
+        # The salt stays in the file and is not printed: output gets pasted into issues and chats.
+        self.assertNotIn("salt", shown)
+        salt = jsonio.read_json(os.path.join(self.data, "config.json"))["salt"]
+        self.assertRegex(salt, "^[0-9a-f]{32}$")
         doc = self.set_identity(None, "Ann.Lee@example.com", "Ann Lee", "platform", "web")
         self.assertEqual(doc["identity"], {"email": "ann.lee@example.com", "name": "Ann Lee", "role": "engineer",
                                            "teams": ["platform", "web"]})
         self.assertEqual(doc["person"], "ann-lee-example-com")
-        self.assertEqual(doc["salt"], shown["salt"])
+        self.assertNotIn("salt", doc)
+        self.assertEqual(jsonio.read_json(os.path.join(self.data, "config.json"))["salt"], salt)
         self.assertTrue(self.run_json("config", "set", "--share-projects", "on")["share"]["projects"])
         again = self.run_json("config", "show")
         self.assertEqual(again["identity"]["teams"], ["platform", "web"])
-        self.assertEqual(sorted(k for k in again if k not in ("person", "path")),
-                         ["auto", "identity", "pinned_scopes", "readers_changes", "salt", "share", "vault", "version"])
+        self.assertEqual(sorted(k for k in again if k not in ("person", "path", "team_renames")),
+                         ["auto", "identity", "pinned_scopes", "readers_changes", "share", "vault", "version"])
+        code, out, _ = self.cli("config", "show", "--json")
+        self.assertNotIn(salt, out)
         self.assertEqual(again["auto"]["enabled"], False)       # automatic mode is opt-in
         code, out, _ = self.cli("config", "show")
         self.assertEqual(code, 0)

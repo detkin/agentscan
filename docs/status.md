@@ -20,6 +20,7 @@ agentscan is early. Every mode is built and the suite of over 500 tests passes, 
 - Windows is unsupported: the git backend uses `fcntl` file locks, and scheduling covers launchd and cron only.
 - There is no hosted vault backend yet. A team vault is a git repository you host.
 - Token counts exist for Claude Code and Codex only.
+- When the only holder of a key loses it, `readers recover` keeps the vault usable, but what was encrypted to the lost key is unreadable until each person publishes again, and readers' own reports, facts and trends under that key are gone. [The admin guide](admin.md#recover-a-scope-whose-key-is-lost) has the steps. Keep two readers of `all`.
 - A removed reader who kept a copy of the vault and their key can still read what was published before their removal. [The admin guide](admin.md#remove-a-reader) explains why.
 - Under the default policy, whoever can push to the vault's `keys/` folder decides who can read future data. [Privacy](privacy.md#who-can-become-a-reader) and the admin guide say what to do about it.
 - Under automatic sharing, nobody reads a summary before it is published. The privacy gate catches patterns, not meaning.

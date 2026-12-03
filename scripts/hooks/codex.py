@@ -25,8 +25,8 @@ _HOOKS_HEADER = re.compile(r"^\s*\[\s*hooks(\.[^\]]*)?\s*\]\s*(#.*)?$")
 _HOOKS_KEY = re.compile(r"^\s*hooks(\.[A-Za-z_]+)*\s*=")
 _SECTION = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
 _OFF = re.compile(r"^\s*(hooks|codex_hooks)\s*=\s*false\b")
-TRUST_NOTE = ("Codex skips a new hook until you have reviewed and trusted it: open Codex and run /hooks once. "
-              "Until then the hourly schedule still covers Codex sessions.")
+TRUST_FIRST = "Codex skips a new hook until you have reviewed and trusted it: open Codex and run /hooks once."
+TRUST_NOTE = TRUST_FIRST + " Until then the hourly schedule still covers Codex sessions."
 
 
 class TomlConflict(ValueError):
@@ -112,7 +112,11 @@ class Codex(base.MatcherGroups):
     timeout = 10                                   # seconds; Codex caps SessionEnd at 3
     doc_url = "https://developers.openai.com/codex/hooks"
     verified = "vendor docs"
-    note = TRUST_NOTE
+
+    @property
+    def note(self):
+        # With only the session-start entry installed there is no hourly schedule to fall back on.
+        return TRUST_NOTE if base.VERBS is None else TRUST_FIRST
 
     def handler(self, event, command):
         doc = base.MatcherGroups.handler(self, event, command)
@@ -189,7 +193,7 @@ class Codex(base.MatcherGroups):
         if text is not None and BEGIN in text and END in text:
             wanted = toml_block(self.entries(), self.matchers)
             found.update(state=base.HOOKED, path=self.toml_path(),
-                         events=sorted(event for event, _verb in self.events), note=self.note)
+                         events=sorted(event for event, _verb in self.active_events()), note=self.note)
             if wanted not in text:
                 found["note"] = ("the entries point at another checkout, interpreter or data root; "
                                  "run: agentscan.py auto enable")

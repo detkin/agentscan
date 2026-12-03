@@ -48,7 +48,7 @@ Rules for this step:
 - When the user has published before and only wants to see what is new, `share show --since-last-publish` lists the episodes that are new, changed or withdrawn since then, with the same audience and privacy lines. Offer the full screen as well; a yes covers what they were shown.
 - Then say, in plain words:
   - **Who can read it.** The readers listed at the top of the output, by name, email and what they read. Those people can decrypt the episodes, summaries, scan windows and inventory shown above. Nobody else can today, including other teammates with access to the vault.
-  - **Readers can be added later without asking.** The vault's owners can add a reader, and a new reader can open everything already published. The user is told at their next session and here.
+  - **Readers can be added later without asking.** The vault's owners can add a reader, and a new reader can open everything already published. The user is told here, and the output says where else for this machine: at the start of their next coding-agent session when a session-start hook is installed, otherwise at their next publish or run of an agentscan mode.
   - **Anything under "Since you last looked".** Read every line of it to the user: a reader added or removed, a key rotated and by whom. `share show` prints these once.
   - **What everyone with vault access can still see.** That the user published, when, which months, and roughly how much (file names and sizes). Not the content.
   - **What never leaves the machine.** Sessions, prompt text, file paths, and the sensitive episodes, which appear only as a count. A session that was sensitive throughout is also left out of the per-tool scan windows, so a reader cannot tell which tool it was in.
@@ -67,10 +67,11 @@ Rules for this step:
 
 ## When a key change needs the user
 
-Adding a reader never stops a publish. `share publish` stops with exit 2 only when the keys the files would be encrypted to changed and either the vault's policy is `confirm`, or a key changed without a new generation, or the user has never confirmed this vault. The message lists each change and who holds the current keys. Nothing has been written.
+Adding a reader never stops a publish. `share publish` stops with exit 2 only when the keys the files would be encrypted to changed and either the vault's policy is `confirm`, or a key changed without a new generation, or a lost key was replaced with `readers recover`, or the user has never confirmed this vault. The message lists each change and who holds the current keys. Nothing has been written.
 
 - Run `readers list --json` and read `pin_changes` to the user in full: which scope, from which generation to which, who made the change and when, and who holds the new key.
 - Explain what it means: after confirming, every file the user has published, including earlier months, is encrypted again to the new keys at the next publish. A removed reader keeps whatever they could already open.
+- A change that says a key "WAS REPLACED WITHOUT THE OLD KEY" comes from `readers recover`. Anyone with push access can run that, so the user should hear from the vault's owner, outside the tool, that the key was lost and who recovered it, before confirming. Until they publish again, readers cannot open what they published before.
 - The user decides. Run `readers confirm --json` only on their clear say-so, then run `share show` again and ask for the publish yes again, because the audience changed.
 - If the user does not recognize the change, do not confirm and do not publish. Suggest they ask the vault owner; the vault's audit log and git history name who made it.
 

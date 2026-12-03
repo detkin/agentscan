@@ -16,6 +16,7 @@ import jsonio
 import paths
 import readers
 import schema
+import teams as team_names
 import scopekeys
 from errors import UserError
 from vault import layout, open_vault
@@ -106,7 +107,7 @@ def by_state(people):
 
 def _sync_person(vault, person, entry, key, root, reader_slugs=()):
     record = {"person": person, "name": entry.get("name") or "", "email": entry.get("email") or "",
-              "role": entry.get("role") or "", "teams": sorted(entry.get("teams") or []),
+              "role": entry.get("role") or "", "teams": team_names.stored_list(entry.get("teams")),
               "state": MISSING, "periods": [], "last_published": None, "files": 0}
     status_raw = None
     try:

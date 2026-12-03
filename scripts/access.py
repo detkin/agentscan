@@ -10,10 +10,17 @@ the vault's `policy.readers_changes`:
 - `confirm`: writes that encrypt stop until the person runs `readers confirm`.
 
 Under both, a key that changed without a new generation is refused: agentscan never does that.
+So is a generation started with `readers recover`: that command needs no key, only push access,
+so the person has to look at who ran it before anything is encrypted to the result.
+
+Whether or not automatic mode is on, `watch()` looks at the vault at most once an hour from the
+session-start hook and the router's Session start step (`auto notice`), so a change reaches a
+person at their next session and not at their next publish.
 A tool that has seen `confirm` keeps asking until its owner confirms, even when the manifest later
 says `notify`, because anyone who can push can edit the manifest.
 """
 
+import datetime
 import json
 
 import config as config_mod
@@ -22,14 +29,19 @@ import notices
 import paths
 import readers
 import scopekeys
-from errors import Blocked
-from vault import layout
+import teams as team_names
+from errors import Blocked, UserError
+from vault import layout, open_vault
 
 ALL = readers.ALL
 NOTIFY, CONFIRM = "notify", "confirm"
 POLICIES = (NOTIFY, CONFIRM)
 MATCH, ACCEPTED, BLOCKED, UNCONFIRMED = "match", "accepted", "blocked", "unconfirmed"
 ADDED, REMOVED, ROTATED, CREATED, RETIRED, REPLACED = "added", "removed", "rotated", "created", "retired", "replaced"
+RECOVERED = "recovered"
+STOPS_ALWAYS = (REPLACED, RECOVERED)     # blocked under both policies
+WATCH_EVERY_MINUTES = 60
+WATCH_TIMEOUT_SECONDS = 5
 
 
 # ---------------------------------------------------------------- the vault's policy
@@ -121,6 +133,32 @@ def diff(pinned, enc):
     return changes
 
 
+def classify(changes, scopes_doc):
+    """Refine `diff()` with what keys/scopes.json says about the generations in between.
+
+    A change that passes a generation started with `readers recover` is `recovered`, whatever came
+    after it. A scope that got a key again after an earlier generation was retired (a generation
+    marked `follows_retired`) is a rotation with `after_retired`: what was published before is
+    encrypted to the retired key, which the new holders were never handed."""
+    for change in changes:
+        if change["kind"] not in (ROTATED, CREATED):
+            continue
+        past = scopekeys.generations(scopes_doc, change["scope"])
+        since = change["from_generation"] if change["from_generation"] is not None else change["generation"] - 1
+        passed = [e for e in past if since < e["generation"] <= change["generation"]]
+        if any(e.get("recovered") for e in passed):
+            change["kind"] = RECOVERED
+            if change["from_generation"] is None:
+                change["from_generation"] = change["generation"] - 1
+        else:
+            gaps = [e["generation"] - 1 for e in passed if e.get("follows_retired")]
+            if gaps:
+                change.update(kind=ROTATED, after_retired=True, retired_generation=gaps[-1])
+                if change["from_generation"] is None:
+                    change["from_generation"] = change["retired_generation"]
+    return changes
+
+
 def event_text(event):
     """One event in plain words."""
     kind = event["kind"]
@@ -132,8 +170,21 @@ def event_text(event):
                 "the vault" % (who, ", ".join(event.get("scopes") or [])))
     if kind == REMOVED:
         return "%s is no longer a reader of your files" % who
+    if kind == ROTATED and event.get("after_retired"):
+        return ("scope `%s` has a key again (generation %s, added by %s) after generation %s was retired; the "
+                "new key is held by %s. What you published before is not readable with the new key until your "
+                "next publish, which re-encrypts your files to it"
+                % (event["scope"], event.get("generation"), origin,
+                   event.get("retired_generation") or event.get("from_generation"), held))
     if kind == ROTATED:
         return ("the key of scope `%s` was rotated from generation %s to %s by %s; the new key is held by %s"
+                % (event["scope"], event.get("from_generation"), event.get("generation"), origin, held))
+    if kind == RECOVERED:
+        return ("THE KEY OF SCOPE `%s` WAS REPLACED WITHOUT THE OLD KEY: generation %s was declared lost and "
+                "generation %s was started with `readers recover` by %s; the new key is held by %s. Anyone who "
+                "can push to the vault can do this, so check with the vault's owner that it was meant before "
+                "you confirm. Readers cannot open what you published before until your next publish "
+                "re-encrypts it to the new key"
                 % (event["scope"], event.get("from_generation"), event.get("generation"), origin, held))
     if kind == CREATED:
         return ("your files are now also encrypted to scope `%s` (generation %s, key added by %s), held by %s"
@@ -169,7 +220,8 @@ def _reader_events(vault, cfg, views):
     if not isinstance(seen, dict) or dict((k, seen.get(k)) for k in key) != key:
         _write_seen(vault, cfg, views)
         return []
-    old = dict((r.get("email"), r) for r in seen.get("readers") or [] if isinstance(r, dict))
+    old = dict((r.get("email"), dict(r, scopes=team_names.stored_list(r.get("scopes"))))
+               for r in seen.get("readers") or [] if isinstance(r, dict))
     new = dict((r["email"], r) for r in views)
     events = []
     for email in sorted(new):
@@ -225,15 +277,15 @@ def review(vault, cfg, record=False):
     enc = aud["encrypt_set"]
     effective, theirs, downgraded = policy(vault, cfg)
     pinned = cfg.get("pinned_scopes")
-    changes = diff(pinned, enc)
+    changes = classify(diff(pinned, enc), sdoc)
     for change in changes:
-        if change["kind"] in (ROTATED, CREATED):
+        if change["kind"] in (ROTATED, CREATED, RECOVERED):
             change.update(key_origin(vault, sdoc, rdoc, change["scope"], change["generation"], change["public_key"]))
     if pinned is None:
         state = UNCONFIRMED if enc else MATCH
     elif not changes:
         state = MATCH
-    elif effective == CONFIRM or any(change["kind"] == REPLACED for change in changes):
+    elif effective == CONFIRM or any(change["kind"] in STOPS_ALWAYS for change in changes):
         state = BLOCKED
     else:
         state = ACCEPTED
@@ -330,6 +382,7 @@ def overview(vault, readers_doc=None, scopes_doc=None):
             commit = vault.introduced(layout.SCOPES, entry["public_key"]) or {}
             history.append({"scope": scope, "generation": entry["generation"], "created": entry["created"],
                             "created_by": entry["created_by"], "retired": entry.get("retired") or "",
+                            "lost": bool(entry.get("lost")), "recovered": bool(entry.get("recovered")),
                             "committed_by": "%s <%s>" % (commit["name"], commit["email"]) if commit else "",
                             "committed_at": commit.get("date") or "",
                             "holders": scopekeys.holder_slugs(vault, scope, entry["generation"])})
@@ -341,14 +394,24 @@ def overview(vault, readers_doc=None, scopes_doc=None):
                        "created": entry["created"], "created_by": entry["created_by"],
                        "holders": [listed[s]["email"] for s in slugs if s in listed],
                        "unlisted_holders": [s for s in slugs if s not in listed],
-                       "held_through_all": scopekeys.wrapped_to_all(vault, scope, entry["generation"])})
+                       "held_through_all": scopekeys.wrapped_to_all(vault, scope, entry["generation"]),
+                       "recovered": bool(entry.get("recovered"))})
+        # One holder and no `all` key above: one lost key file locks the scope for good.
+        scopes[-1]["single_holder"] = len(slugs) == 1 and not scopes[-1]["held_through_all"]
         without += [{"email": r["email"], "scope": scope} for s, r in sorted(listed.items())
                     if scope in r["scopes"] and s not in slugs]
     for reader in rdoc["readers"]:
         without += [{"email": reader["email"], "scope": scope} for scope in reader["scopes"]
                     if scopekeys.current(sdoc, scope) is None]
     return {"scopes": scopes, "history": history,
+            "single_holder": [row["scope"] for row in scopes if row["single_holder"]],
             "listed_without_key": sorted(without, key=lambda w: (w["email"], w["scope"]))}
+
+
+def single_holder_text(row):
+    who = (row["holders"] + row["unlisted_holders"] + ["?"])[0]
+    return ("scope `%s` has exactly one holder (%s): add a second reader so a lost key does not lock the vault "
+            "(agentscan.py readers add --scope %s)" % (row["scope"], who, row["scope"]))
 
 
 def overview_lines(view):
@@ -364,12 +427,150 @@ def overview_lines(view):
         lines.append("  (none)")
     lines += ["  %s is listed for `%s` and holds no key for it: they cannot read through it"
               % (row["email"], row["scope"]) for row in view["listed_without_key"]]
+    lines += ["  Warning: " + single_holder_text(row) for row in view["scopes"] if row.get("single_holder")]
     rotations = [row for row in view["history"] if row["generation"] > 1 or row["retired"]]
     if rotations:
         lines.append("Key history:")
         for row in view["history"]:
-            lines.append("  %s generation %d: created %s by %s%s%s" % (
+            lines.append("  %s generation %d: created %s by %s%s%s%s%s" % (
                 row["scope"], row["generation"], row["created"], row["created_by"],
                 " (commit by %s)" % row["committed_by"] if row["committed_by"] else "",
-                ", retired %s" % row["retired"] if row["retired"] else ""))
+                " WITH `readers recover`, without the key before it" if row.get("recovered") else "",
+                ", retired %s" % row["retired"] if row["retired"] else "",
+                " (declared lost)" if row.get("lost") else ""))
     return lines
+
+
+# ---------------------------------------------------------------- team names against scope names
+
+def team_notes(vault, teams, scopes_doc=None):
+    """What a person should know about their teams and the vault's team keys: a team of theirs with
+    no key while other teams have one (they are then readable only through `all`), and a team name
+    one or two characters away from a scope's name (a likely misspelling)."""
+    sdoc = scopes_doc if scopes_doc is not None else scopekeys.load(vault)
+    keyed = [name for name in scopekeys.names(sdoc) if name != ALL and scopekeys.current(sdoc, name)]
+    notes = []
+    for team in team_names.stored_list(teams):
+        if team in keyed or team == ALL:
+            continue
+        near = [name for name in keyed if 0 < team_names.distance(team, name) <= 2]
+        if near:
+            notes.append("your team `%s` has no key, and the vault has a key for `%s`: if that is your team, "
+                         "it is spelled differently (agentscan.py config set --team ...)" % (team, "`, `".join(near)))
+        elif keyed:
+            notes.append("your team `%s` has no key of its own while other teams do (%s): a reader of that team "
+                         "would not see you, and you are readable only through `all`. A reader of `all` can give "
+                         "it one: agentscan.py readers add-scope --scope %s"
+                         % (team, ", ".join("`%s`" % name for name in keyed), team))
+    return notes
+
+
+def roster_team_notes(vault, scopes_doc=None):
+    """Roster team names that are one or two characters away from a scope's name and are not a scope
+    themselves: [{team, scope, people}]."""
+    sdoc = scopes_doc if scopes_doc is not None else scopekeys.load(vault)
+    keyed = [name for name in scopekeys.names(sdoc) if name != ALL and scopekeys.current(sdoc, name)]
+    try:
+        roster = json.loads(vault.read(layout.MANIFEST).decode("utf-8")).get("roster") or []
+    except (FileNotFoundError, ValueError, AttributeError):
+        roster = []
+    on = {}
+    for entry in roster:
+        for team in team_names.stored_list((entry or {}).get("teams")):
+            on.setdefault(team, []).append(str((entry or {}).get("email") or ""))
+    found = []
+    for team in sorted(on):
+        if team in keyed:
+            continue
+        for name in keyed:
+            if 0 < team_names.distance(team, name) <= 2:
+                found.append({"team": team, "scope": name, "people": sorted(on[team])})
+    return found
+
+
+# ---------------------------------------------------------------- who a change stops
+
+def affected_people(vault, scopes, actor=""):
+    """Emails of the roster members whose encryption keys change when these scopes get a new key:
+    everyone for `all`, the people on the team for a team scope. The person making the change is
+    left out: their own change does not come back to them."""
+    try:
+        roster = json.loads(vault.read(layout.MANIFEST).decode("utf-8")).get("roster") or []
+    except (FileNotFoundError, ValueError, AttributeError):
+        return []
+    wanted, found = set(scopes), []
+    for entry in roster:
+        email = str((entry or {}).get("email") or "").strip().lower()
+        if not email or email == (actor or "").strip().lower():
+            continue
+        if ALL in wanted or wanted & set(team_names.stored_list((entry or {}).get("teams"))):
+            found.append(email)
+    return sorted(set(found))
+
+
+# ---------------------------------------------------------------- the session-start look at the vault
+
+def _watch_key(cfg):
+    return {"vault": (cfg.get("vault") or {}).get("url") or "",
+            "person": paths.person_slug((cfg.get("identity") or {}).get("email"))}
+
+
+def watch_due(cfg, now=None):
+    """True when a vault and an identity are configured and the last look was an hour or more ago."""
+    key = _watch_key(cfg)
+    if not key["vault"] or not key["person"] or not (cfg.get("vault") or {}).get("type"):
+        return False
+    try:
+        seen = jsonio.read_json(paths.readers_watch_file())
+    except (FileNotFoundError, ValueError):
+        return True
+    if not isinstance(seen, dict) or dict((k, seen.get(k)) for k in key) != key:
+        return True
+    try:
+        last = datetime.datetime.strptime(seen.get("checked_at") or "", "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return True
+    now = now or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    age = (now - last).total_seconds() / 60.0
+    return age < 0 or age >= WATCH_EVERY_MINUTES
+
+
+def watch(force=False):
+    """Look at the vault for changes to who can read this person's files, at most once an hour.
+
+    What it finds goes where every other check puts it: reader additions, removals and accepted key
+    changes into the one-time `readers-changed` notice, and a change that needs the person's
+    confirmation into the `readers` notice, which stays until `readers confirm`. Works whether or
+    not automatic mode is on. A vault that cannot be reached within a few seconds is skipped
+    silently and tried again an hour later. Returns {"checked", "ok", "state"}."""
+    cfg = config_mod.load()
+    if not force and not watch_due(cfg):
+        return {"checked": False, "ok": True, "state": ""}
+    key = _watch_key(cfg)
+    if not key["vault"] or not key["person"]:
+        return {"checked": False, "ok": True, "state": ""}
+    stamp = dict(key, checked_at=jsonio.now_iso(), ok=False)
+    jsonio.write_json(paths.readers_watch_file(), stamp)      # first: a look that hangs is not repeated
+    try:
+        vault = open_vault(cfg)
+        vault.timeout = WATCH_TIMEOUT_SECONDS
+        vault.sync()
+        if not vault.exists(layout.MANIFEST):
+            return {"checked": True, "ok": False, "state": ""}
+        found = review(vault, cfg, record=True)
+    except (UserError, OSError, NotImplementedError, ValueError):
+        return {"checked": True, "ok": False, "state": ""}
+    waiting = notices.get(notices.READERS_BLOCKED)
+    ours = bool(waiting) and (waiting.get("detail") or {}).get("source") == "watch"
+    if found["state"] == BLOCKED:
+        if not waiting or ours:
+            notices.put(notices.READERS_BLOCKED,
+                        "the keys your files are encrypted to changed and need your confirmation: %s. Review "
+                        "(agentscan.py readers list), then confirm (agentscan.py readers confirm); nothing of "
+                        "yours is published until you do."
+                        % "; ".join(event_text(change) for change in found["changes"]),
+                        {"source": "watch", "kinds": sorted(set(c["kind"] for c in found["changes"]))})
+    elif ours and found["state"] in (MATCH, ACCEPTED):
+        notices.clear(notices.READERS_BLOCKED)
+    jsonio.write_json(paths.readers_watch_file(), dict(stamp, ok=True, state=found["state"]))
+    return {"checked": True, "ok": True, "state": found["state"]}

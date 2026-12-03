@@ -20,8 +20,8 @@ Ticks are at least 60 minutes apart, and only one runs at a time.
 Say these to the user before turning sharing on, in these terms. They are never skipped, and no flag turns them off:
 
 - **The privacy gate runs before every publish.** Any finding stops the publish.
-- **A new reader does not stop anything, and is never silent.** The vault's owners can add a reader without asking; that reader can open what is already published. The user is told at their next session.
-- **A replaced key follows the vault's policy.** With `readers_changes` `notify` the tool accepts a rotation and tells the user who rotated; with `confirm` the publish stops until they confirm. A key that changed without a new generation always stops it.
+- **A new reader does not stop anything, and is never silent.** The vault's owners can add a reader without asking; that reader can open what is already published. The user is told at their next session start: the session-start hook looks at the vault itself, at most once an hour.
+- **A replaced key follows the vault's policy.** With `readers_changes` `notify` the tool accepts a rotation and tells the user who rotated; with `confirm` the publish stops until they confirm. A key that changed without a new generation always stops it, and so does a key that was replaced with `readers recover` (a lost key, replaced without the old one): the user confirms that one under both policies.
 - **Sensitive episodes never leave the machine.** Only their count does.
 - **A stop is never silent.** It is recorded and shown as one line at the start of their next coding-agent session, and by `auto status`.
 
@@ -30,17 +30,25 @@ What changes with automatic sharing is who decides, not what is checked: nobody 
 ## Turn it on
 
 1. Preconditions: `config show --json` has an identity. For sharing, `vault status --json` succeeds and `pin` is `match` (otherwise the `readers` mode first).
-2. Explain, in plain words, everything in "What to tell the user" below. Then ask which of the three they want:
+2. Explain, in plain words, everything in "What to tell the user" below. Then ask which of the four they want:
 
    | Choice | Command |
    | --- | --- |
    | Full automatic: collect, analyze, share | `auto enable --share on --analyze on --json` |
    | Collect and analyze only; they still approve each publish in the `share` mode | `auto enable --share off --analyze on --json` |
-   | Off | `auto disable --json` (or nothing, if it was never on) |
+   | Off, but tell me at session start when who can read my data changes | `auto enable --notices-only --json` |
+   | Off, with no hooks at all | `auto disable --json` (or nothing, if nothing was ever installed) |
 
-3. Show a dry run first: the same command with `--dry-run`. Present `changes` (each file that would change, with the exact entries) and `schedule.entry`. Nothing is written.
+3. Show a dry run first: the same command with `--dry-run`. Present `changes` (each file that would change, with the exact entries) and, for the first two choices, `schedule.entry`. Nothing is written.
 4. On a clear yes, run the command without `--dry-run`. `--share on` is the user's standing consent; never pass it on a vague answer, and never to "see what happens".
 5. Confirm with `auto status --json`.
+6. Read `fallback` in the result of the first two choices. `installed` is the normal case. `unavailable` means the hourly entry could not be installed; `fallback_reason` says why (no `crontab` command, or a platform without launchd or cron). The hooks were still installed, so automatic mode is on, but say each line of `warnings` to the user: sessions in tools without a hook are not collected until they run `auto run` or the `collect` mode, and nothing makes up for a hook that does not fire. Only when no hook could be installed either does the command exit 1 and turn nothing on.
+
+### Notices only
+
+`auto enable --notices-only` is not automatic mode. It installs one session-start entry per coding agent that can show a hook's line, and nothing else: no session-end entry, no hourly job. The entry runs `auto notice`, which looks at the vault at most once an hour (a few seconds at most, silent when offline) and prints one line when a reader was added or removed, a key was rotated, or a key needs the user's confirmation. Nothing is collected, analyzed or published. `auto status --json` shows `enabled` false and `notices_only` true. Run after automatic mode was on, it turns automatic mode off and keeps the session-start entry. It exits 1 when no entry could be installed; then say what the next paragraph says.
+
+A user with no hooks at all hears about a change of readers at their next `share show`, their next publish, or the next time they run any agentscan mode (the router's Session start step runs `auto notice`). Say that, and do not promise "at your next session".
 
 `--harness NAME` picks which coding agent does the background analysis (`claude`, `codex`, `gemini`, `copilot`, `qwen`, `opencode`). Without it the first one found on PATH is used. If `harness_used` is null, say that analysis will be skipped until one is installed; collecting still works.
 
@@ -49,7 +57,7 @@ What changes with automatic sharing is who decides, not what is checked: nobody 
 - It collects after a session ends and once an hour. Raw sessions and prompt text stay on this machine.
 - It analyzes new sessions by running their coding agent in the background. That uses their model quota or tokens without them watching. Name the agent (`harness_used`).
 - With sharing on, it publishes on its own to the readers of the vault, after the same privacy gate. Name every reader in `readers`, by name and email.
-- A reader added later can open what they already published; they are told at their next session.
+- A reader added later can open what they already published; they are told at their next session start.
 - Anything the gate stops will wait, and is shown to them at their next session. So will a replaced key when the vault asks for a confirmation.
 - Sensitive sessions are held back by the agent's judgment, with "when unsure, sensitive". Nobody reviews each publish, so they are trusting that judgment.
 - Teammates with access to the vault can see that they publish, and when.
@@ -66,6 +74,8 @@ python3 scripts/agentscan.py auto status --json
 | Key | Means |
 | --- | --- |
 | `enabled`, `analyze`, `share`, `consented_at` | What the user turned on, and when |
+| `notices_only` | Automatic mode is off and the session-start notice is installed |
+| `fallback`, `fallback_reason`, `warnings` | `installed`, `unavailable` (with the reason) or `not-installed` (automatic mode is off). Read every line of `warnings` to the user |
 | `harnesses` | One row per tool: `hooked`, `present` (a hook is possible and not installed), `present, no hook mechanism` (covered by the hourly entry only) or `absent` |
 | `schedule` | Whether the hourly entry is installed, and how (`launchd` or `cron`) |
 | `last_tick`, `last_collect`, `last_analysis`, `last_publish` | The last run of each step: `status` (`ok`, `skipped`, `failed`, `blocked`) and `reason` |
@@ -77,12 +87,12 @@ python3 scripts/agentscan.py auto status --json
 
 ## Explain a notice
 
-`auto notice` prints at most one line. The hooks print it at session start; the router does too. Each kind:
+`auto notice` prints at most one line. The hooks print it at session start; the router does too. Before it prints, and whether automatic mode is on or off, it looks at the vault for a change of who can read the user's files, at most once an hour. Each kind:
 
 | `kind` | Means | What to do |
 | --- | --- | --- |
 | `enabled` | Shown once after turning it on | Nothing |
-| `readers` | The keys the user's files are encrypted to changed and the user has to confirm (the vault's policy is `confirm`, or a key changed without a new generation). Publishing is stopped | The `readers` mode, "Review a change that needs a confirmation". After `readers confirm` the next tick publishes, re-encrypting everything to the new keys |
+| `readers` | The keys the user's files are encrypted to changed and the user has to confirm (the vault's policy is `confirm`, a key changed without a new generation, or a lost key was replaced with `readers recover`). Publishing is stopped. The line is repeated at every session start until they confirm | The `readers` mode, "Review a change that needs a confirmation". After `readers confirm` the next tick publishes, re-encrypting everything to the new keys |
 | `readers-changed` | News, shown once: a reader was added or removed, or a key was rotated, with who did it and who holds the new key. Publishing carried on | Read the whole line to the user. If they do not recognize a reader or a rotation, they should raise it with the vault's owner and can stop sharing with `auto disable` meanwhile. `readers list` has the detail |
 | `gate` | The privacy gate found something. Publishing is stopped. `detail.rules` has rule names and counts | The `share` mode, step 3: run `validate --json`, fix the analysis text, rebuild. The next tick publishes |
 | `analysis` | The background analysis failed three times in a row | Show `last_analysis.reason`. Offer the `analyze` mode, which does the same work with the user present |
@@ -94,7 +104,7 @@ A notice goes away when its cause does. Never clear one by turning the safeguard
 
 ## Turn it off
 
-`auto disable --json` removes every hook it installed and the hourly entry, and withdraws the consent. Say what `note` says: nothing more is collected, analyzed or published automatically, and what was already published stays in the vault. If the user wants the weekly collect back, that is the `schedule` mode.
+`auto disable --json` removes every hook it installed, the session-start one included, and the hourly entry, and withdraws the consent. Say what `note` says: nothing more is collected, analyzed or published automatically, and what was already published stays in the vault. Then say what `notices_note` says: without the session-start hook, a change of readers is seen at the next `share show`, publish or run of an agentscan mode. Offer `auto enable --notices-only --json` to keep the session-start notice with nothing else. If the user wants the weekly collect back, that is the `schedule` mode.
 
 ## Do not
 

@@ -10,6 +10,7 @@ import statistics
 import jsonio
 import paths
 import reader
+import teams as team_names
 from errors import UserError
 from vault import layout
 
@@ -35,7 +36,7 @@ class Filters(object):
             raise UserError("--period must be YYYY-MM, got: %s" % period)
         self.period = period or None
         self.persons = sorted(set(paths.person_slug(p) for p in persons or [] if paths.person_slug(p)))
-        self.team = team or None
+        self.team = team_names.stored(team) or None
         self.source = source or None
         self.work_type = work_type or None
         self.activity = activity or None
@@ -102,7 +103,7 @@ def scope(index, flt):
         entry = known[person]
         if flt.persons and person not in flt.persons:
             continue
-        if flt.team and flt.team not in (entry.get("teams") or []):
+        if flt.team and flt.team not in team_names.stored_list(entry.get("teams")):
             continue
         chosen.append(entry)
     return reader.by_state(chosen)

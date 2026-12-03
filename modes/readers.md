@@ -16,6 +16,7 @@ Work out which of the sections below the user wants. If unclear, start with "Sho
 - Run `readers list --json`.
 - Show each reader: name, email, scopes (`all`, or teams). Show `scopes`: each scope's current generation and `holders`. `held_through_all` means every reader of `all` holds that team key too.
 - Show `readers_who_can_read_you` as "these people can open what you publish".
+- If `single_holder` is not empty, say so plainly: each scope named there depends on one key file, and if that file is lost nothing published to the scope can be opened. Tell a reader of that scope to add a second reader (`readers add`) and to back up `keys/reader.key`.
 - If `listed_without_key` is not empty, say so plainly: that person is named in `readers.json` and holds no key, so they cannot read. If a scope has `unlisted_holders`, say that a key file exists for someone who is not in the list and that the vault owner should look at it.
 - If `pending_changes` is not empty, read each change to the user. That is news, not a request.
 - If `pin` is `blocked` or `unconfirmed`, go to "Review a change that needs a confirmation" before anything else.
@@ -35,15 +36,24 @@ Work out which of the sections below the user wants. If unclear, start with "Sho
 
 The person running this must already read the scope they are giving: `all` to give `all` or any team, or that team. Giving a team its first key needs `all`. Ask for the new reader's name, email, age public key and scope.
 
-- Scope is `all` (every person, and reports, facts and trends) or a comma-separated list of teams (only people on one of those teams).
-- Before running anything, show the user exactly what will change: who is added, with which scope, and that this person will be able to decrypt those people's episodes, summaries, coverage and inventory **immediately, including everything already published**. Nobody in the vault is asked; each person is told at their next session. Wait for a yes.
+- Scope is `all` (every person, and reports, facts and trends) or a comma-separated list of teams (only people on one of those teams). Team names are stored lowercase with a hyphen for spaces, so `Platform` is the scope `platform`; when the output says a name was stored differently from how it was typed, tell the user.
+- Before running anything, show the user exactly what will change: who is added, with which scope, and that this person will be able to decrypt those people's episodes, summaries, coverage and inventory **immediately, including everything already published**. Nobody in the vault is asked. Each person is told: at their next session start when they have a session-start hook (the hook looks at the vault at most once an hour), otherwise at their next `share show`, publish or run of an agentscan mode. Wait for a yes.
 - Run `readers add --name N --email E --key age1... --scope all|team1,team2 --json`. The command wraps the key, writes the audit line, commits and pushes.
-- Read `created` and `notes` to the user. A scope in `created` had no key before: the people it covers start encrypting to it at their next publish, and are told (or, under the `confirm` policy, asked).
-- If it stops with "only a current reader of ... can grant it" or "... can create one", that is the design, not a fault. Tell the user who holds the scope (`readers list`) and that one of them has to run the command.
+- Read `created` and `notes` to the user. `notes` says who holds a new key: the user themselves when they added their own key, or only the reader they named. A scope in `created` had no key before: the people it covers start encrypting to it at their next publish, and are told (or, under the `confirm` policy, asked). "Immediately, including everything already published" does not hold for a scope in `created`:
+  - a team's first key: that reader sees each person from the person's next publish;
+  - an entry with `previous_generation`: the scope's earlier key was retired, and nothing published before opens with the new one until each person publishes again. Say this before anyone expects to read history.
+- If it stops with "only a current reader of ... can grant it" or "... can create one", that is the design, not a fault. The message names who to ask (someone who reads that scope, or for a team also a reader of `all`). `readers list` shows who they are.
 - If it stops with "already a reader with a different key", the reader made a new key. Remove them first (that rotates), then add them again.
 - If the push is refused because the path is protected, report git's message as is. Do not try another route.
 
 To give teams a key before they have a reader of their own, so a team lead added later can read back to that day: `readers add-scope --scope team1,team2 --json`. Offer this when setting up a vault for a company with teams.
+
+### When a change blocks people (`--yes`)
+
+`readers add-scope`, `readers rotate` and `readers remove` change keys people encrypt to. The result carries `impact`: `policy`, `people` (the roster members who encrypt to those keys, the user left out) and `blocked`. Under `notify` nobody is blocked and the command runs. Under `confirm` every one of those people is stopped at their next publish until they run `readers confirm`, so the command exits 1 without changing anything, with the count and the list, unless `--yes` is given.
+
+- Read the count and the names to the user. Ask whether those people know.
+- Run the command again with `--yes` only on a clear yes to blocking them. Never add `--yes` on the first attempt.
 
 ## Remove a reader
 
@@ -53,12 +63,37 @@ To give teams a key before they have a reader of their own, so a team lead added
   - What was published before the rotation stays readable to the removed reader if they kept a copy of the vault and their key. Removal cannot take that back.
   - Each person is told who rotated. Under the `confirm` policy their next publish waits until they confirm.
 - Show who will be removed and wait for a yes.
-- Run `readers remove --email E --json`. Show `rotated`.
+- Run `readers remove --email E --json`. Show `rotated`. Under `confirm` see "When a change blocks people".
+- If it stops with "is the last reader of", do not reach for `--retire-scope`. Removing the last holder retires the key: nobody could open what is published to it, and a reader added later could not either, until each person publishes again. Tell the user to add the successor first (`readers add`) and remove this reader afterwards. Use `--retire-scope` only when the user has heard that and still wants the scope retired.
 - `--no-rotate` only when the user says the reader is leaving on good terms and they accept that this reader could go on reading new data for as long as they can fetch the vault. Say that sentence to them before using it.
 
 ## Rotate a key
 
 `readers rotate --scope S --json` replaces one scope's key without removing anyone. Use it when a reader's machine or key may have been exposed. Rotating `all` also rotates the team keys. The same explanation as for a removal applies.
+
+## Recover a scope whose key is lost
+
+Only for this case: nobody can open the scope's current key any more, typically because the only reader of `all` lost their key file. If any holder still has their key, they add a reader or rotate instead.
+
+- Say all of this first, and wait for a clear yes:
+  - `readers recover` starts a new key without the old one. It needs no key, only push access, so anyone on the team could run it.
+  - Everything encrypted to the lost key stays unreadable to every reader, the new one included. A person's files become readable again after that person publishes again from their own machine. Reports, facts and trends encrypted to the lost key do not come back.
+  - Every person is stopped until they run `readers confirm`, under both policies, and is shown who ran the recovery and when. The user should tell the team it was them.
+  - Readers listed for the scope lose that listing and have to be added again.
+- The new holder is the user (they need `readers keygen` first) or someone they name with `--name`, `--email` and `--key`.
+- Run `readers recover --scope S --accept-lost-history --json`. Without `--accept-lost-history` it exits 1 and changes nothing; never add that flag before the user has agreed to the points above.
+- Read `recovered`, `dropped` and `notes` to the user (a note names each team scope that kept its key and the `readers rotate` a reader of that team has to run so readers of `all` hold it again), and `impact.people`: the people who now have to confirm.
+- Then have them add a second reader of the scope at once.
+
+If the command says the reader key on this machine opens the current key, or that a reader of `all` can still open it, nothing is lost: use "Add a reader" or "Rotate a key".
+
+## Remove a person from the roster
+
+`vault remove-person --email E --json` takes someone who left off the roster. `--delete-data` also removes their folder from the vault's tree.
+
+- A current reader is refused: run "Remove a reader" first.
+- Say before `--delete-data`: readers stop seeing the person after their next sync, and the repository's git history still holds the encrypted files. Wait for a yes.
+- It does not revoke access. The vault's owner removes the person's access to the repository.
 
 ## Set the vault's policy for key changes
 
@@ -78,6 +113,8 @@ When `pin` is `blocked` or `unconfirmed`, or a command stopped with exit code 2 
 - Run `readers list --json`. `pin_changes` lists what differs from what this user agreed to; `scopes` and `readers` are the vault now.
 - Read each change to the user in full: which scope, from which generation to which, who made it (`by`, and that `by_source` `git author` is what the commit says about itself), when, and who holds the new key.
 - A change of kind `replaced` means a public key changed without a new generation. The tool never does that. Say so, and say that someone edited the vault by hand.
+- A change of kind `recovered` means someone ran `readers recover`: the old key was declared lost and a new one started without it. It always needs a confirmation, under both policies, because anyone with push access can run it. Tell the user to check with the vault's owner, outside the tool, that the key was lost and who recovered it. After they confirm, their next publish re-encrypts everything, and only then can readers open their files again.
+- A `rotated` change with `after_retired` means the scope had no key for a while: what the user published before is not readable with the new key until their next publish.
 - Ask whether the change is expected. Only on a clear yes run `readers confirm --json`.
 - On a no, do not confirm and do not publish. Suggest the user ask the vault owner; the vault's `.agentscan/audit/` log and its git history name who made each change.
 

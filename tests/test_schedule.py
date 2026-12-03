@@ -20,8 +20,9 @@ OTHER_LINES = "# my own jobs\nMAILTO=me\n15 3 * * * /usr/local/bin/backup --all\
 class FakeOS(object):
     """Stands in for every function in schedule.py's OS layer."""
 
-    def __init__(self, case, platform="linux", crontab="", bootstrap_code=0):
+    def __init__(self, case, platform="linux", crontab="", bootstrap_code=0, have_crontab=True):
         self.platform = platform
+        self.have_crontab = have_crontab
         self.crontab = crontab
         self.crontab_writes = []
         self.launchctl_calls = []
@@ -30,12 +31,18 @@ class FakeOS(object):
         self.agents = os.path.join(case.tmp, "LaunchAgents")
         patches = {"platform_name": lambda: self.platform, "interpreter": lambda: PY, "cli_path": lambda: CLI,
                    "launch_agents_dir": lambda: self.agents, "user_id": lambda: 501,
-                   "launchctl": self._launchctl, "read_crontab": lambda: self.crontab,
+                   "launchctl": self._launchctl, "have_crontab": lambda: self.have_crontab,
+                   "read_crontab": self._read_crontab,
                    "write_crontab": self._write_crontab}
         for name, fn in patches.items():
             patcher = mock.patch.object(schedule, name, fn)
             patcher.start()
             case.addCleanup(patcher.stop)
+
+    def _read_crontab(self):
+        if not self.have_crontab:
+            raise schedule.UserError(schedule.NO_CRONTAB)
+        return self.crontab
 
     def _write_crontab(self, text):
         self.crontab_writes.append(text)
@@ -355,3 +362,24 @@ class RunTest(FixtureHomeCase):
             code, out, _err = self.cli("schedule", "run")
         self.assertEqual(code, 1)
         self.assertIn("failed", out)
+
+
+class NoCrontabTest(ScheduleCase):
+    """Linux without the `crontab` command: nothing can be scheduled, and the status says so."""
+
+    def test_status_does_not_claim_cron_without_the_crontab_command(self):
+        fake = FakeOS(self, platform="linux", have_crontab=False)
+        found = schedule.status()
+        self.assertEqual((found["supported"], found["mechanism"], found["installed"], found["target"]),
+                         (False, None, False, None))
+        self.assertIn("`crontab` command is not installed", found["unsupported_reason"])
+        code, out, _err = self.cli("schedule", "status")
+        self.assertEqual(code, 0)
+        self.assertIn("Scheduling is not available on this machine: the `crontab` command is not installed", out)
+        code, out, err = self.cli("schedule", "install")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("`crontab` command is not installed", err)
+        self.assertEqual(fake.crontab_writes, [])
+        fake.have_crontab = True
+        found = schedule.status()
+        self.assertEqual((found["supported"], found["mechanism"], found["unsupported_reason"]), (True, "cron", ""))

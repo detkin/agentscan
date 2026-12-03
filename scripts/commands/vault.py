@@ -1,4 +1,4 @@
-"""vault init | join | status | policy."""
+"""vault init | join | status | policy | work-types | remove-person."""
 
 import json
 import os
@@ -13,6 +13,7 @@ import paths
 import readers
 import schema
 import store
+import teams as team_names
 from errors import UserError
 from vault import TYPES, layout, open_vault
 from vault.base import Conflict
@@ -58,7 +59,7 @@ def _settings(args):
 def _roster_entry(cfg):
     ident = config.identity(cfg)
     return {"email": ident["email"], "name": ident.get("name") or "", "role": ident.get("role") or "",
-            "teams": sorted(ident.get("teams") or [])}
+            "teams": team_names.stored_list(ident.get("teams"))}
 
 
 def load_manifest(vault):
@@ -68,9 +69,13 @@ def load_manifest(vault):
     except FileNotFoundError:
         return None
     try:
-        return schema.check(json.loads(raw.decode("utf-8")), "manifest")
+        manifest = schema.check(json.loads(raw.decode("utf-8")), "manifest")
     except ValueError as exc:
         raise UserError("the vault's agentscan.json is not valid: %s" % exc)
+    for entry in manifest["roster"]:
+        # One spelling for team names (teams.py); an entry written as `Platform` is on `platform`.
+        entry["teams"] = team_names.stored_list(entry.get("teams"))
+    return manifest
 
 
 def _save_manifest(vault, manifest):
@@ -184,12 +189,39 @@ def init(args):
                   "on by someone who holds it."]
     if vault.kind == "git":
         lines += PROTECT_LINES
+        result["default_branch_problem"] = getattr(vault, "head_note", "") or ""
+        if result["default_branch_problem"]:
+            lines.append(result["default_branch_problem"])
+    lines += _session_lines()
     output.emit(args, result, lines)
     return 0
 
 
+def _session_lines():
+    """How this person hears about a change of readers, said truthfully for what is installed."""
+    import hooks  # noqa: PLC0415
+    hooked = hooks.notice_hooks()
+    if hooked:
+        return ["You are told at the start of your next coding-agent session when who can read your data "
+                "changes (session-start hook in: %s). The vault is looked at once an hour at most."
+                % ", ".join(hooked)]
+    return ["No session-start hook is installed, so you see a change of readers at your next `share show`, "
+            "publish, or run of any agentscan mode. To be told at the start of every coding-agent session, "
+            "with nothing collected or published: agentscan.py auto enable --notices-only"]
+
+
+def _team_lines(cfg, vault, renamed):
+    """The person's teams as stored, any spelling that was changed, and teams that have no key."""
+    mine = config.teams(cfg)
+    lines = team_names.rename_lines(renamed)
+    lines.append("Your teams: %s" % (", ".join(mine) or "(none; set them with: agentscan.py config set --team T)"))
+    lines += ["  " + text for text in access.team_notes(vault, mine)]
+    return lines
+
+
 def join(args):
     cfg = config.load()
+    renamed = [pair for pair in config.TEAM_RENAMES if pair[0] != pair[1]]
     entry = _roster_entry(cfg)
     settings = _settings(args)
     vault = open_vault(cfg, settings)
@@ -225,10 +257,81 @@ def join(args):
     lines += _reader_lines(doc)
     lines.append("Readers who can open what you publish: %s"
                  % (", ".join(result["readers_who_can_read_you"]) or "(none)"))
+    lines += _team_lines(cfg, vault, renamed)
+    result["teams"] = config.teams(cfg)
+    result["team_renames"] = [{"typed": a, "stored": b} for a, b in renamed]
+    result["team_notes"] = access.team_notes(vault, result["teams"])
     lines.append("A reader added later can open what you publish without asking you; you are told. When a key "
-                 "is rotated you are %s (vault policy readers_changes: %s)."
+                 "is rotated you are %s (vault policy readers_changes: %s). A key replaced with `readers "
+                 "recover` always waits for your confirmation."
                  % ("asked to confirm before your next publish" if result["readers_changes"] == access.CONFIRM
                     else "told and your publishing carries on", result["readers_changes"]))
+    lines += _session_lines()
+    output.emit(args, result, lines)
+    return 0
+
+
+def remove_person(args):
+    """Take someone off the roster and, with --delete-data, remove their folder from the vault tree."""
+    cfg = config.load()
+    config.identity(cfg)                 # the change is recorded against a person
+    email = (args.email or "").strip().lower()
+    person = paths.person_slug(email)
+    if "@" not in email or not person:
+        raise UserError("not an email address: %s" % args.email)
+    vault = open_vault(cfg)
+    state = {}
+
+    def step():
+        vault.sync()
+        manifest = load_manifest(vault)
+        if manifest is None:
+            raise UserError("the configured vault is not initialized; run: agentscan.py vault init")
+        if readers.find(readers.load(vault), email):
+            raise UserError("%s is a current reader. Remove them as a reader first, which also rotates the keys "
+                            "they held: agentscan.py readers remove --email %s" % (email, email))
+        kept = [entry for entry in manifest["roster"] if entry.get("email", "").lower() != email]
+        on_roster = len(kept) != len(manifest["roster"])
+        folder = layout.person_dir(person)
+        has_data = bool(vault.list(folder))
+        if not on_roster and not (has_data and args.delete_data):
+            raise UserError("%s is not on the roster%s" % (email, " (their folder %s is still in the vault; add "
+                                                                  "--delete-data to remove it)" % folder
+                                                           if has_data else ""))
+        changed = []
+        if on_roster:
+            manifest["roster"] = kept
+            changed.append(_save_manifest(vault, manifest))
+        deleted = bool(args.delete_data and has_data)
+        if deleted:
+            vault.remove(folder)
+            changed.append(folder)
+        changed.append(audit.append(vault, "vault.remove_person", email,
+                                    {"person": person, "roster_entry": on_roster, "deleted_data": deleted}))
+        vault.commit("chore: remove %s from the vault%s" % (person, " and delete their folder" if deleted else ""),
+                     changed)
+        state.update(org=manifest["org"], changed=changed, on_roster=on_roster, deleted=deleted,
+                     has_data=has_data, folder=folder)
+
+    _twice(vault, step)
+    result = {"org": state["org"], "email": email, "person": person, "removed_from_roster": state["on_roster"],
+              "deleted_data": state["deleted"], "data_left": bool(state["has_data"] and not state["deleted"]),
+              "folder": state["folder"], "written": state["changed"]}
+    lines = ["%s was %s the roster of %s." % (email, "taken off" if state["on_roster"] else "not on", state["org"])]
+    if state["deleted"]:
+        lines.append("Their folder %s was removed from the vault's tree.%s" % (
+            state["folder"], " The repository's git history still holds the encrypted files: anyone who has a "
+                             "key that opened them and a clone, or access to the history, can still read them."
+            if vault.kind == "git" else ""))
+    elif state["has_data"]:
+        lines.append("Their folder %s is still in the vault and readers still see what they published. To remove "
+                     "it from the vault's tree, run this again with --delete-data." % state["folder"])
+    else:
+        lines.append("They had published nothing.")
+    lines.append("This does not stop them from pushing: remove their access to the repository or folder too. If "
+                 "they run `vault join` again they are back on the roster.")
+    if email == config.identity(cfg)["email"]:
+        lines.append("That was you: this machine still has the vault configured.")
     output.emit(args, result, lines)
     return 0
 
@@ -467,5 +570,12 @@ def register(sub):
                          help='comma-separated labels; "" clears the list. "Other" is always allowed beside them')
     output.add_json_flag(p_types)
     p_types.set_defaults(func=work_types)
+    p_gone = inner.add_parser("remove-person", help="take someone off the roster; with --delete-data also "
+                                                    "remove their folder (git history keeps the ciphertext)")
+    p_gone.add_argument("--email", required=True)
+    p_gone.add_argument("--delete-data", dest="delete_data", action="store_true",
+                        help="also remove the person's folder from the vault's tree")
+    output.add_json_flag(p_gone)
+    p_gone.set_defaults(func=remove_person)
     output.add_json_flag(parser)
     parser.set_defaults(func=status)

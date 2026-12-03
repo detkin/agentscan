@@ -85,7 +85,7 @@ python3 scripts/agentscan.py auto status
 python3 scripts/agentscan.py auto disable                                     # removes exactly what was added
 ```
 
-[Automatic mode](docs/automatic-mode.md) covers the three choices, every safeguard and what a notice means.
+[Automatic mode](docs/automatic-mode.md) covers the four choices, every safeguard and what a notice means. One of the four is "off, but tell me": `auto enable --notices-only` installs a session-start hook that says when the people who can read your data change, and nothing else.
 
 ### For a team
 

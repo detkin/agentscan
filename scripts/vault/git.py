@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 
 import paths
 from errors import UserError
@@ -23,6 +24,8 @@ class GitVault(Vault):
         name = "vault-" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
         Vault.__init__(self, paths.cache(name), config)
         self.lock_path = paths.cache(name + ".lock")
+        self.timeout = None     # seconds one git call may take; set by a caller that must not hang (a hook)
+        self.head_note = ""     # set by commit() when the remote's HEAD names a branch that does not exist
 
     # --- plumbing ---
 
@@ -30,7 +33,19 @@ class GitVault(Vault):
     def _lock(self):
         os.makedirs(os.path.dirname(self.lock_path), exist_ok=True)
         with open(self.lock_path, "w") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            if self.timeout is None:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+            else:
+                # A caller that must not hang (a session-start hook) does not queue behind a publish.
+                deadline = time.time() + self.timeout
+                while True:
+                    try:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except OSError:
+                        if time.time() >= deadline:
+                            raise UserError("the vault clone is in use by another agentscan command")
+                        time.sleep(0.1)
             try:
                 yield
             finally:
@@ -51,7 +66,11 @@ class GitVault(Vault):
             raise UserError("the `git` binary is not installed")
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
         argv = ["git"] + self._identity_args() + list(args)
-        proc = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        try:
+            proc = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=False, timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            raise UserError("git %s did not finish within %s seconds" % (args[0], self.timeout))
         out = proc.stdout.decode("utf-8", "replace").strip()
         err = proc.stderr.decode("utf-8", "replace").strip()
         if check and proc.returncode != 0:
@@ -72,11 +91,47 @@ class GitVault(Vault):
         _, out, _ = self._git("for-each-ref", "--format=%(refname:strip=3)", "refs/remotes/origin")
         return [name for name in out.split() if name and name != "HEAD"]
 
+    def _remote_head_problem(self, branch):
+        """After the first push to an empty remote: "" when the remote's HEAD resolves, otherwise what
+        to do about it. A repository created with another default branch (say `master`) keeps a HEAD
+        that names a branch nobody pushed, and a plain `git clone` of it then checks out nothing.
+        agentscan does not change the remote's HEAD; `vault join` checks out `main` itself."""
+        code, out, _ = self._git("ls-remote", "--symref", "origin", "HEAD", check=False)
+        if code != 0:
+            return ""
+        target, resolves = "", False
+        for line in out.splitlines():
+            if line.startswith("ref:") and line.rstrip().endswith("HEAD"):
+                target = line.split()[1]
+            elif line.rstrip().endswith("HEAD"):
+                resolves = True
+        if resolves and target in ("", "refs/heads/" + branch):
+            return ""
+        code, heads, _ = self._git("ls-remote", "--heads", "origin", check=False)
+        names = [row.split("refs/heads/", 1)[1] for row in heads.splitlines() if "refs/heads/" in row]
+        if code != 0 or (target and target.split("refs/heads/", 1)[-1] in names):
+            return ""
+        named = "`%s`" % target.split("refs/heads/", 1)[-1] if target else "a branch that does not exist"
+        local = self.url if os.path.isabs(os.path.expanduser(self.url)) else "/path/to/the/repository.git"
+        return ("The repository's default branch (its HEAD) names %s, and agentscan pushed `%s`. Until that is "
+                "fixed a plain `git clone` of the vault checks out nothing. agentscan does not change it for "
+                "you. On a server you manage, run there: git --git-dir %s symbolic-ref HEAD refs/heads/%s . On "
+                "a hosting service, set the repository's default branch to `%s` in its settings. `vault join` "
+                "works either way: it checks out `%s` itself." % (named, branch, local, branch, branch, branch))
+
     def _clone(self):
         if os.path.isdir(self.root):
             shutil.rmtree(self.root)
         os.makedirs(os.path.dirname(self.root), exist_ok=True)
-        self._git("clone", "-q", self.url, self.root, cwd=os.path.dirname(self.root))
+        # Clone beside the final folder and move it in, so a clone that is cut short leaves nothing
+        # that looks like a working copy.
+        building = "%s.cloning-%d" % (self.root, os.getpid())
+        shutil.rmtree(building, ignore_errors=True)
+        try:
+            self._git("clone", "-q", self.url, building, cwd=os.path.dirname(self.root))
+            os.replace(building, self.root)
+        finally:
+            shutil.rmtree(building, ignore_errors=True)
 
     def _rebase(self, branch):
         """Replay local commits on top of origin/{branch}. False (and nothing changed) on a conflict."""
@@ -150,8 +205,11 @@ class GitVault(Vault):
                 if ahead == "0":
                     return
             refspec = "HEAD:refs/heads/" + branch
+            first = not self._remote_branches()
             code, _, err = self._git("push", "-q", "origin", refspec, check=False)
             if code == 0:
+                if first:
+                    self.head_note = self._remote_head_problem(branch)
                 return
             # Someone else pushed first (or the remote is unreachable): fetch, rebase, push once more.
             fetch_code, _, fetch_err = self._git("fetch", "-q", "origin", check=False)

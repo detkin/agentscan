@@ -39,8 +39,12 @@ def run_build(args):
         print("agentscan: %d problem(s) in %s; nothing was written" % (len(problems), doc["analysis_file"]),
               file=sys.stderr)
         return 1
-    lines = ["Wrote %d episode(s) from %d session(s) to %s (%d ok, %d sensitive)" % (
-        doc["episodes"], doc["threads"], doc["episodes_file"], doc["ok"], doc["sensitive"])]
+    if doc["written"]:
+        lines = ["Wrote %d episode(s) from %d session(s) to %s (%d ok, %d sensitive)" % (
+            doc["episodes"], doc["threads"], doc["episodes_file"], doc["ok"], doc["sensitive"])]
+    else:
+        lines = ["Nothing was written: %s has no episode lines yet. %s was left as it is. Run the analyze mode "
+                 "first." % (doc["analysis_file"], doc["episodes_file"])]
     if doc["unanalyzed"]:
         lines.append("%d session(s) have no analysis yet" % len(doc["unanalyzed"]))
     if doc["partial"]:

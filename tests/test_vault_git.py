@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import unittest
 
 from tests.helpers import TempHomeCase
@@ -292,3 +293,75 @@ class GitVaultRecordsTest(GitVaultCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@needs_git
+class DefaultBranchTest(GitVaultCase):
+    """A remote created with another default branch (`master`): agentscan pushes `main`, so the remote's
+    HEAD names a branch that does not exist and a plain clone checks out nothing."""
+
+    def setUp(self):
+        GitVaultCase.setUp(self)
+        self.remote = os.path.join(self.tmp, "master.git")
+        subprocess.run(["git", "init", "-q", "--bare", "--initial-branch=master", self.remote], check=True)
+        self.git = ("--type", "git", "--url", self.remote)
+
+    def test_vault_init_says_what_to_do_and_vault_join_works_anyway(self):
+        self.assertEqual(self.cli("config", "set", "--email", "ann.lee@example.com", "--name", "Ann Lee")[0], 0)
+        code, out, err = self.cli("vault", "init", "--org", "Example Org", "--json", *self.git)
+        self.assertEqual(code, 0, err)
+        problem = json.loads(out)["default_branch_problem"]
+        self.assertIn("default branch (its HEAD)", problem)
+        self.assertIn("git --git-dir %s symbolic-ref HEAD refs/heads/main" % self.remote, problem)
+        self.assertIn("set the repository's default branch to `main`", problem)
+        self.assertIn("agentscan does not change it for you", problem)
+        code, out, _ = self.cli("vault", "init", "--org", "Example Org", *self.git)
+        self.assertNotIn("default branch", out)                  # said once, after the first push
+        # agentscan left the remote's HEAD alone.
+        self.assertEqual(remote_git(self.remote, "symbolic-ref", "HEAD").strip(), "refs/heads/master")
+        self.assertEqual(remote_git(self.remote, "for-each-ref", "--format=%(refname)").split(), ["refs/heads/main"])
+        # A second person's first clone lands on `main` and sees the vault.
+        self.assertEqual(self.cli("config", "set", "--email", "bo.kim@example.com", "--name", "Bo Kim",
+                                  home=self.home_b)[0], 0)
+        code, out, err = self.cli("vault", "join", "--json", *self.git, home=self.home_b)
+        self.assertEqual(code, 0, err)
+        joined = json.loads(out)
+        self.assertEqual(joined["org"], "Example Org")
+        self.assertTrue(os.path.isfile(os.path.join(joined["vault"]["root"], "agentscan.json")))
+        roster = json.loads(remote_git(self.remote, "show", "main:agentscan.json"))["roster"]
+        self.assertEqual([r["email"] for r in roster], ["ann.lee@example.com", "bo.kim@example.com"])
+
+    def test_a_remote_whose_head_resolves_gets_no_note(self):
+        plain = bare_repo(self.tmp, "plain.git")
+        subprocess.run(["git", "--git-dir", plain, "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+        self.assertEqual(self.cli("config", "set", "--email", "ann.lee@example.com", "--name", "Ann Lee")[0], 0)
+        code, out, err = self.cli("vault", "init", "--org", "Example Org", "--json", "--type", "git", "--url", plain)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["default_branch_problem"], "")
+
+
+@needs_git
+class TimeoutTest(GitVaultCase):
+    """A caller that must not hang (the session-start hook) gives each git call a few seconds."""
+
+    def test_a_vault_with_a_timeout_does_not_queue_behind_another_command(self):
+        import fcntl  # noqa: PLC0415
+        _cfg, vault = self.user(self.home_a, "ann.lee@example.com", "Ann Lee")
+        with as_home(self.home_a):
+            with open(vault.lock_path, "w") as other:
+                fcntl.flock(other, fcntl.LOCK_EX)
+                vault.timeout = 0.3
+                with self.assertRaises(agentscan.UserError) as caught:
+                    vault.sync()
+                self.assertIn("in use by another agentscan command", str(caught.exception))
+                fcntl.flock(other, fcntl.LOCK_UN)
+            vault.sync()                                         # and works once the other command is done
+
+    def test_a_clone_that_fails_leaves_no_half_made_working_copy(self):
+        with as_home(self.home_a):
+            cfg = make_identity("ann.lee@example.com", "Ann Lee")
+            vault = open_vault(cfg, {"type": "git", "url": os.path.join(self.tmp, "nowhere.git")})
+            with self.assertRaises(agentscan.UserError):
+                vault.sync()
+            self.assertFalse(os.path.exists(vault.root))
+            self.assertEqual([n for n in os.listdir(os.path.dirname(vault.root)) if "cloning" in n], [])

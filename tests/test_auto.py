@@ -399,7 +399,7 @@ class SafeguardTest(AutoCase):
         tom, key = self.add_tom()                                      # an addition does not stop anything
         self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
         cli(self.ann, "auto", "notice")
-        run(self.rae, "readers", "remove", "--email", tom.email)       # rotates `all`
+        run(self.rae, "readers", "remove", "--email", tom.email, "--yes")       # rotates `all`
         after_remove = self.remote_head()
 
         stopped = self.tick()
@@ -773,3 +773,184 @@ class EnableDisableTest(AutoCase):
         self.assertTrue([c for c in on["changes"] if c["harness"] == "claude"])
         self.assertFalse(self.auto("status")["schedule"]["installed"])
         self.auto("disable")
+
+
+def _watch_is_due(user):
+    """Make the hourly look at the vault due again for this user: tests cannot wait an hour."""
+    path = user.path("cache", "readers-watch.json")
+    with open(path, encoding="utf-8") as handle:
+        doc = json.load(handle)
+    doc["checked_at"] = "2026-01-01T00:00:00Z"
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(doc, handle)
+
+
+@needs_git
+@needs_age
+class FallbackTest(AutoCase):
+    """`auto enable` on a machine where the hourly fallback cannot be installed."""
+
+    def test_no_crontab_is_said_plainly_and_only_fatal_without_a_hook(self):
+        self.os.have_crontab = False
+        on = self.enable()
+        self.assertTrue(on["enabled"])
+        self.assertEqual(on["fallback"], "unavailable")
+        self.assertIn("`crontab` command is not installed", on["fallback_reason"])
+        self.assertIn("auto tick --trigger schedule", on["fallback_reason"])      # what to schedule by hand
+        self.assertIn("claude", on["hooked"])
+        self.assertEqual(len(on["warnings"]), 1)
+        self.assertIn("tools without a hook", on["warnings"][0])
+        self.assertEqual(self.os.crontab_writes, [])
+        status = self.auto("status")
+        self.assertEqual((status["enabled"], status["fallback"]), (True, "unavailable"))
+        self.assertIn("`crontab` command is not installed", status["fallback_reason"])
+        self.assertIn("tools without a hook", status["warnings"][0])
+        code, out, _err = cli(self.ann, "auto", "status")
+        self.assertEqual(code, 0)
+        self.assertIn("Hourly fallback: unavailable", out)
+        self.assertIn("Warning: The hourly fallback is unavailable", out)
+        code, out, _err = cli(self.ann, "auto", "enable", "--harness", "claude")
+        self.assertEqual(code, 0)                                # a hook is installed: not fatal
+        self.assertIn("fallback: unavailable", out)
+        self.assertIn("Warning: The hourly fallback is unavailable", out)
+        # `schedule status` no longer claims cron on a machine without the crontab command.
+        found = run(self.ann, "schedule", "status")
+        self.assertEqual((found["supported"], found["mechanism"], found["installed"]), (False, None, False))
+        self.assertIn("`crontab` command is not installed", found["unsupported_reason"])
+        self.auto("disable")
+        # With no hook either, nothing would ever start a tick: exit 1, and nothing is turned on.
+        import hooks  # noqa: PLC0415
+        with mock.patch.object(hooks, "install_all", lambda **kwargs: []):
+            code, out, err = cli(self.ann, "auto", "enable", "--harness", "claude")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("automatic mode cannot run on this machine", err)
+        self.assertFalse(self.auto("status")["enabled"])
+
+    def test_with_the_fallback_installed_there_is_no_warning(self):
+        on = self.enable()
+        self.assertEqual((on["fallback"], on["fallback_reason"], on["warnings"]), ("installed", "", []))
+        status = self.auto("status")
+        self.assertEqual((status["fallback"], status["warnings"]), ("installed", []))
+        self.auto("disable")
+        self.assertEqual(self.auto("status")["fallback"], "not-installed")
+
+
+@needs_git
+@needs_age
+class NoticesWithoutAutomaticModeTest(AutoCase):
+    """A person who shares by hand still hears at session start that who can read their data changed."""
+
+    def add_tom(self, scope="all"):
+        tom = self.rae.__class__(self.root, "tom", "tom.ito@example.com", "Tom Ito")
+        run(tom, "config", "set", "--email", tom.email, "--name", tom.name)
+        key = run(tom, "readers", "keygen")["public_key"]
+        run(tom, "vault", "join", *self.git)
+        run(self.rae, "readers", "add", "--name", tom.name, "--email", tom.email, "--key", key, "--scope", scope)
+        return tom
+
+    def test_auto_notice_looks_at_the_vault_itself_at_most_once_an_hour(self):
+        self.assertFalse(self.auto("status")["enabled"])
+        self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))        # the first look: nothing new
+        stamp = self.ann.path("cache", "readers-watch.json")
+        self.assertTrue(os.path.exists(stamp))
+        self.add_tom()
+        # Within the hour the vault is not looked at again, so nothing is said yet.
+        self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))
+        _watch_is_due(self.ann)
+        code, out, err = cli(self.ann, "auto", "notice")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("the readers of your data changed: Tom Ito <tom.ito@example.com> was added as a reader", out)
+        self.assertEqual(len(out.strip().splitlines()), 1)
+        self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))        # said once
+        # No tick ran, nothing was collected and nothing was published.
+        self.assertFalse(os.path.exists(self.ann.path("local", "auto.json")))
+        self.assertFalse([n for n in self.remote_files() if n.startswith("people/")])
+
+    def test_a_vault_that_cannot_be_reached_is_skipped_silently_and_not_retried_at_once(self):
+        cli(self.ann, "auto", "notice")
+        _watch_is_due(self.ann)
+        os.rename(self.remote, self.remote + ".away")
+        try:
+            self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))
+            with open(self.ann.path("cache", "readers-watch.json"), encoding="utf-8") as handle:
+                seen = json.load(handle)
+            self.assertFalse(seen["ok"])
+            self.assertNotEqual(seen["checked_at"], "2026-01-01T00:00:00Z")   # throttled like a look that worked
+        finally:
+            os.rename(self.remote + ".away", self.remote)
+
+    def test_a_key_that_needs_confirming_is_a_notice_that_stays_until_confirmed(self):
+        run(self.rae, "vault", "policy", "--readers-changes", "confirm")
+        run(self.ann, "readers", "confirm")
+        cli(self.ann, "auto", "notice")
+        run(self.rae, "readers", "rotate", "--scope", "all", "--yes")
+        _watch_is_due(self.ann)
+        for _ in range(2):
+            out = cli(self.ann, "auto", "notice")[1]
+            self.assertIn("the keys your files are encrypted to changed and need your confirmation", out)
+            self.assertIn("rotated from generation 1 to 2 by Rae Diaz", out)
+        run(self.ann, "readers", "confirm")
+        self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))
+
+    def test_notices_only_installs_the_session_start_hook_and_nothing_else(self):
+        os.makedirs(os.path.join(self.ann.home, ".cursor"), exist_ok=True)
+        dry = self.auto("enable", "--notices-only", "--dry-run")
+        self.assertFalse(os.path.exists(os.path.join(self.ann.home, ".claude", "settings.json")))
+        self.assertFalse(dry["notices_only"])
+        on = self.auto("enable", "--notices-only")
+        self.assertEqual((on["enabled"], on["notices_only"], on["share"], on["analyze"]), (False, True, False, False))
+        self.assertIn("claude", on["hooked"])
+        self.assertNotIn("cursor", on["hooked"])                 # Cursor cannot show a hook's line: no hook there
+        commands = [entry["command"] for change in on["changes"] for entry in change["entries"]]
+        self.assertTrue(commands)
+        for command in commands:
+            self.assertIn(" auto notice --trigger ", command)
+        for rel, raw in read_tree(self.ann.home).items():
+            self.assertNotIn(b"auto tick", raw, rel)
+        self.assertEqual(self.os.crontab_writes, [])             # no hourly job
+        with acting_as(self.ann):
+            block = config.auto()
+        self.assertEqual((block["enabled"], block["notices_only"], block["consented_at"]), (False, True, ""))
+        status = self.auto("status")
+        self.assertEqual((status["enabled"], status["notices_only"], status["warnings"]), (False, True, []))
+        claude = [row for row in status["harnesses"] if row["harness"] == "claude"][0]
+        self.assertEqual((claude["state"], claude["events"], claude["note"]), ("hooked", ["SessionStart"], ""))
+        self.assertFalse(self.auto("tick")["ran"])               # a tick does nothing: automatic mode is off
+        # The installed hook, run the way Claude Code runs it, delivers the news.
+        self.add_tom()
+        if os.path.exists(self.ann.path("cache", "readers-watch.json")):
+            _watch_is_due(self.ann)
+        hook = [c for c in commands if "--trigger claude" in c][0]
+        done = subprocess.run(hook, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, env=dict(os.environ, HOME=self.ann.home))
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("Tom Ito <tom.ito@example.com> was added as a reader", json.loads(done.stdout)["systemMessage"])
+        # It does not go with the automatic-mode flags, and disable removes it.
+        code, _out, err = cli(self.ann, "auto", "enable", "--notices-only", "--share", "on")
+        self.assertEqual(code, 1)
+        self.assertIn("--notices-only installs the session-start notice and nothing else", err)
+        off = self.auto("disable")
+        self.assertTrue(off["was_notices_only"])
+        self.assertIn("auto enable --notices-only", off["notices_note"])
+        self.assertFalse(os.path.exists(os.path.join(self.ann.home, ".claude", "settings.json")))
+
+    def test_notices_only_after_automatic_mode_turns_automatic_mode_off(self):
+        self.enable()
+        self.assertTrue(self.os.crontab)
+        down = self.auto("enable", "--notices-only")
+        self.assertTrue(down["was_enabled"])
+        self.assertEqual(self.os.crontab, "")                    # the hourly entry is gone
+        for rel, raw in read_tree(self.ann.home).items():
+            if ".agentscan-backup-" not in rel:                  # the copy of a file as it was before any change
+                self.assertNotIn(b"auto tick", raw, rel)
+        with open(os.path.join(self.ann.home, ".claude", "settings.json"), encoding="utf-8") as handle:
+            self.assertIn("auto notice", handle.read())
+        self.assertFalse(self.auto("status")["enabled"])
+
+    def test_with_no_coding_agent_that_can_show_a_line_it_says_where_the_notice_will_be_seen(self):
+        import hooks  # noqa: PLC0415
+        with mock.patch.object(hooks, "HARNESSES", []):
+            code, out, _err = cli(self.ann, "auto", "enable", "--notices-only")
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing was installed", out)
+        self.assertIn("at your next `share show`, publish, or run of any agentscan mode", out)

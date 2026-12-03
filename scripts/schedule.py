@@ -80,9 +80,17 @@ def launchctl(*args):
     return done.returncode, (done.stdout or "").strip()
 
 
+def have_crontab():
+    """True when the `crontab` command is on PATH."""
+    return bool(shutil.which("crontab"))
+
+
+NO_CRONTAB = "the `crontab` command is not installed"
+
+
 def read_crontab():
     """The user's crontab as text; "" when they have none."""
-    if not shutil.which("crontab"):
+    if not have_crontab():
         raise UserError("the `crontab` command is not installed; install cron, or schedule this by hand: %s"
                         % by_hand())
     done = subprocess.run(["crontab", "-l"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -345,10 +353,14 @@ def install_auto(dry_run=False):
     """Make the scheduled entry the hourly `auto tick`, replacing a weekly collect if there is one.
     Raises UserError where this command cannot schedule (another platform, no crontab)."""
     kind = mechanism()
+    by_hand_hourly = " ".join(shlex.quote(part) for part in auto_command())
     if kind is None:
         raise UserError("the hourly fallback is built for macOS (launchd) and Linux (cron) only; this platform "
                         "is `%s`. To add it by hand, have your system's scheduler run this once an hour: %s"
-                        % (platform_name(), " ".join(shlex.quote(part) for part in auto_command())))
+                        % (platform_name(), by_hand_hourly))
+    if kind == CRON and not have_crontab():
+        raise UserError("%s. Install cron and run `agentscan.py auto enable` again, or have another scheduler "
+                        "run this once an hour: %s" % (NO_CRONTAB, by_hand_hourly))
     home = paths.home() if os.environ.get("AGENTSCAN_HOME") else None
     result = {"installed": not dry_run, "dry_run": bool(dry_run), "platform": platform_name(), "mechanism": kind,
               "kind": AUTO, "minute": AUTO_MINUTE, "command": auto_command(), "agentscan_home": home,
@@ -455,19 +467,29 @@ def pending():
     return _read_optional(pending_file())
 
 
+def unavailable():
+    """Why nothing can be scheduled on this machine, "" when something can: another platform, or
+    Linux without the `crontab` command."""
+    kind = mechanism()
+    if kind is None:
+        return "scheduling is built for macOS (launchd) and Linux (cron) only; this platform is `%s`" % platform_name()
+    if kind == CRON and not have_crontab():
+        return NO_CRONTAB + "; install cron to schedule on this machine"
+    return ""
+
+
 def status():
     kind = mechanism()
+    reason = unavailable()
+    if reason:
+        kind = None                  # no mechanism that works here, whatever the platform would use
     found = None
     if kind == LAUNCHD:
         found = _launchd_status()
     elif kind == CRON:
-        try:
-            found = _cron_status()
-        except UserError:
-            if shutil.which("crontab"):
-                raise
+        found = _cron_status()
     result = {"installed": found is not None, "supported": kind is not None, "platform": platform_name(),
-              "mechanism": kind, "schedule": found,
+              "mechanism": kind, "unsupported_reason": reason, "schedule": found,
               "target": plist_path() if kind == LAUNCHD else ("crontab" if kind == CRON else None),
               "log": auto_log_file() if found and found.get("kind") == AUTO else log_file(),
               "last_run": (_read_optional(state_file()) or {}).get("last_run"),

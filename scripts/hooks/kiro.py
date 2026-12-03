@@ -22,7 +22,7 @@ class Kiro(base.OwnFile):
         return {"version": "v1",
                 "hooks": [{"name": "agentscan-auto-" + verb, "trigger": event,
                            "action": {"type": "command", "command": base.command_line(verb, self.name)},
-                           "timeout": 10} for event, verb in self.events]}
+                           "timeout": 10} for event, verb in self.active_events()]}
 
 
 HARNESS = Kiro()

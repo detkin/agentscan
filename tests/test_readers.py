@@ -113,6 +113,34 @@ class ScopeSetTest(unittest.TestCase):
         self.assertEqual(kinds([]), [("retired", "all"), ("retired", "platform")])
         self.assertEqual([c["kind"] for c in access.diff(None, pinned)], ["created", "created"])
 
+    def test_classify_reads_what_the_generations_in_between_say_about_themselves(self):
+        def entry(scope, generation, public, **marks):
+            return dict(key(scope, generation, public), created="2026-11-01T00:00:00Z", created_by="rae", **marks)
+
+        def kinds(pinned, enc, sdoc):
+            return [(c["kind"], c["scope"], bool(c.get("after_retired")))
+                    for c in access.classify(access.diff(pinned, enc), {"schema_version": 1, "scopes": sdoc})]
+
+        pinned = [key("all", 1, K1)]
+        # An ordinary rotation, and a team's first key that happens to be a later generation, stay as they are.
+        plain = [entry("all", 1, K1, retired="2026-11-02T00:00:00Z"), entry("all", 2, K2),
+                 entry("platform", 1, K1, retired="2026-11-02T00:00:00Z"), entry("platform", 2, K3)]
+        self.assertEqual(kinds(pinned, [key("all", 2, K2), key("platform", 2, K3)], plain),
+                         [("rotated", "all", False), ("created", "platform", False)])
+        # A key made after the scope had been retired opens nothing published before: a rotation, and it says so.
+        gap = [entry("all", 1, K1, retired="2026-11-02T00:00:00Z"), entry("all", 2, K2, follows_retired=True)]
+        self.assertEqual(kinds(pinned, [key("all", 2, K2)], gap), [("rotated", "all", True)])
+        self.assertEqual(kinds([], [key("all", 2, K2)], gap), [("rotated", "all", True)])
+        # A recovered generation is `recovered` however many ordinary rotations came after it.
+        lost = [entry("all", 1, K1, retired="2026-11-02T00:00:00Z", lost=True), entry("all", 2, K2, recovered=True,
+                                                                                    retired="2026-11-03T00:00:00Z"),
+                entry("all", 3, K3)]
+        self.assertEqual(kinds(pinned, [key("all", 3, K3)], lost), [("recovered", "all", False)])
+        self.assertEqual(kinds([key("all", 2, K2)], [key("all", 3, K3)], lost), [("rotated", "all", False)])
+        text = access.event_text(dict(kind="recovered", scope="all", from_generation=1, generation=2))
+        self.assertIn("REPLACED WITHOUT THE OLD KEY", text)
+        self.assertIn("readers recover", text)
+
 
 @needs_age
 class SealTest(TempHomeCase):

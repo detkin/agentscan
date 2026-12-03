@@ -3,6 +3,7 @@
 import config
 import output
 import paths
+import teams as team_names
 from errors import UserError
 
 _ON = ("on", "true", "yes", "1")
@@ -11,6 +12,7 @@ _OFF = ("off", "false", "no", "0")
 
 def _view(cfg):
     doc = dict(cfg)
+    doc.pop("salt", None)      # stays in the file; it has no business in output a person may paste somewhere
     doc["person"] = paths.person_slug((cfg.get("identity") or {}).get("email"))
     doc["path"] = paths.config_file()
     return doc
@@ -33,16 +35,23 @@ def _lines(cfg):
     ]
 
 
+def _renamed_view(cfg, pairs):
+    doc = _view(cfg)
+    doc["team_renames"] = [{"typed": a, "stored": b} for a, b in pairs]
+    return doc
+
+
 def show(args):
     cfg = config.load()
-    output.emit(args, _view(cfg), _lines(cfg))
+    pairs = list(config.TEAM_RENAMES)
+    output.emit(args, _renamed_view(cfg, pairs), _lines(cfg) + team_names.rename_lines(pairs))
     return 0
 
 
 def set_(args):
     cfg = config.load()
     ident = cfg["identity"]
-    changed = False
+    changed, renamed = False, []
     if args.email is not None:
         email = args.email.strip().lower()
         if "@" not in email or not paths.person_slug(email):
@@ -63,7 +72,9 @@ def set_(args):
         for group in args.team:
             for chunk in group:
                 teams += [t.strip() for t in chunk.split(",") if t.strip()]
-        ident["teams"] = sorted(set(teams))
+        kept = [team_names.normalize(t) for t in teams]
+        renamed = sorted(set(team_names.renames(teams, kept)))
+        ident["teams"] = sorted(set(kept))
         changed = True
     if args.share_projects is not None:
         value = args.share_projects.lower()
@@ -74,7 +85,7 @@ def set_(args):
     if not changed:
         raise UserError("nothing to set; use --email, --name, --role, --team or --share-projects")
     config.save(cfg)
-    output.emit(args, _view(cfg), _lines(cfg))
+    output.emit(args, _renamed_view(cfg, renamed), _lines(cfg) + team_names.rename_lines(renamed))
     return 0
 
 
@@ -89,7 +100,8 @@ def register(sub):
     p_set.add_argument("--name")
     p_set.add_argument("--role")
     p_set.add_argument("--team", action="append", nargs="+", metavar="T",
-                       help="the teams you are on, e.g. --team platform web (replaces the current list)")
+                       help="the teams you are on, e.g. --team platform web (replaces the current list). Names are "
+                            "stored lowercase with `-` for spaces, so `Data Platform` is `data-platform`")
     p_set.add_argument("--share-projects", metavar="on|off",
                        help="include project and ticket names in what you share (default off)")
     output.add_json_flag(p_set)

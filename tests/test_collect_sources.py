@@ -103,8 +103,11 @@ class SourcesTest(FixtureHomeCase):
     def test_cursor_ide_composer(self):
         t = self.thread("cursor", "cur-1")
         self.assertEqual(len(t["prompts"]), 2)
-        self.assertEqual(works(t), [{"bash:test": 1, "edit:code": 1}, {"mcp": 1}])
+        # The second prompt opens a pull request through GitHub's MCP server (`mcp_github_create_pull_request`
+        # in the fixture). It is an MCP call, and it counts as a pull request like `gh pr create` does.
+        self.assertEqual(works(t), [{"bash:test": 1, "edit:code": 1}, {"mcp:pr": 1}])
         self.assertEqual(t["mcp_servers"], {"github": 1})
+        self.assertEqual(t["signals"].get("pr"), 1)
         self.assertEqual(t["models"], ["claude-4.5-sonnet"])
         self.assertEqual(t["active_minutes"], 20)
 

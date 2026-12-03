@@ -126,6 +126,22 @@ def notice_line(consume=True):
     return notice_store.line(consume)
 
 
+def watch_readers():
+    """What `auto notice` does before it prints: look at the vault for a change of who can read this
+    person's files, whether or not automatic mode is on (access.watch: at most once an hour, a few
+    seconds at most, silent when the vault cannot be reached). Never raises: a session start must
+    not fail because of it."""
+    try:
+        if access.watch_due(config.load()):
+            access.watch()
+    except Exception as exc:  # noqa: BLE001  (a hook that fails would show an error at every session start)
+        try:
+            log("readers: the session-start look at the vault failed (%s: %s)" % (
+                type(exc).__name__, (str(exc).splitlines() or [""])[0]))
+        except Exception:  # noqa: BLE001
+            pass
+
+
 # ---------------------------------------------------------------- lock and throttle
 
 @contextlib.contextmanager
@@ -418,6 +434,8 @@ def _build(cfg, state, analyzed):
         if built["problems"]:
             return done("failed", "the analysis file has %d problem(s); run the analyze mode to fix it"
                         % len(built["problems"]))
+        if not built["written"]:
+            return done("skipped", "the analysis file has no episode lines yet")
         fresh = set(analyzed or [])
         touched = set(str(e.get("started") or "")[:7] for e in episodes.load() if e.get("thread") in fresh)
         periods = [p for p in built["periods"] if p in touched or not os.path.exists(paths.summary_file(p))]
@@ -641,6 +659,75 @@ def explain(share_on, analyze_on, reader_views, harness_name):
     return lines
 
 
+INSTALLED, UNAVAILABLE, NOT_INSTALLED = "installed", "unavailable", "not-installed"
+NO_HOOK_NOTICE = ("Without a session-start hook you see a change of who can read your data at your next `share "
+                  "show`, publish, or run of any agentscan mode (its first step runs `auto notice`).")
+
+
+def _fallback_view(found, dry_run=False):
+    """(`installed` or `unavailable`, the reason) for what `schedule.install_auto` returned or raised."""
+    if found.get("error"):
+        return UNAVAILABLE, found["error"]
+    return INSTALLED, ""
+
+
+def enable_notices_only(dry_run=False):
+    """The fourth setup choice: off, but tell me at session start when who can read my data changes.
+
+    Installs the session-start entry (`auto notice`) in every coding agent that can show a hook's
+    line, and nothing else: no session-end entry, no hourly job. Nothing is collected, analyzed or
+    published; `auto.enabled` stays false. Coming from automatic mode, this turns that off."""
+    cfg = config.load()
+    auto = config.auto(cfg)
+    was = bool(auto["enabled"])
+    changes = hooks.install_all(dry_run=dry_run, verbs=(hook_base.NOTICE,))
+    hooked = hooks.installed(changes)
+    fallback = {"removed": False}
+    if was and not dry_run:
+        try:
+            fallback = schedule.remove_auto()
+        except UserError as exc:
+            fallback = {"removed": False, "error": str(exc)}
+    warnings = []
+    if not hooked:
+        warnings.append("No session-start hook could be installed: %s. %s" % (
+            "none of the coding agents on this machine has a hook mechanism that can show you a line"
+            if not [c for c in changes if c["action"] == "refused"] else
+            "the config files were left alone (see above)", NO_HOOK_NOTICE))
+    explain = ["Installs one session-start entry per coding agent. It runs `agentscan.py auto notice`, which "
+               "looks at the vault at most once an hour (a few seconds at most, silent when offline) and prints "
+               "one line when who can read your data changed or a key needs your confirmation.",
+               "Nothing is collected, analyzed or published, and no hourly job is installed.",
+               "Remove it any time: agentscan.py auto disable."]
+    result = {"enabled": False, "notices_only": bool(hooked) and not dry_run, "dry_run": bool(dry_run),
+              "share": False, "analyze": False, "harness": "", "harness_used": None, "harness_note": "",
+              "readers": [], "changes": changes, "hooked": hooked, "schedule": fallback,
+              "fallback": NOT_INSTALLED, "fallback_reason": "not part of --notices-only",
+              "warnings": warnings, "explain": explain, "consented_at": "", "was_enabled": was}
+    if dry_run:
+        return result
+    cfg["auto"] = dict(auto, enabled=False, share=False, analyze=False, consented_at="",
+                       notices_only=bool(hooked))
+    config.save(cfg)
+    state = read_state()
+    made = set((state.get("hooks") or {}).get("created") or [])
+    made |= set(c["path"] for c in changes if c["action"] == "create")
+    state["hooks"] = {"created": sorted(made)}
+    write_state(state)
+    if was:
+        _write_notices([row for row in notices() if _stays_after_disable(row)])
+    log("notices only: session-start hooks in %s%s" % (", ".join(hooked) or "nothing",
+                                                       "; automatic mode turned off" if was else ""))
+    return result
+
+
+def _stays_after_disable(row):
+    """News about who can read stays when automatic mode goes: the one-time note, and a
+    confirmation the session-start look at the vault asked for."""
+    return row["kind"] == notice_store.READERS_CHANGED or (
+        row["kind"] == notice_store.READERS_BLOCKED and (row.get("detail") or {}).get("source") == "watch")
+
+
 def enable(share_flag=None, analyze_flag=None, harness_name=None, dry_run=False):
     cfg = config.load()
     auto = config.auto(cfg)
@@ -662,7 +749,24 @@ def enable(share_flag=None, analyze_flag=None, harness_name=None, dry_run=False)
         fallback = schedule.install_auto(dry_run=dry_run)
     except UserError as exc:
         fallback = {"installed": False, "dry_run": bool(dry_run), "error": str(exc)}
-    result = {"enabled": not dry_run, "dry_run": bool(dry_run), "share": share_on, "analyze": analyze_on,
+    hooked = hooks.installed(changes)
+    state_of, reason = _fallback_view(fallback)
+    without = [row["label"] for row in hooks.overview() if row["state"] == hooks.NO_MECHANISM]
+    warnings = []
+    if state_of == UNAVAILABLE:
+        if not hooked:
+            raise UserError("automatic mode cannot run on this machine: no coding agent with a hook mechanism "
+                            "was found, and the hourly fallback could not be installed (%s). Nothing would "
+                            "ever start a tick, so nothing was turned on%s." % (
+                                reason, "" if dry_run else " and nothing was changed"))
+        warnings.append("The hourly fallback is unavailable (%s). Automatic mode runs from the hooks of %s only: "
+                        "sessions in tools without a hook%s are not collected until you run `agentscan.py auto "
+                        "run` or the collect mode yourself, and a hook that does not fire is not made up for."
+                        % (reason, ", ".join(hooks.BY_NAME[name].label for name in hooked),
+                           " (on this machine: %s)" % ", ".join(without) if without else ""))
+    result = {"enabled": not dry_run, "notices_only": False, "dry_run": bool(dry_run), "share": share_on,
+              "analyze": analyze_on, "hooked": hooked, "fallback": state_of, "fallback_reason": reason,
+              "warnings": warnings,
               "harness": harness_name, "harness_used": resolved,
               "harness_note": "" if resolved or not analyze_on else "analysis will be skipped until one is "
                                                                     "installed: %s" % where,
@@ -673,7 +777,7 @@ def enable(share_flag=None, analyze_flag=None, harness_name=None, dry_run=False)
         return result
     at = iso(now())
     cfg["auto"] = dict(auto, enabled=True, share=share_on, analyze=analyze_on, consented_at=at,
-                       harness=harness_name)
+                       harness=harness_name, notices_only=False)
     config.save(cfg)
     state = read_state()
     made = set((state.get("hooks") or {}).get("created") or [])
@@ -700,17 +804,21 @@ def disable():
     except UserError as exc:
         fallback = {"removed": False, "error": str(exc)}
     was = bool(auto["enabled"])
-    cfg["auto"] = dict(auto, enabled=False, share=False, analyze=False, consented_at="")
+    cfg["auto"] = dict(auto, enabled=False, share=False, analyze=False, consented_at="", notices_only=False)
     config.save(cfg)
     state["hooks"] = {"created": []}
     write_state(state)
     # What automatic mode was waiting for is moot. A change of readers is news either way: keep it.
-    _write_notices([row for row in notices() if row["kind"] == notice_store.READERS_CHANGED])
+    _write_notices([row for row in notices() if _stays_after_disable(row)])
     log("disabled: removed hooks from %s; schedule %s" % (
         ", ".join(c["harness"] for c in removed) or "nothing", "removed" if fallback.get("removed") else "not present"))
-    return {"enabled": False, "was_enabled": was, "changes": removed, "schedule": fallback,
+    return {"enabled": False, "was_enabled": was, "was_notices_only": bool(auto.get("notices_only")),
+            "changes": removed, "schedule": fallback,
             "note": "Nothing is collected, analyzed or published automatically any more. What you already "
-                    "published stays in the vault, and readers who pulled it keep it."}
+                    "published stays in the vault, and readers who pulled it keep it.",
+            "notices_note": "Every hook is gone, the session-start one included. " + NO_HOOK_NOTICE +
+                            " To keep being told at session start, with nothing collected or published: "
+                            "agentscan.py auto enable --notices-only"}
 
 
 def waiting_for(auto, state, plan, notes):
@@ -750,22 +858,49 @@ def status():
         kind = (fallback["schedule"] or {}).get("kind")
         fallback = {"installed": bool(fallback["installed"] and kind == schedule.AUTO),
                     "mechanism": fallback["mechanism"], "target": fallback["target"], "kind": kind,
-                    "supported": fallback["supported"]}
+                    "supported": fallback["supported"], "error": fallback.get("unsupported_reason") or ""}
     except UserError as exc:
-        fallback = {"installed": False, "error": str(exc)}
+        fallback = {"installed": False, "supported": False, "error": str(exc)}
+    notices_only = bool(auto.get("notices_only")) and not auto["enabled"]
+    rows = hooks.overview(verbs=(hook_base.NOTICE,) if notices_only else None)
+    hooked = [row["label"] for row in rows if row["state"] == hook_base.HOOKED]
+    without = [row["label"] for row in rows if row["state"] == hooks.NO_MECHANISM]
+    if fallback["installed"]:
+        fallback_state, fallback_reason = INSTALLED, ""
+    elif not auto["enabled"]:
+        fallback_state, fallback_reason = NOT_INSTALLED, "automatic mode is off"
+    elif fallback.get("error"):
+        fallback_state, fallback_reason = UNAVAILABLE, fallback["error"]
+    else:
+        fallback_state = NOT_INSTALLED
+        fallback_reason = "automatic mode is on and the hourly entry is missing; run: agentscan.py auto enable"
+    warnings = []
+    if auto["enabled"] and fallback_state != INSTALLED:
+        warnings.append("The hourly fallback is %s (%s). %s" % (
+            "unavailable" if fallback_state == UNAVAILABLE else "not installed", fallback_reason,
+            ("Automatic mode runs from the hooks of %s only: sessions in tools without a hook%s are not "
+             "collected until you run `agentscan.py auto run` or the collect mode yourself."
+             % (", ".join(hooked), " (on this machine: %s)" % ", ".join(without) if without else ""))
+            if hooked else "No hook is installed either, so nothing starts a tick: automatic mode is on in name "
+                           "only. Run `agentscan.py auto run` by hand, or `agentscan.py auto enable` again."))
+    if notices_only and not [row for row in rows if row["state"] == hook_base.HOOKED and row["shows_notice"]]:
+        warnings.append("Notices at session start are on, but no session-start hook is installed any more. "
+                        + NO_HOOK_NOTICE + " Reinstall with: agentscan.py auto enable --notices-only")
 
     def last(step):
         return (state.get(step) or {}).get("last") or None
 
     running = tick_running()
 
-    return {"enabled": bool(auto["enabled"]), "share": bool(auto["share"]), "analyze": bool(auto["analyze"]),
+    return {"enabled": bool(auto["enabled"]), "notices_only": notices_only, "fallback": fallback_state,
+            "fallback_reason": fallback_reason, "warnings": warnings,
+            "share": bool(auto["share"]), "analyze": bool(auto["analyze"]),
             "consented_at": auto.get("consented_at") or "", "harness": auto.get("harness") or "",
             "harness_used": resolved, "harness_note": "" if resolved else where,
             "settings": dict((key, auto[key]) for key in ("min_interval_minutes", "analyze_min_new_sessions",
                                                           "analyze_max_age_hours", "analyze_max_sessions",
                                                           "analyze_timeout_minutes")),
-            "harnesses": hooks.overview(), "schedule": fallback, "tick_running": running,
+            "harnesses": rows, "schedule": fallback, "tick_running": running,
             "last_tick": state.get("last_tick") or None, "last_collect": last("collect"),
             "last_analysis": last("analysis"), "last_build": last("build"), "last_publish": last("publish"),
             "last_published": (state.get("publish") or {}).get("last_ok") or "",

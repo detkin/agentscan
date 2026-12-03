@@ -14,8 +14,10 @@ For a harness whose config folder exists, `auto enable` adds two entries:
 
 | When | Runs | Why |
 | --- | --- | --- |
-| A session starts | `<python> <repo>/scripts/agentscan.py auto notice --trigger NAME` | Prints at most one line when automatic mode needs the person (a stopped publish, a failing analysis). Silent and fast otherwise |
+| A session starts | `<python> <repo>/scripts/agentscan.py auto notice --trigger NAME` | Prints at most one line: when who can read the person's data changed, or when automatic mode needs them (a stopped publish, a failing analysis). At most once an hour it first looks at the vault for a change of readers (a few seconds at most, silent when offline), whether automatic mode is on or off. Silent and fast otherwise |
 | A session ends, or the closest event the harness has | `<python> <repo>/scripts/agentscan.py auto tick --detach --trigger NAME` | Starts a tick in the background and returns at once. The tick is throttled to one an hour, so an event that fires after every turn is cheap |
+
+`auto enable --notices-only` adds the first entry alone, for people who do not use automatic mode, and adds nothing in Cursor and Antigravity, where a hook has no documented way to show a line.
 
 `AGENTSCAN_HOME=...` is put in front when the person uses a non-default data root. The hourly scheduled entry (`schedule`, launchd or cron) runs `auto tick --trigger schedule --quiet` for every tool below that has no hook, and for any hook that does not fire.
 

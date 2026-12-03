@@ -14,6 +14,11 @@ What needs what:
   they have to agree.
 - Removing a reader and rotating a key need the current key too, to check the sealed holder list
   the next generation is wrapped to.
+- Recovering a scope whose key is lost (`recover`) needs no key at all, only push access. That is
+  why it is loud: the new generation is marked `recovered`, and every person's tool refuses to
+  encrypt to it until its owner has confirmed, under both policies (access.py).
+
+Every function takes `dry_run=True` to work out the result without writing anything.
 """
 
 import agecrypt
@@ -76,9 +81,10 @@ class _Staged(object):
 def _staged(function):
     """Run a grant against a staged vault and write everything at the end, or nothing."""
     def run(vault, *args, **kwargs):
+        dry_run = kwargs.pop("dry_run", False)
         stage = _Staged(vault)
         result = function(stage, *args, **kwargs)
-        result["changed"] = stage.apply()
+        result["changed"] = [] if dry_run else stage.apply()
         return result
     run.__doc__ = function.__doc__
     return run
@@ -93,8 +99,19 @@ def _need(ring, scope, generation, what):
         return
     why = "there is no reader key on this machine" if ring.identity is None else \
         "your reader key does not open generation %d of it" % generation
-    raise UserError("only a current reader of `%s` can %s (%s). Ask someone who reads `%s`, or `all`, to run "
-                    "this command." % (scope, what, why, scope))
+    who = "someone who reads `all`" if scope == ALL else "someone who reads `%s`, or a reader of `all`," % scope
+    raise UserError("only a current reader of `%s` can %s (%s). Ask %s to run this command."
+                    % (scope, what, why, who))
+
+
+def _own_public_key(ring):
+    """The public key of this machine's reader key, "" when there is none."""
+    if ring.identity is None:
+        return ""
+    try:
+        return ring.public_key or agecrypt.public_key(ring.identity)
+    except agecrypt.CryptError:
+        return ""
 
 
 def _may_create(ring, sdoc, scope):
@@ -107,6 +124,24 @@ def _may_create(ring, sdoc, scope):
     why = "there is no reader key on this machine" if ring.identity is None else "your reader key does not hold `all`"
     raise UserError("scope `%s` has no key yet, and only a current reader of `all` can create one (%s). Ask a "
                     "reader of `all` to run this command." % (scope, why))
+
+
+def _made(scope, generation):
+    """A `created` row. `previous_generation` is there when the scope had a key before that was retired:
+    what was published then is not readable with the new key."""
+    row = {"scope": scope, "generation": generation}
+    if generation > 1:
+        row["previous_generation"] = generation - 1
+    return row
+
+
+def _current_teams(sdoc):
+    return [team for team in scopekeys.names(sdoc) if team != ALL and scopekeys.current(sdoc, team)]
+
+
+NOT_THROUGH_ALL = ("Scope `%s` has a key that is not held through the new `all` key (it could not be opened here), "
+                   "so readers of `all` cannot add readers to it. A reader of `%s` fixes that with: agentscan.py "
+                   "readers rotate --scope %s")
 
 
 def _put_holder(holders, reader_slug, key):
@@ -175,6 +210,7 @@ def add(vault, name, email, key, scope):
                         "access: run `agentscan.py readers remove --email %s`, then add them again." % (email, email))
     ring = scopekeys.Keyring(vault, scopes_doc=sdoc, readers_doc=rdoc)
     new_slug = paths.person_slug(email)
+    mine = _own_public_key(ring)
     now, actor = jsonio.now_iso(), vault.actor()
     created, granted, notes = [], [], []
     for scope_name in _order(wanted):
@@ -191,17 +227,30 @@ def add(vault, name, email, key, scope):
             if scope_name != ALL and top:
                 changed.add(scopekeys.wrap_to_all(vault, scope_name, generation, secret, top["public_key"]))
             if scope_name == ALL:
-                # Team scopes made before `all` existed: wrap the ones the caller holds to the new key.
+                # Team scopes made before this `all` key: wrap the ones the caller holds to the new key.
+                through = set()
                 for (team, team_generation), team_secret in sorted(ring.secrets.items()):
-                    if team != ALL and not scopekeys.wrapped_to_all(vault, team, team_generation):
+                    now_current = team != ALL and (scopekeys.current(sdoc, team) or {}).get("generation") \
+                        == team_generation
+                    if team != ALL and (now_current or not scopekeys.wrapped_to_all(vault, team, team_generation)):
                         changed.add(scopekeys.wrap_to_all(vault, team, team_generation, team_secret,
                                                           entry["public_key"]))
-            created.append({"scope": scope_name, "generation": generation})
-            if new_slug not in ring.slugs and not (scope_name != ALL and top):
+                    if now_current:
+                        through.add(team)
+                notes += [NOT_THROUGH_ALL % (team, team, team) for team in _current_teams(sdoc)
+                          if team not in through]
+            created.append(_made(scope_name, generation))
+            also = " and readers of `all`" if scope_name != ALL and top else ""
+            if key == mine:
+                notes.append("Scope `%s` is new and its key is wrapped to your reader key (%s): you hold it and "
+                             "can add further readers to it%s." % (
+                                 scope_name, email, ", and so can readers of `all`" if also else ""))
+            elif not also:
                 notes.append("Scope `%s` is new and its key is wrapped to %s only: you do not hold it, so only "
-                             "%s%s can add further readers to it." % (
-                                 scope_name, email, email,
-                                 " and readers of `all`" if scope_name != ALL and top else ""))
+                             "%s can add further readers to it." % (scope_name, email, email))
+            else:
+                notes.append("Scope `%s` is new and its key is wrapped to %s and to the `all` key: %s%s can add "
+                             "further readers to it." % (scope_name, email, email, also))
         else:
             _need(ring, scope_name, entry["generation"], "grant it")
             for past in scopekeys.generations(sdoc, scope_name):
@@ -247,7 +296,7 @@ def add_scope(vault, scope):
         entry, secret = scopekeys.create(sdoc, name, actor, now)
         changed.add(scopekeys.write_holders(vault, name, entry["generation"], secret, []))
         changed.add(scopekeys.wrap_to_all(vault, name, entry["generation"], secret, top["public_key"]))
-        created.append({"scope": name, "generation": entry["generation"]})
+        created.append(_made(name, entry["generation"]))
     if created:
         changed.add(scopekeys.save(vault, sdoc))
     return {"created": created, "existing": existing, "changed": sorted(changed)}
@@ -266,7 +315,7 @@ def _rotate(vault, sdoc, ring, scope, actor, now, changed):
     if not holders and top is None:
         return {"scope": scope, "from_generation": entry["generation"], "generation": None, "retired": True,
                 "holders": []}
-    fresh, secret = scopekeys.create(sdoc, scope, actor, now)
+    fresh, secret = scopekeys.create(sdoc, scope, actor, now, successor=True)
     generation = fresh["generation"]
     ring.add(scope, generation, secret)
     for holder in holders:
@@ -305,10 +354,47 @@ def rotate(vault, scope):
     return {"rotated": rotated, "changed": sorted(changed)}
 
 
+def _left_without_holder(vault, sdoc, ring, held, gone):
+    """The scopes that removing reader `gone` would leave with nobody to hold them: a scope whose
+    sealed holder list has only them, with no `all` key above it that still has a holder."""
+    empty, all_goes = [], False
+    for scope in _order(held):
+        current = scopekeys.current(sdoc, scope)
+        if current is None or not ring.holds(scope, current["generation"]):
+            continue
+        holders = scopekeys.verified_holders(vault, scope, current["generation"],
+                                             ring.secret(scope, current["generation"]))
+        if any(h["reader"] != gone for h in holders):
+            continue
+        top = scopekeys.current(sdoc, ALL) if scope != ALL else None
+        if scope == ALL:
+            all_goes = True
+        elif top and not all_goes and scopekeys.wrapped_to_all(vault, scope, current["generation"]):
+            continue
+        empty.append(scope)
+    if all_goes:
+        # Team keys held only through `all` go with it.
+        for team in scopekeys.names(sdoc):
+            current = scopekeys.current(sdoc, team)
+            if team == ALL or team in empty or current is None or not ring.holds(team, current["generation"]):
+                continue
+            if not scopekeys.wrapped_to_all(vault, team, current["generation"]):
+                continue
+            holders = scopekeys.verified_holders(vault, team, current["generation"],
+                                                 ring.secret(team, current["generation"]))
+            if not any(h["reader"] != gone for h in holders):
+                empty.append(team)
+    return _order(empty)
+
+
 @_staged
-def remove(vault, email, rotate_keys=True):
+def remove(vault, email, rotate_keys=True, retire_scope=False):
     """Remove a reader: their entry, their wrapped copies, and (unless `rotate_keys` is off) the keys
     they held, which get a new generation wrapped to the readers who remain.
+
+    Removing the last holder of a scope that has no `all` key above it would retire the scope: nobody
+    could open what is published to it, and nobody added later could either. That is refused unless
+    `retire_scope` says it is meant.
 
     What was published before stays encrypted to the old generation. A removed reader who kept a
     copy of the vault and their key can still open that; they cannot open anything encrypted to
@@ -331,6 +417,20 @@ def remove(vault, email, rotate_keys=True):
         current = scopekeys.current(sdoc, scope)
         if current:
             _need(ring, scope, current["generation"], "remove a reader of it")
+    retiring = _left_without_holder(vault, sdoc, ring, held, gone)
+    if retiring and not retire_scope:
+        first, rest = retiring[0], retiring[1:]
+        raise UserError(
+            "%s is the last reader of `%s`%s. Removing them retires %s: people stop encrypting to %s, nobody "
+            "is left who can open what is already published to %s, and a reader added later cannot open it "
+            "either. Once a new key exists, each person's next publish re-encrypts their files to it, and "
+            "only then are they readable again.\nAdd the successor first (agentscan.py readers add --scope "
+            "%s), then remove this reader. To retire the scope anyway, run this again with --retire-scope."
+            % (email, first, " (and with it of %s)" % ", ".join("`%s`" % s for s in rest) if rest else "",
+               "those keys" if rest else "the key", "them" if rest else "it", "them" if rest else "it", first))
+    if retiring and not rotate_keys:
+        raise UserError("--no-rotate cannot leave `%s` with a key nobody holds; drop --no-rotate (with "
+                        "--retire-scope the scope is retired)" % retiring[0])
     now, actor, changed = jsonio.now_iso(), vault.actor(), set()
     for past in sdoc["scopes"]:
         scope, generation = past["scope"], past["generation"]
@@ -354,4 +454,118 @@ def remove(vault, email, rotate_keys=True):
     changed.add(readers.save(vault, rdoc))
     changed.add(scopekeys.save(vault, sdoc))
     return {"email": email, "held": _order(held), "rotated": rotated, "rotate": bool(rotate_keys),
-            "changed": sorted(changed)}
+            "retired": retiring, "changed": sorted(changed)}
+
+
+@_staged
+def recover(vault, scope, name, email, key):
+    """Start a new generation of a scope whose current key nobody can open any more, held by the
+    reader given. It needs no key, only push access, so it proves nothing about who ran it: the new
+    generation is marked `recovered` and every person's tool stops until its owner confirms.
+
+    Recovering `all` also starts a new generation of every team scope that only readers of `all`
+    held (wrapped to the lost `all` key, with no reader of its own): that key is lost with it. A
+    team scope that has a reader of its own keeps its key, which that reader still opens; its copy
+    for the lost `all` key is removed, and the team reader brings it back under `all` with a
+    rotation. Readers listed for a recovered scope lose that listing, because they hold no copy of
+    the new key.
+    What was encrypted to the lost generation stays unreadable; each person's next publish
+    re-encrypts their own files from the plaintext on their machine."""
+    wanted = readers.parse_scopes(scope)
+    if len(wanted) != 1:
+        raise UserError("recover one scope at a time: --scope all, or --scope TEAM")
+    scope = wanted[0]
+    email = (email or "").strip().lower()
+    key = (key or "").strip()
+    if not email:
+        raise UserError("the new holder needs an email")
+    if not agecrypt.is_public_key(key):
+        raise UserError("not an age public key (expected age1...): %s" % key)
+    if is_legacy(vault):
+        raise UserError("this vault lists readers in the earlier format and has no scope keys yet; run: "
+                        "agentscan.py readers migrate")
+    rdoc, sdoc = readers.load(vault), scopekeys.load(vault)
+    lost = scopekeys.current(sdoc, scope)
+    if lost is None:
+        raise UserError("scope `%s` has no current key, so there is nothing to recover; the next `agentscan.py "
+                        "readers add --scope %s` creates one" % (scope, scope))
+    ring = scopekeys.Keyring(vault, scopes_doc=sdoc, readers_doc=rdoc)
+    if ring.holds(scope, lost["generation"]):
+        raise UserError("the reader key on this machine opens the current key of `%s`, so nothing is lost. Add "
+                        "a reader with `agentscan.py readers add`, or replace the key with `agentscan.py "
+                        "readers rotate --scope %s`." % (scope, scope))
+    top = scopekeys.current(sdoc, ALL) if scope != ALL else None
+    if top is not None and scopekeys.wrapped_to_all(vault, scope, lost["generation"]):
+        raise UserError("a reader of `all` can still open or replace the key of `%s` (agentscan.py readers "
+                        "rotate --scope %s, or readers add). Only when the `all` key itself is lost: recover "
+                        "`all`, which also starts new generations for the team scopes held through it."
+                        % (scope, scope))
+    if top is not None:
+        _may_create(ring, sdoc, scope)
+    now, actor, changed, recovered = jsonio.now_iso(), vault.actor(), set(), []
+    new_slug = paths.person_slug(email)
+    teams, kept_teams = [], []
+    for team in (_current_teams(sdoc) if scope == ALL else []):
+        generation = scopekeys.current(sdoc, team)["generation"]
+        if not scopekeys.wrapped_to_all(vault, team, generation):
+            kept_teams.append(team)                      # was never held through `all`
+        elif scopekeys.holder_slugs(vault, team, generation):
+            kept_teams.append(team)                      # its own reader still opens it
+            rel = layout.scope_all_key(scopekeys.slug(team), generation)
+            vault.remove(rel)                            # the copy for the lost `all` key opens nothing now
+            changed.add(rel)
+        else:
+            teams.append(team)                           # only readers of `all` held it: lost too
+    listed_before = dict((name_, access_holders(vault, rdoc, name_, scopekeys.current(sdoc, name_)["generation"]))
+                         for name_ in [scope] + teams)
+    all_key = ""
+    for name_ in [scope] + teams:
+        old = scopekeys.current(sdoc, name_)
+        old["retired"], old["lost"] = now, True
+        fresh, secret = scopekeys.create(sdoc, name_, actor, now, successor=True)
+        fresh["recovered"] = True
+        generation = fresh["generation"]
+        if name_ == scope:
+            changed.add(scopekeys.wrap(vault, name_, generation, secret, new_slug, key))
+            changed.add(scopekeys.write_holders(vault, name_, generation, secret, [{"reader": new_slug, "key": key}]))
+            if scope == ALL:
+                all_key = fresh["public_key"]
+            elif top is not None:
+                changed.add(scopekeys.wrap_to_all(vault, name_, generation, secret, top["public_key"]))
+        else:
+            changed.add(scopekeys.write_holders(vault, name_, generation, secret, []))
+            changed.add(scopekeys.wrap_to_all(vault, name_, generation, secret, all_key))
+        recovered.append({"scope": name_, "from_generation": old["generation"], "generation": generation})
+    gone_scopes, dropped, kept = set([scope] + teams), [], []
+    existing = readers.find(rdoc, email)
+    for reader in rdoc["readers"]:
+        if reader["email"] == email:
+            continue
+        lost_here = sorted(set(reader["scopes"]) & gone_scopes)
+        left = [s for s in reader["scopes"] if s not in gone_scopes]
+        if lost_here:
+            dropped.append({"name": reader.get("name") or "", "email": reader["email"], "scopes": lost_here,
+                            "removed_entry": not left})
+        if left:
+            kept.append(dict(reader, scopes=left))
+    mine = [scope]
+    if existing and existing["key"] == key:
+        mine += [s for s in existing["scopes"] if s not in gone_scopes]
+    elif existing:
+        dropped.append({"name": existing.get("name") or "", "email": email,
+                        "scopes": sorted(set(existing["scopes"]) - set([scope])), "removed_entry": False,
+                        "key_replaced": True})
+    rdoc = readers.upsert({"schema_version": 1, "readers": kept},
+                          name if (name or "").strip() or not existing else existing["name"], email, key, mine)
+    changed.add(readers.save(vault, rdoc))
+    changed.add(scopekeys.save(vault, sdoc))
+    apart = kept_teams
+    return {"scope": scope, "holder": email, "recovered": recovered, "dropped": dropped,
+            "holders_before": listed_before, "not_through_all": apart,
+            "notes": [NOT_THROUGH_ALL % (team, team, team) for team in apart], "changed": sorted(changed)}
+
+
+def access_holders(vault, rdoc, scope, generation):
+    """Emails (or slugs, when unlisted) of whoever has a wrapped copy of one generation."""
+    listed = dict((paths.person_slug(r["email"]), r["email"]) for r in rdoc["readers"])
+    return [listed.get(s, s) for s in scopekeys.holder_slugs(vault, scope, generation)]

@@ -218,7 +218,7 @@ class SharePublishGitTest(support.ShareCase):
         sam_key, sam_public = self.new_key("sam")
         self.add_reader("Sam Roe", "sam@example.com", sam_public, "all")
         self.assertFalse(self.publish(self.home_b)["committed"])           # an addition never blocks
-        self.run_json("readers", "remove", "--email", "sam@example.com", home=self.home_r)
+        self.run_json("readers", "remove", "--email", "sam@example.com", "--yes", home=self.home_r)
         head = self.head()
         code, out, err = self.cli("share", "publish", "--yes", "--json", home=self.home_b)
         self.assertEqual((code, out), (2, ""))
@@ -309,7 +309,7 @@ class SharePublishGitTest(support.ShareCase):
         self.assertEqual(sorted(e["target"] for e in events if e["event"] == "share.publish"), [BO, CY])
 
     def test_a_git_vault_with_no_covering_reader_refuses(self):
-        self.run_json("readers", "remove", "--email", "rae@example.com", home=self.home_r)
+        self.run_json("readers", "remove", "--email", "rae@example.com", "--retire-scope", home=self.home_r)
         self.run_json("readers", "confirm", home=self.home_b)
         head = self.head()
         code, _, err = self.cli("share", "publish", "--yes", home=self.home_b)

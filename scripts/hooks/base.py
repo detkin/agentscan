@@ -37,6 +37,28 @@ HOOKED, PRESENT, ABSENT = "hooked", "present", "absent"
 # Harnesses whose hooks must print JSON on stdout (see docs/HOOKS.md); `auto tick` and `auto notice`
 # print `{}` for these when they have nothing to say.
 JSON_STDOUT = ("gemini", "qwen", "antigravity", "cursor", "copilot")
+# Harnesses with no documented way for a hook to show the person a line. A session-start hook
+# there could tell nobody anything, so `auto enable --notices-only` installs none.
+CANNOT_SHOW = ("cursor", "antigravity")
+NOTICE, TICK = "notice", "tick"
+# Which of a harness's events are installed and expected: None for all of them (automatic mode),
+# or a tuple of verbs. `--notices-only` sets it to ("notice",) through `only()`.
+VERBS = None
+
+
+class only(object):
+    """`with only(("notice",)):` limits every harness to the events with these verbs."""
+
+    def __init__(self, verbs):
+        self.verbs = tuple(verbs) if verbs else None
+
+    def __enter__(self):
+        global VERBS  # noqa: PLW0603
+        self.before, VERBS = VERBS, self.verbs
+
+    def __exit__(self, *_exc):
+        global VERBS  # noqa: PLW0603
+        VERBS = self.before
 
 
 def home():
@@ -201,8 +223,12 @@ class Harness(object):
 
     # --- the interface ---
 
+    def active_events(self):
+        """The (event, verb) pairs to install: all of them, or those `only()` allows."""
+        return tuple((event, verb) for event, verb in self.events if VERBS is None or verb in VERBS)
+
     def entries(self):
-        return [{"event": event, "command": command_line(verb, self.name)} for event, verb in self.events]
+        return [{"event": event, "command": command_line(verb, self.name)} for event, verb in self.active_events()]
 
     def by_hand(self):
         doc = {}
@@ -391,7 +417,8 @@ class OwnFile(Harness):
         found["state"] = PRESENT
         text = read_text(self.path())
         if text is not None and self._is_our_file(text):
-            found.update(state=HOOKED, events=sorted(event for event, _verb in self.events), note=self.note)
+            found.update(state=HOOKED, events=sorted(event for event, _verb in self.active_events()),
+                         note=self.note)
             if text != dump_json(self.document()):
                 found["note"] = ("the entries point at another checkout, interpreter or data root; "
                                  "run: agentscan.py auto enable")

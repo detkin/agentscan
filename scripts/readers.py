@@ -10,6 +10,7 @@ import json
 import agecrypt
 import jsonio
 import schema
+import teams as team_names
 from errors import UserError
 from vault import layout
 
@@ -31,6 +32,10 @@ def _from_legacy(doc):
             entry = dict(entry)
             scope = entry.pop("scope")
             entry["scopes"] = [ALL] if scope == ALL else sorted(scope) if isinstance(scope, list) else []
+        if isinstance(entry, dict) and isinstance(entry.get("scopes"), list):
+            # Scope names in one spelling (teams.py), so a file from before that rule keeps working.
+            if all(isinstance(s, str) for s in entry["scopes"]):
+                entry = dict(entry, scopes=team_names.stored_list(entry["scopes"]))
         entries.append(entry)
     return dict(doc, readers=entries), legacy
 
@@ -61,17 +66,30 @@ def save(vault, doc):
     return layout.READERS
 
 
-def parse_scopes(text):
-    """`all` -> ["all"]; `platform,web` -> ["platform", "web"] (sorted, unique). `all` beside teams is `all`."""
+def typed_scopes(text):
+    """The scope names as typed, in order: `Platform, web` -> ["Platform", "web"]."""
     if isinstance(text, list):
-        names = [t.strip() for t in text if t and t.strip()]
-    else:
-        names = [t.strip() for t in (text or "").split(",") if t.strip()]
+        return [t.strip() for t in text if t and t.strip()]
+    return [t.strip() for t in (text or "").split(",") if t.strip()]
+
+
+def parse_scopes(text):
+    """`all` -> ["all"]; `Platform, web` -> ["platform", "web"] (normalized as teams.py says, sorted,
+    unique). `all` beside teams is `all`. A name that cannot be a team is a UserError."""
+    names = typed_scopes(text)
     if not names:
         raise UserError("scope must be `all` or a comma-separated list of teams")
-    if ALL in [n.lower() for n in names]:
+    if ALL in [team_names.fold(n) for n in names]:
         return [ALL]
-    return sorted(set(names))
+    return sorted(set(team_names.normalize(n) for n in names))
+
+
+def scope_renames(text):
+    """[(typed, stored)] for the scope names in `text` that are stored in another spelling."""
+    names = typed_scopes(text)
+    if ALL in [team_names.fold(n) for n in names]:
+        return [(n, ALL) for n in names if n != ALL and team_names.fold(n) == ALL]
+    return sorted(set((n, team_names.fold(n)) for n in names if n != team_names.fold(n)))
 
 
 def find(doc, email):
@@ -90,7 +108,7 @@ def upsert(doc, name, email, key, scopes):
         raise UserError("a reader needs an email")
     if not agecrypt.is_public_key(key):
         raise UserError("not an age public key (expected age1...): %s" % key)
-    scopes = sorted(set(scopes))
+    scopes = team_names.stored_list(scopes)
     if not scopes:
         raise UserError("scope must be `all` or a comma-separated list of teams")
     entry = {"name": (name or "").strip(), "email": email, "key": key, "scopes": scopes}

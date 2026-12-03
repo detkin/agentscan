@@ -37,7 +37,7 @@ def install(args):
 def status(args):
     result = schedule.status()
     if not result["supported"]:
-        lines = ["Scheduling is not supported on this platform (%s)." % result["platform"]]
+        lines = ["Scheduling is not available on this machine: %s." % result["unsupported_reason"]]
     elif not result["installed"]:
         lines = ["No schedule installed. Install one with: agentscan.py schedule install"]
     else:

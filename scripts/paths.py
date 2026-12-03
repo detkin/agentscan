@@ -164,6 +164,11 @@ def seen_readers_file():
     return cache("seen-readers.json")
 
 
+def readers_watch_file():
+    """When `auto notice` last looked at the vault for reader changes (at most once an hour)."""
+    return cache("readers-watch.json")
+
+
 def reader_cache(*parts):
     return cache("reader", *parts)
 

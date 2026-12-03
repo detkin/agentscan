@@ -253,6 +253,15 @@ def reader_lines(views):
     return ["  %s <%s>, who reads %s" % (r["name"] or "?", r["email"], scope_text(r["scopes"])) for r in views]
 
 
+def _where_told():
+    """Where this person hears that a reader was added, said for what is installed on this machine."""
+    import hooks  # noqa: PLC0415
+    if hooks.notice_hooks():
+        return "here and at the start of your next coding-agent session."
+    return ("here, when you publish, and when you next run an agentscan mode. No session-start hook is "
+            "installed, so not at session start: `agentscan.py auto enable --notices-only` adds one.")
+
+
 def audience_lines(result):
     """Who can read it, and what everyone else can see."""
     vault, who = result["vault"], result["readers"]
@@ -267,7 +276,7 @@ def audience_lines(result):
                   % holder for holder in result.get("unlisted_holders") or []]
         lines.append("  Nobody else can open the files, including teammates with access to the vault.")
         lines.append("  The vault's owners can add a reader without asking you. A new reader can open everything "
-                     "you have published, and you are told here and at your next session.")
+                     "you have published, and you are told %s" % _where_told())
     else:
         lines.append("  No reader covers you. In this folder vault the files are stored unencrypted: anyone who "
                      "can open the folder can read them.")

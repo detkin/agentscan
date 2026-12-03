@@ -104,6 +104,17 @@ def run_checks():
             status, detail, view = scope_key_check(vault)
             add("scope-keys", status, detail)
             checks[-1]["history"] = view["history"]
+            single = [access.single_holder_text(row) for row in view["scopes"] if row.get("single_holder")]
+            add("scope-holders", WARN if single else OK,
+                "; ".join(single) or "every scope has a second holder, or is held through `all`")
+            notes = access.team_notes(vault, config.teams(cfg))
+            near = access.roster_team_notes(vault)
+            notes += ["roster team `%s` (%s) is spelled almost like scope `%s`: if they are one team, the people "
+                      "on it are not covered by that key until they set the same name (agentscan.py config set "
+                      "--team %s, then vault join)" % (row["team"], ", ".join(row["people"]), row["scope"],
+                                                       row["scope"]) for row in near]
+            add("team-names", WARN if notes else OK, "; ".join(notes) or "team names and scope names agree")
+            checks[-1]["near_misses"] = near
         except UserError as exc:
             add("scope-keys", FAIL, str(exc))
         if vault.kind == "path":

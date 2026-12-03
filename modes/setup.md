@@ -11,6 +11,7 @@ For everyone, once per machine. Sets the profile and sharing preference, creates
 
 - Run `config show --json`. If `identity.email` is already set, show the identity and ask whether to keep it.
 - Otherwise ask for: work email, name, role, and the teams they are on (team names decide which team keys their files are encrypted to, and so which team-scoped readers can open them: use the names the rest of the team uses).
+- Team names are stored in one spelling: lowercase, with a hyphen for each run of spaces. `Platform` and `platform` are one team; `Data Platform` is stored as `data-platform`. When `team_renames` in the output is not empty, tell the user how each name was stored. A name with other characters than letters, digits, `-` and `_`, and the name `all`, are refused with exit 1: ask for another.
 - Tell the user the email becomes their folder name in the vault (`ann.lee@example.com` becomes `ann-lee-example-com`) and cannot change after a vault is configured.
 - Run `config set --email E --name N --role R --team T1 T2 --json`.
 
@@ -42,7 +43,9 @@ Ask which of these applies. Do not guess.
 - A git vault must be a private repository the user can push to. For `vault init` it may be empty. Never create the repository or change its settings yourself; ask the user to.
 - After `vault init` on a git vault, tell the user:
   - Read them the `Protect readers.json and keys/` line the command printed, and say why: only readers ever write to those two places, and under the vault's default policy whoever can push a change to `keys/` decides who can read what people publish from then on. `.github/CODEOWNERS` in the vault has the steps for a GitHub push ruleset. Never change repository settings yourself.
+  - If `default_branch_problem` in the output is not empty, read it to the user as it is. The repository was created with a default branch other than `main`; the text has the command for a server they manage, or says to set the default branch to `main` at their hosting service. Do not run it for them and do not change the repository.
   - The vault has no readers yet, and a git vault refuses a publish with no reader. The first reader creates the vault's `all` key: `readers keygen`, then `readers add --scope all` for themselves (the `readers` mode). If the first reader is someone else, only that person can add further readers afterwards. Say so.
+  - A vault with one reader of `all` depends on one key file. Tell the owner to add a second reader of `all` soon and to back up `keys/reader.key`; `doctor` and `readers list` warn until they do.
   - If the company has teams whose leads will read later, offer `readers add-scope --scope team1,team2` once the `all` key exists, so those leads can read back to this day when they are added.
   - Ask the owner once how key changes should reach people: `notify` (the default: a rotated key is accepted and every person is told who rotated it) or `confirm` (every person's next publish waits until they confirm). Set it with `vault policy --readers-changes notify|confirm`. `modes/readers.md` has the trade to explain. Adding a reader never asks anyone under either.
 - If `vault init` reports `"created": false`, the vault already existed. Show its `readers` and treat it like a join: the user confirms in the `readers` mode before sharing anything. If it reports `"legacy_readers": true`, a reader has to run `readers migrate` first.
@@ -60,8 +63,14 @@ After `vault join`, show the user, from the command's JSON:
 After a join, say these things plainly, in this order:
 
 - These are the people who can open what you publish today.
-- The vault's owners can add a reader later without asking you. A new reader can open everything you have published, not only what comes after. You will be told at your next session, and `share show` always lists who can read.
+- The vault's owners can add a reader later without asking you. A new reader can open everything you have published, not only what comes after. `share show` always lists who can read. How soon you hear about a change depends on step 6: with a session-start hook, at the start of your next coding-agent session; with no hook, at your next `share show`, publish, or run of any agentscan mode.
 - If a reader is removed, the keys are replaced. You will be told who did it. With `readers_changes` `confirm`, your next publish waits until you have looked.
+- If a key is ever lost and replaced without the old one (`readers recover`), your tool always waits for your confirmation, whatever the policy, and tells you who did it.
+
+Also from the join output:
+
+- `teams` is how the user's team names were stored. If `team_renames` is not empty, say how each name was stored.
+- Read out each line of `team_notes`. One says a team of theirs has no key while other teams do: they are then readable only through `all`, and a reader of that team would not see them. Another says their team's name is one or two characters away from a team that has a key: ask whether it is a misspelling, and if so fix it with `config set --team ...` and run `vault join` again.
 
 Ask whether the readers are who they expected. If not, tell them not to run `share` and to raise it with the vault's owner.
 
@@ -74,21 +83,28 @@ Explain in plain words, all of it, before asking:
 - **It collects** after a coding-agent session ends and once an hour. Raw sessions and prompt text stay on this machine.
 - **It analyzes** new sessions by running their coding agent in the background. That uses their model quota or tokens without them watching.
 - **It publishes on its own** to the named readers, after the same privacy gate. List the readers by name and email, from `readers_who_can_read_you` in `readers list --json`.
-- **Readers can be added without asking them.** A new reader can open what they already published. They are told at their next session.
+- **Readers can be added without asking them.** A new reader can open what they already published. They are told at their next session start, by the hook this installs.
 - **What gets stopped waits for them.** Anything the gate finds stops publishing. So does a replaced key when the vault's policy is `confirm`. A stop is shown to them at their next session.
 - **Sensitive sessions are held back by the agent's judgment**, with "when unsure, sensitive". Nobody reviews each publish, so they are trusting that judgment.
 - **Teammates can see that they publish, and when.** Not what.
 - **How to turn it off:** `auto disable`. **How to see what was sent:** `share show`, `auto log`.
 
-Then offer three choices and record the answer with the command:
+Then offer four choices and record the answer with the command:
 
 | Choice | Command |
 | --- | --- |
 | Full automatic: collect, analyze, share | `auto enable --share on --analyze on --json` |
 | Collect and analyze only: they still read `share show` and approve each publish | `auto enable --share off --analyze on --json` |
-| Off: they run `collect`, `analyze` and `share` themselves | nothing (`auto disable --json` if it was on) |
+| Off, but tell me at session start when who can read my data changes. This is what "off" means unless they say otherwise | `auto enable --notices-only --json` |
+| Off, with no hooks at all | nothing (`auto disable --json` if anything was installed) |
 
-- Before either `auto enable`, run the same command with `--dry-run` and show `changes` and `schedule.entry`: the exact entries it would add to their coding agents' settings and to their crontab or LaunchAgents folder. Then run it for real on a clear yes.
+What "off, but tell me" installs, to say before running it: one session-start entry in the settings of each coding agent that can show a hook's line. It runs `auto notice`, which looks at the vault at most once an hour, takes a few seconds at most, stays silent when offline, and prints one line when a reader was added or removed or a key changed. It installs no session-end entry and no hourly job. Nothing is collected, analyzed or published. `auto disable` removes it.
+
+When the user says "off", install the third choice after telling them what it adds, unless they decline hooks. If they decline, install nothing and say truthfully where they will hear about a change of readers: at their next `share show`, their next publish, or the next time they run any agentscan mode, because the router's Session start step runs `auto notice`. Not at session start.
+
+- Before any `auto enable`, run the same command with `--dry-run` and show `changes` and, for the first two choices, `schedule.entry`: the exact entries it would add to their coding agents' settings and to their crontab or LaunchAgents folder. Then run it for real on a clear yes.
+- `auto enable --notices-only` exits 1 when no session-start hook could be installed (no coding agent with a hook mechanism that can show a line, such as a machine with only Cursor). Read out the `warnings` and say the same thing as for "no hooks at all".
+- After either of the first two, read `fallback` in the result. `unavailable` means the hourly job could not be installed (`fallback_reason` says why, for example no `crontab` command). Read out each line of `warnings`: sessions in tools without a hook are then not collected until the user runs `auto run` or `collect`. The command exits 1, and turns nothing on, only when no hook could be installed either.
 - "Full automatic" needs keys the user's tool accepts (nothing waiting for `readers confirm`) and at least one reader who covers them. If the vault has no reader yet (a new team vault), offer "collect and analyze only" now and say sharing can be turned on later in the `auto` mode.
 - `--share on` is the user's standing consent to publish without review. Pass it only on an explicit choice of "full automatic", never on "sure, set it up".
 - Relay each `note` in `changes`. Codex runs the new hook only after the user has trusted it with `/hooks` inside Codex. A change with `"action": "refused"` was not made; the note has the text to add by hand.

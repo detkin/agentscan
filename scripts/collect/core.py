@@ -162,6 +162,14 @@ _BUILD_RX = re.compile(r"\b(go build|cargo build|npm run build|yarn build|pnpm b
                        r"bazel build|mvn (-\S+ )*package|gradle(w)? build|docker build|tsc -b|bun build)\b")
 _COMMIT_RX = re.compile(r"\bgit commit\b")
 _PR_RX = re.compile(r"\bgh pr create\b|\bgh pr merge\b")
+# The names GitHub's MCP server gives the same two actions (`mcp__github__create_pull_request`).
+_PR_MCP_TOOLS = ("create_pull_request", "merge_pull_request")
+
+
+def mcp_pr(name):
+    """True for an MCP tool call that opens or merges a pull request."""
+    low = (name or "").lower()
+    return any(part in low for part in _PR_MCP_TOOLS)
 
 
 def shell_kind(cmd):
@@ -438,6 +446,10 @@ class Session:
             self.skills[detail] += 1
         elif kind == "mcp":
             self.mcp[detail] += 1
+            if mcp_pr(name):
+                # Counted with `gh pr create` and `gh pr merge`; the work kind says where it came from.
+                self.signals["pr"] += 1
+                kind = "mcp:pr"
         elif kind == "subagent":
             self.signals["subagent"] += 1
         elif kind == "plan":

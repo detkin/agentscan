@@ -61,6 +61,9 @@ TOKEN_KEYS = ("input", "output")      # cache_read and cache_create are delibera
 # signal name -> the work kind it is recounted from
 WORK_SIGNALS = (("test", "bash:test"), ("build", "bash:build"), ("commit", "bash:commit"), ("pr", "bash:pr"),
                 ("subagent", "subagent"), ("plan_mode", "plan"), ("todo", "todo"))
+# A pull request opened or merged through an MCP server is recorded by the collector as this work
+# kind. It counts toward the `pr` signal and, everywhere else, is an `mcp` call like any other.
+MCP_PR, MCP = "mcp:pr", "mcp"
 SLASH_SIGNALS = (("clear", "/clear"), ("compact", "/compact"))
 THREAD_ONLY_SIGNALS = ("interrupt", "clear", "compact")
 _TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
@@ -273,6 +276,10 @@ def build_thread(thread, rows, person):
             for kind, count in (prompt.get("work") or {}).items():
                 mix[fold(kind)] = mix.get(fold(kind), 0) + count
         mixes.append(mix)
+    mcp_prs = [mix.pop(MCP_PR, 0) for mix in mixes]
+    for mix, count in zip(mixes, mcp_prs):
+        if count:
+            mix[MCP] = mix.get(MCP, 0) + count
 
     names = {"skill": sorted(thread.get("skills") or {}), "mcp": sorted(thread.get("mcp_servers") or {})}
     withheld = {kind: any(row["sensitivity"] == "sensitive" and mix.get(kind) for row, mix in zip(rows, mixes))
@@ -285,6 +292,7 @@ def build_thread(thread, rows, person):
     for i, row in enumerate(rows):
         mix, span = mixes[i], spans[i]
         signals = {name: mix.get(kind, 0) for name, kind in WORK_SIGNALS}
+        signals["pr"] += mcp_prs[i]
         for name, command in SLASH_SIGNALS:
             signals[name] = sum(1 for p in span if _slash(p) == command)
         if row["ordinal"] == 1:
@@ -391,6 +399,10 @@ def build(since=None, write=True):
            "written": False, "episodes": 0, "ok": 0, "sensitive": 0, "threads": 0, "periods": [],
            "problems": problems, "unanalyzed": unanalyzed, "partial": partial}
     if problems:
+        return doc
+    if not rows:
+        # Nothing has been analyzed (or the analysis file is empty): there is nothing to build, and an
+        # episodes file from an earlier build is left as it is.
         return doc
     episodes = []
     for thread in sorted(by_thread, key=lambda h: (threads[h].get("started") or "", h)):
