@@ -165,6 +165,12 @@ class RedactTest(TempHomeCase):
         self.assertEqual(core.redact("git clone https://bob:pw@example.org/x.git"),
                          "git clone https://[REDACTED]@example.org/x.git")
         self.assertEqual(core.redact("nothing secret here"), "nothing secret here")
+        aws_example = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"  # AWS's documented example secret
+        self.assertEqual(core.redact("key %s ok" % aws_example), "key [REDACTED] ok")
+        self.assertEqual(core.redact("the secret is s3cr3tvalue, thanks"), "the secret is [REDACTED], thanks")
+        sha = "0f4e297332f5e6130f4e297332f5e6130f4e2973"
+        self.assertEqual(core.redact("commit %s" % sha), "commit %s" % sha)
+        self.assertEqual(core.redact("the token is short"), "the token is short")
 
     def test_scrub_prompt_unwraps_and_drops_injected_context(self):
         self.assertEqual(core.scrub_prompt("<system-reminder>x</system-reminder>  do it "), "do it")

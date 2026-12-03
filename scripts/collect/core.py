@@ -22,6 +22,12 @@ REDACTION_RULES = [
     ("sk-key", re.compile(r"sk-[A-Za-z0-9_-]{16,}"), _PLACEHOLDER),
     ("github-token", re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"), _PLACEHOLDER),
     ("aws-access-key-id", re.compile(r"AKIA[0-9A-Z]{16}"), _PLACEHOLDER),
+    # A standalone 40-character token mixing upper case, lower case and digits, the shape of an AWS
+    # secret access key. A git commit hash is lower-case hex and is left alone.
+    ("aws-secret-access-key",
+     re.compile(r"(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[a-z])(?=[A-Za-z0-9/+]*[0-9])"
+                r"[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])"),
+     _PLACEHOLDER),
     ("slack-token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), _PLACEHOLDER),
     ("google-api-key", re.compile(r"AIza[0-9A-Za-z_-]{35}"), _PLACEHOLDER),
     ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), _PLACEHOLDER),
@@ -33,6 +39,11 @@ REDACTION_RULES = [
      re.compile(r'(?i)("[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|CREDENTIAL|PRIVATE_?KEY)'
                 r'[A-Z0-9_]*"\s*:\s*)"[^"]*"'),
      r'\1"' + _PLACEHOLDER + '"'),
+    # "the secret is ...", "password: ...": a value someone typed after naming it.
+    ("secret-phrase",
+     re.compile(r"(?i)\b((?:secret|password|passwd|passphrase|token|api key|access key)\s+(?:is|=|:)\s+)"
+                r"(?!\[REDACTED)[^\s,;]{8,}"),
+     r"\1" + _PLACEHOLDER),
     ("secret-assignment-env",
      re.compile(r"(?i)\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|CREDENTIAL|PRIVATE_?KEY)"
                 r"[A-Z0-9_]*=)[^\s\"']+"),
