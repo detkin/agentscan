@@ -4,12 +4,17 @@ were installed (VS Code, Cursor, Windsurf, Kiro, VSCodium). The Cline CLI uses ~
 
 ui_messages.json is a list of {ts, type: say|ask, say|ask: <subtype>, text}. The first
 say:text is the task; say:user_feedback is a later prompt; tool use arrives as ask|say "tool"
-(text is JSON with a "tool" key), "command" (text is the shell command) or "use_mcp_server"."""
+(text is JSON with a "tool" key), "command" (text is the shell command) or "use_mcp_server".
+
+Roo Code's orchestrator starts subtasks in task folders of their own; a subtask's
+history_item.json names its parentTaskId, and its first say:text is the instruction the parent
+wrote. Subtasks are folded into the task that started them."""
 
 import json
 import os
 
 from collect.core import Session, app_data_dirs, home, mtime, parse_ts, read_json
+from collect.lineage import Lineage
 
 _EXTENSIONS = {
     "saoudrizwan.claude-dev": "cline",
@@ -66,14 +71,27 @@ def _task(path, tid, source):
     return s
 
 
+def _parent_task(task_dir):
+    item = read_json(os.path.join(task_dir, "history_item.json"))
+    return (item.get("parentTaskId") or "") if isinstance(item, dict) else ""
+
+
 def collect_cline(since):
     out = []
     for root, source in _task_roots():
+        lineage = Lineage()
+        for tid in sorted(os.listdir(root)):
+            lineage.know(tid, _parent_task(os.path.join(root, tid)))
         for tid in sorted(os.listdir(root)):
             path = os.path.join(root, tid, "ui_messages.json")
             if not os.path.isfile(path) or (mtime(path) or since) < since:
                 continue
             s = _task(path, tid, source)
-            if s is not None:
-                out.append(s)
+            if s is None:
+                continue
+            if tid in lineage.parent:
+                lineage.add_child(s, "subtask")
+            else:
+                lineage.add(s)
+        out += lineage.sessions()
     return out

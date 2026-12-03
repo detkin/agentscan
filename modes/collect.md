@@ -69,7 +69,7 @@ Then offer the next step: `analyze`.
 | `droid` | Factory Droid | `~/.factory/sessions` |
 | `goose` | Goose | `~/.local/share/goose/sessions/sessions.db` |
 
-Forks and sub-agents are counted once. A Claude Code or Codex fork starts with a copy of its parent's history; the copy is left out when the parent's own file is on disk, so each prompt belongs to the session it was typed in. Codex sub-agents and Cowork's dispatched children are folded into the session that started them, as Claude Code's sub-agents are. Other tools may have the same kind of copy and are not yet handled.
+Forks, resumes and sub-agents are counted once (`scripts/collect/lineage.py`). A fork or branch that starts with a copy of its parent's history (Claude Code, Codex, Qwen, OpenCode, Goose, Factory Droid, Copilot) has the copy left out when the parent's own record is on disk, so each prompt belongs to the session it was typed in. Sub-agents, dispatched tasks, subtasks and best-of-N attempts (Claude Code, Codex, Cowork, Gemini, Qwen, OpenCode, Goose, Roo Code, Cursor) are folded into the session that started them as sub-agent work, never counted as a person's session. Only Claude Code, Codex and Cowork were checked against real stores; the rest follow the vendors' source or docs, and Copilot's fork format is not documented, so it is matched by request ids.
 
 One source id can write threads under more than one name. `copilot` writes `copilot-cli`, `copilot-vscode` and `copilot-chat`; `cursor` writes `cursor` and `cursor-agent`. The summary lists the names it wrote.
 

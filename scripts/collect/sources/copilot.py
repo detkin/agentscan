@@ -7,13 +7,18 @@
 - VS Code chat (Code, Code - Insiders, VSCodium):
   User/workspaceStorage/<hash>/chatSessions/*.jsonl, a journal where kind 0 sets the root,
   kind 1 sets a value at path k and kind 2 appends to the array at path k; older sessions are
-  flat *.json. Plus User/globalStorage/emptyWindowChatSessions/."""
+  flat *.json. Plus User/globalStorage/emptyWindowChatSessions/.
+
+Both can fork a session from a checkpoint into a new one that keeps the history. How the copy is
+stored is not documented, so a request (VS Code) or event (CLI) whose id an earlier session
+already holds is left to that session."""
 
 import json
 import os
 import re
 
 from collect.core import Session, app_data_dirs, home, iter_jsonl, mtime, parse_ts
+from collect.lineage import Lineage
 
 _EDITORS = ("Code", "Code - Insiders", "VSCodium")
 
@@ -30,11 +35,7 @@ def _yaml_value(path, key):
     return ""
 
 
-def _cli(since):
-    out = []
-    root = os.path.join(home(), ".copilot", "session-state")
-    if not os.path.isdir(root):
-        return out
+def _cli_files(root, since):
     for name in sorted(os.listdir(root)):
         p = os.path.join(root, name)
         if os.path.isdir(p):
@@ -43,12 +44,28 @@ def _cli(since):
             path, sid, ws = p, name[:-6], ""
         else:
             continue
-        if not os.path.isfile(path) or (mtime(path) or since) < since:
-            continue
+        if os.path.isfile(path) and (mtime(path) or since) >= since:
+            yield path, sid, ws
+
+
+def _cli(since):
+    root = os.path.join(home(), ".copilot", "session-state")
+    if not os.path.isdir(root):
+        return []
+    files = list(_cli_files(root, since))
+    lineage = Lineage()
+    for path, sid, _ws in files:
+        events = list(iter_jsonl(path))
+        started = next((parse_ts(e.get("timestamp")) for e in events if e.get("timestamp")), None)
+        for e in events:
+            lineage.claim(e.get("id"), sid, started)
+    for path, sid, ws in files:
         client = _yaml_value(ws, "client_name") if ws else ""
         source = "copilot-vscode" if "vscode" in client else "copilot-cli"
         s = Session(sid, source, project=_yaml_value(ws, "cwd") if ws else "")
         for e in iter_jsonl(path):
+            if lineage.copied(lineage.owner(e.get("id")), sid):
+                continue
             ts = parse_ts(e.get("timestamp"))
             data = e.get("data") if isinstance(e.get("data"), dict) else {}
             t = e.get("type")
@@ -70,8 +87,8 @@ def _cli(since):
                 s.touch(ts)
             else:
                 s.touch(ts)
-        out.append(s)
-    return out
+        lineage.add(s)
+    return lineage.sessions()
 
 
 def _path(k):
@@ -135,13 +152,13 @@ def replay_journal(path):
     return root
 
 
-def _chat_session(data, sid, project):
+def _chat_session(data, sid, project, lineage):
     s = Session(data.get("sessionId") or sid, "copilot-chat", project=project)
     created = parse_ts(data.get("creationDate"))
     s.touch(created)
     clock = created
     for req in data.get("requests") or []:
-        if not isinstance(req, dict):
+        if not isinstance(req, dict) or lineage.copied(lineage.owner(req.get("requestId")), s.id):
             continue
         ts = parse_ts(req.get("timestamp")) or clock
         clock = ts or clock
@@ -179,7 +196,7 @@ def _workspace_folder(ws_dir):
 
 
 def _vscode(since):
-    out = []
+    found = []  # (data, file stem, project)
     for editor in _EDITORS:
         for base in app_data_dirs(editor):
             user = os.path.join(base, "User")
@@ -209,8 +226,15 @@ def _vscode(since):
                     else:
                         continue
                     if isinstance(data, dict):
-                        out.append(_chat_session(data, os.path.splitext(name)[0], project))
-    return out
+                        found.append((data, os.path.splitext(name)[0], project))
+    lineage = Lineage()
+    for data, stem, _project in found:
+        for req in data.get("requests") or []:
+            if isinstance(req, dict):
+                lineage.claim(req.get("requestId"), data.get("sessionId") or stem, parse_ts(data.get("creationDate")))
+    for data, stem, project in found:
+        lineage.add(_chat_session(data, stem, project, lineage))
+    return lineage.sessions()
 
 
 def collect_copilot(since):

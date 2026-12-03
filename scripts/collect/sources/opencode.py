@@ -12,6 +12,7 @@ import json
 import os
 
 from collect.core import Session, SqliteSnapshot, mtime, parse_ts, read_json, warn, xdg_data
+from collect.lineage import Lineage
 
 
 def _loads(v):
@@ -22,50 +23,51 @@ def _loads(v):
     return out if isinstance(out, dict) else {}
 
 
-def _add_part(s, part, ts, is_user, sub):
+def _add_part(s, part, ts, is_user):
     if part.get("synthetic"):
         return
     t = part.get("type")
-    if t == "text" and is_user and not sub:
+    if t == "text" and is_user:
         s.add_prompt(part.get("text") or "", ts)
     elif t == "tool":
         state = part.get("state") if isinstance(part.get("state"), dict) else {}
-        s.add_tool(part.get("tool") or part.get("name") or "", state.get("input"), subagent=sub, ts=ts)
+        s.add_tool(part.get("tool") or part.get("name") or "", state.get("input"), ts=ts)
 
 
 class _Tree:
-    """Root sessions with their child (sub-agent) sessions folded in."""
+    """Sessions of one store: a child (sub-agent) session is folded into its parent, at any depth.
+    A fork names the session it copied (fork_session_id) and holds that session's messages with
+    their original times, older than the fork itself: those are left to the original."""
 
     def __init__(self):
-        self.meta = {}      # id -> (parent, directory, created)
+        self.meta = {}      # id -> (parent, directory, created, forked from)
         self.events = {}    # id -> list of (ts, is_user, parts)
 
     def build(self, source, since, skip):
-        roots = {}
-        for sid, (parent, directory, created) in self.meta.items():
-            if parent or sid in skip:
+        lineage = Lineage()
+        for sid, (parent, _d, _c, _f) in self.meta.items():
+            lineage.know(sid, parent)
+        for sid, (parent, directory, created, fork_of) in self.meta.items():
+            if sid in skip or (not parent and created is not None and created < since):
                 continue
-            if created is not None and created < since:
-                continue
-            roots[sid] = Session(sid, source, project=directory or "")
-        children = {}
-        for sid, (parent, _d, _c) in self.meta.items():
-            if parent:
-                children.setdefault(parent, []).append(sid)
-        for rid, s in roots.items():
-            s.touch(self.meta[rid][2])
-            for ts, is_user, parts in sorted(self.events.get(rid, []), key=lambda x: x[0] or since):
+            s = Session(sid, source, project=directory or "")
+            s.touch(created)
+            copied = lineage.copied(fork_of, sid) and created is not None
+            for ts, is_user, parts in sorted(self.events.get(sid, []), key=lambda x: x[0] or since):
+                if copied and ts is not None and ts < created:
+                    continue
                 s.touch(ts)
                 for p in parts:
-                    _add_part(s, p, ts, is_user, False)
-            for cid in children.get(rid, []):
-                evs = self.events.get(cid, [])
-                goal = next((p.get("text") for _t, u, ps in evs if u for p in ps if p.get("type") == "text"), "")
-                s.add_subagent("subagent", goal)
-                for ts, is_user, parts in evs:
-                    for p in parts:
-                        _add_part(s, p, ts, is_user, True)
-        return list(roots.values())
+                    _add_part(s, p, ts, is_user)
+            if parent:
+                lineage.add_child(s, "subagent")
+            else:
+                lineage.add(s)
+        return lineage.sessions()
+
+
+def _optional(cols, name):
+    return name if name in cols else "NULL"
 
 
 def _from_db(path, source, since, skip):
@@ -80,11 +82,11 @@ def _from_db(path, source, since, skip):
         if {"session_v2", "session_message"} <= tables:
             tree = _Tree()
             cols = snap.columns("session_v2")
-            dcol = "directory" if "directory" in cols else "NULL"
-            pcol = "parent_id" if "parent_id" in cols else "NULL"
-            for sid, parent, directory, created in snap.conn.execute(
-                    "SELECT id, %s, %s, time_created FROM session_v2" % (pcol, dcol)):
-                tree.meta[sid] = (parent, directory, parse_ts(created))
+            for sid, parent, directory, created, fork_of in snap.conn.execute(
+                    "SELECT id, %s, %s, time_created, %s FROM session_v2" % (
+                        _optional(cols, "parent_id"), _optional(cols, "directory"),
+                        _optional(cols, "fork_session_id"))):
+                tree.meta[sid] = (parent, directory, parse_ts(created), fork_of)
             for sid, typ, created, data in snap.conn.execute(
                     "SELECT session_id, type, time_created, data FROM session_message ORDER BY session_id, seq"):
                 d = _loads(data)
@@ -103,12 +105,12 @@ def _from_db(path, source, since, skip):
         if {"session", "message", "part"} <= tables:
             tree = _Tree()
             cols = snap.columns("session")
-            dcol = "directory" if "directory" in cols else "NULL"
-            pcol = "parent_id" if "parent_id" in cols else "NULL"
-            for sid, parent, directory, created in snap.conn.execute(
-                    "SELECT id, %s, %s, time_created FROM session" % (pcol, dcol)):
+            for sid, parent, directory, created, fork_of in snap.conn.execute(
+                    "SELECT id, %s, %s, time_created, %s FROM session" % (
+                        _optional(cols, "parent_id"), _optional(cols, "directory"),
+                        _optional(cols, "fork_session_id"))):
                 if sid not in skip:
-                    tree.meta[sid] = (parent, directory, parse_ts(created))
+                    tree.meta[sid] = (parent, directory, parse_ts(created), fork_of)
             parts_by_msg = {}
             for mid, data in snap.conn.execute("SELECT message_id, data FROM part ORDER BY id"):
                 parts_by_msg.setdefault(mid, []).append(_loads(data))
@@ -135,7 +137,8 @@ def _from_files(storage, source, since, skip):
         if sid in skip or (mtime(path) or since) < since:
             continue
         t = d.get("time") if isinstance(d.get("time"), dict) else {}
-        tree.meta[sid] = (d.get("parentID"), d.get("directory"), parse_ts(t.get("created")))
+        tree.meta[sid] = (d.get("parentID"), d.get("directory"), parse_ts(t.get("created")),
+                          d.get("forkSessionID") or d.get("forkedFrom"))
     for sid in list(tree.meta):
         for mpath in sorted(glob.glob(os.path.join(storage, "message", sid, "*.json"))):
             m = read_json(mpath) or {}
