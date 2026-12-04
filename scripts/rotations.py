@@ -20,13 +20,13 @@ What a walk can find (`signature` in a change):
 - `verified`: every link back to an anchor is signed by the generation before it (or by `all`).
 - `starts`: the generation before was made before key changes were signed, has no signing key and
   so could sign nothing; the new one says so (`unsigned_predecessor`) and the tool's anchor agrees.
-  Accepted once under the vault's policy; from then on the anchor has a signing key.
+  Accepted once, with a notice; from then on the anchor has a signing key.
 - `first`: this tool has never accepted a key of this vault, so there is nothing to check against
   (trust on first use, as at `vault join`).
-- `not-signed`: a signature is missing or does not verify. Blocks under both policies.
+- `not-signed`: a signature is missing or does not verify. Blocks.
 - `fork`: a generation this tool accepted is listed with a different key, twice, or not at all.
-  Blocks under both policies.
-- `unverifiable`: ssh-keygen is missing or too old here. Blocks under both policies: a tool that
+  Blocks.
+- `unverifiable`: ssh-keygen is missing or too old here. Blocks: a tool that
   cannot check does not accept.
 """
 

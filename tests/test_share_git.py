@@ -169,7 +169,7 @@ class SharePublishGitTest(support.ShareCase):
         self.assertNotIn(gone[0], remote_files(self.remote))
         self.assertEqual(self.head_files_besides_status(), sorted(gone + [self.audit_file()]))
 
-    def test_adding_a_reader_blocks_nobody_and_removing_one_rotates_and_reencrypts(self):
+    def test_adding_a_reader_blocks_nobody_and_removing_one_moves_new_files_to_a_new_key(self):
         self.publish(self.home_b)
         sam_key, sam_public = self.new_key("sam")
         self.assert_cannot_open(sam_key, BO)
@@ -193,7 +193,8 @@ class SharePublishGitTest(support.ShareCase):
         self.assertEqual([(e["kind"], e["email"]) for e in result["reader_changes"]], [("added", "sam@example.com")])
         self.assertEqual(self.publish(self.home_b)["reader_changes"], [])    # told once
 
-        # Removing Sam rotates `all`. Bo keeps publishing (policy notify) and every file moves to the new key.
+        # Removing Sam rotates `all`. Bo keeps publishing, and what he writes from now on goes to the new key.
+        # What is already there stays on generation 1, which Rae still holds.
         sam_ring = self.ring(sam_key)                            # what Sam could keep: generation 1
         self.assertEqual(sam_ring.held(), [{"scope": "all", "generation": 1}])
         removed = self.run_json("readers", "remove", "--email", "sam@example.com", home=self.home_r)
@@ -202,37 +203,22 @@ class SharePublishGitTest(support.ShareCase):
         for rel in SHARED:                                       # what was published before still opens for Sam
             self.assertEqual(store.unpack(sam_ring.decrypt(self.blob("people/%s/%s.age" % (BO, rel)))),
                              self.plain(self.home_b, rel))
+        self.build(self.home_b, episodes=[dict(r, objective="Tidy the release notes") if r["id"] == support.T1 + ":2"
+                                          else r for r in support.DEFAULT_EPISODES])
         result = self.publish(self.home_b)
         self.assertTrue(result["committed"])
-        self.assertTrue(result["reencrypted_all"])
-        self.assertEqual(result["written"], encrypted(BO))
+        self.assertFalse(result["reencrypted_all"])
+        fresh = [rel for rel in SHARED if "people/%s/%s.age" % (BO, rel) in result["written"]]
+        self.assertTrue(fresh)
+        self.assertEqual(result["written"], encrypted(BO, fresh))
+        self.assertLess(len(fresh), len(SHARED))
         self.assertEqual([(s["scope"], s["generation"]) for s in result["scopes"]], [("all", 2)])
         self.assertEqual([e["kind"] for e in result["reader_changes"]], ["rotated", "removed"])
         self.assertIn("Rae Diaz <rae@example.com>", result["reader_changes"][0]["by"])
-        self.assert_cannot_open(sam_key, BO, ring=sam_ring)      # the key Sam kept does not open the new files
-        self.assert_cannot_open(sam_key, BO)
-        self.assert_opens(self.rae_key, BO, self.home_b)
+        self.assert_cannot_open(sam_key, BO, rels=fresh, ring=sam_ring)   # the key Sam kept opens no new file
+        self.assert_cannot_open(sam_key, BO, rels=fresh)
+        self.assert_opens(self.rae_key, BO, self.home_b)         # Rae opens the old files and the new ones
         self.assertFalse(self.publish(self.home_b)["committed"])
-
-    def test_under_the_confirm_policy_a_rotation_waits_for_the_person(self):
-        self.publish(self.home_b)
-        self.run_json("vault", "policy", "--readers-changes", "confirm", home=self.home_r)
-        sam_key, sam_public = self.new_key("sam")
-        self.add_reader("Sam Roe", "sam@example.com", sam_public, "all")
-        self.assertFalse(self.publish(self.home_b)["committed"])           # an addition never blocks
-        self.run_json("readers", "remove", "--email", "sam@example.com", "--yes", home=self.home_r)
-        head = self.head()
-        code, out, err = self.cli("share", "publish", "--yes", "--json", home=self.home_b)
-        self.assertEqual((code, out), (2, ""))
-        self.assertIn("rotated from generation 1 to 2 by Rae Diaz <rae@example.com>", err)
-        self.assertIn("readers confirm", err)
-        self.assertEqual(self.head(), head)
-        confirmed = self.run_json("readers", "confirm", home=self.home_b)
-        self.assertTrue(confirmed["changed"])
-        result = self.publish(self.home_b)
-        self.assertTrue(result["reencrypted_all"])
-        self.assertEqual(result["written"], encrypted(BO))
-        self.assert_opens(self.rae_key, BO, self.home_b)
 
     def test_team_scope_decides_who_can_decrypt(self):
         data_key, data_public = self.new_key("data-reader")

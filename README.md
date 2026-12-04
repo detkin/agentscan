@@ -127,7 +127,7 @@ agentscan share publish --yes
 
 **Readers read** with `/agentscan sync`, `/agentscan report` and `/agentscan dashboard`.
 
-If you own the vault, read [the admin guide](docs/admin.md) before inviting people: it covers team scopes, removing a reader, the approval policy and how to protect the repository. [The team guide](docs/team-guide.md) walks an engineer and a reader through their first run, with example output.
+If you own the vault, read [the admin guide](docs/admin.md) before inviting people: it covers team scopes, removing a reader, signed key changes and how to protect the repository. [The team guide](docs/team-guide.md) walks an engineer and a reader through their first run, with example output.
 
 ## Privacy in one minute
 
@@ -173,7 +173,7 @@ Early, and honest about it. Every mode is built and the suite of over 600 tests 
 | Guide | What it covers |
 | --- | --- |
 | [Team guide](docs/team-guide.md) | An engineer's first share and a reader's first sync, report and dashboard, with example output |
-| [Admin guide](docs/admin.md) | Owning a vault: readers and scopes, adding and removing readers, key rotation, the approval policy, protecting the repository, the audit log |
+| [Admin guide](docs/admin.md) | Owning a vault: readers and scopes, adding and removing readers, key rotation, signed key changes, protecting the repository, the audit log, compacting the history |
 | [Privacy](docs/privacy.md) | What stays local, every field that is shared, who can read, the privacy gate, team reports |
 | [Automatic mode](docs/automatic-mode.md) | Set it up once: what runs when, what it costs, the safeguards, notices, turning it off |
 | [Supported tools](docs/supported-tools.md) | Every tool the collector reads, which have hooks, and what is not read |

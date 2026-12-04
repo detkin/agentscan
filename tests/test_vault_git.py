@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import unittest
+from unittest import mock
 
 from tests.helpers import TempHomeCase
 from tests.vault_support import (EXAMPLES, as_home, bare_repo, grant, make_identity, needs_age, needs_git, remote_files,
@@ -19,6 +20,7 @@ import schema
 import store
 from vault import layout, open_vault
 from vault.base import Conflict
+from vault import git as git_mod
 from vault.git import GitVault
 
 
@@ -388,3 +390,94 @@ class PartialCloneTest(TempHomeCase):
                                  capture_output=True, text=True).stdout
         self.assertEqual(len([line for line in missing.splitlines() if line.startswith("?")]), 2)
         self.assertEqual(len(reader.read("people/x/episodes/2026-11.jsonl.age")), 4097)
+
+
+@needs_git
+class PushRaceTest(TempHomeCase):
+    """Many people publish to one branch: a push that loses the race rebases and tries again."""
+
+    def test_a_push_that_keeps_losing_the_race_still_lands(self):
+        remote = bare_repo(self.tmp)
+        mine, theirs = GitVault("file://" + remote), GitVault("file://" + remote + "/")
+        mine.sync()
+        theirs.sync()
+        theirs.write("people/b/status.json", b"{}")
+        theirs.commit("b", ["people/b/status.json"])
+        mine.sync()
+        races = {"left": 3}
+        real = mine._git
+
+        def racing(*args, **kwargs):
+            if args[:1] == ("push",) and races["left"]:
+                races["left"] -= 1
+                theirs.write("people/b/n.json", str(races["left"]).encode())
+                theirs.commit("b again", ["people/b/n.json"])
+            return real(*args, **kwargs)
+
+        mine._git = racing
+        with mock.patch.object(git_mod, "_backoff", return_value=0):
+            mine.write("people/a/status.json", b"{}")
+            mine.commit("a", ["people/a/status.json"])
+        self.assertEqual(races["left"], 0)
+        log = subprocess.run(["git", "--git-dir", remote, "log", "main", "--format=%s"], capture_output=True, text=True).stdout
+        self.assertEqual(log.splitlines()[0], "a")
+
+    def test_an_unreachable_remote_is_not_retried_forever(self):
+        self.assertTrue(git_mod._rejected(" ! [rejected]        HEAD -> main (fetch first)"))
+        self.assertFalse(git_mod._rejected("fatal: Could not read from remote repository."))
+        for attempt in range(1, git_mod.PUSH_ATTEMPTS):
+            self.assertLessEqual(git_mod._backoff(attempt), git_mod.BACKOFF_CAP)
+
+
+@needs_age
+@needs_git
+class CompactTest(GitVaultCase):
+    """The owner replaces the history with one commit; other clones notice and clone again."""
+
+    def run_ok(self, home, *argv):
+        code, out, err = self.cli(*(argv + ("--json",)), home=home)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def owner(self):
+        ann = self.home_a
+        self.run_ok(ann, "config", "set", "--email", "ann@example.com", "--name", "Ann")
+        self.run_ok(ann, "vault", "init", "--type", "git", "--url", self.remote, "--org", "acme")
+        key = self.run_ok(ann, "readers", "keygen")["public_key"]
+        self.run_ok(ann, "readers", "add", "--name", "Ann", "--email", "ann@example.com", "--key", key,
+                    "--scope", "all")
+        return ann
+
+    def test_compact_keeps_every_current_file_and_other_clones_recover(self):
+        ann = self.owner()
+        with as_home(ann):
+            vault = open_vault(config.load())
+            for n in range(3):
+                vault.write("people/ann/episodes/2026-11.jsonl.age", os.urandom(512) + bytes([n]))
+                vault.commit("v%d" % n, ["people/ann/episodes/2026-11.jsonl.age"])
+        bo = self.home_b
+        self.run_ok(bo, "config", "set", "--email", "bo@example.com", "--name", "Bo")
+        self.run_ok(bo, "vault", "join", "--type", "git", "--url", self.remote)
+        before = sorted(remote_files(self.remote))
+        result = self.run_ok(ann, "vault", "compact")
+        self.assertGreater(result["commits_before"], 3)
+        self.assertEqual(result["commits_after"], 1)
+        self.assertEqual(sorted(remote_files(self.remote)), before)
+        log = subprocess.run(["git", "--git-dir", self.remote, "log", "main", "--format=%s"],
+                             capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(log, ["chore: compact vault history"])
+        with as_home(bo):
+            other = open_vault(config.load())
+            other.sync()          # unrelated history now: Bo's clone replaces itself
+            other.write("people/bo/status.json", b"{}")
+            other.commit("bo", ["people/bo/status.json"])
+        self.assertIn("people/bo/status.json", remote_files(self.remote))
+
+    def test_only_the_holder_of_the_all_key_can_compact(self):
+        self.owner()
+        bo = self.home_b
+        self.run_ok(bo, "config", "set", "--email", "bo@example.com", "--name", "Bo")
+        self.run_ok(bo, "vault", "join", "--type", "git", "--url", self.remote)
+        code, _out, err = self.cli("vault", "compact", "--json", home=bo)
+        self.assertEqual(code, 1)
+        self.assertIn("current `all` key", err)

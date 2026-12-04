@@ -10,6 +10,7 @@ import config
 import agecrypt
 import grants
 import jsonio
+import paths
 import schema
 import store
 from vault import layout, open_vault
@@ -395,16 +396,17 @@ class ReportSaveTest(ReportCase):
         again = self.run_json("report", "save", "--dir", self.write_dir())
         self.assertEqual(again["recipients"], 1)                             # the `all` scope key, as before
 
-    def test_a_rotation_someone_else_made_blocks_the_save_under_the_confirm_policy(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm")
+    def test_a_key_recovered_without_the_old_one_blocks_the_save_until_confirmed(self):
         with as_home(self.data):
-            grants.rotate(open_vault(config.load()), "all")
+            os.rename(paths.reader_key(), paths.reader_key() + ".lost")
+            grants.recover(open_vault(config.load()), "all", "Rae Diaz", "rae@example.com", agecrypt.keygen())
         code, _, err = self.cli("report", "save", "--dir", self.write_dir())
         self.assertEqual(code, 2)
-        self.assertIn("rotated from generation 1 to 2", err)
+        self.assertIn("generation 2 was started with `readers recover`", err)
+        with as_home(self.data):
+            self.assertFalse(open_vault(config.load()).exists(layout.report_json(REPORT_ID)))   # nothing written
         self.run_json("readers", "confirm")
         self.assertEqual(self.run_json("report", "save", "--dir", self.write_dir())["recipients"], 1)
-
 
 @needs_git
 @needs_age

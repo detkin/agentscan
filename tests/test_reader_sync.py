@@ -38,7 +38,7 @@ class SyncPathVaultTest(rs.ReaderCase):
 
         files = cache_files(self.data)
         self.assertFalse([f for f in files if f.endswith(".age")])
-        expected = ["index.json"]
+        expected = ["index.json", "opened.json"]
         for person in rs.PEOPLE:
             expected += ["people/%s/%s" % (person, rel) for rel in
                          ["status.json", "inventory.json"]
@@ -141,6 +141,34 @@ class SyncPathVaultTest(rs.ReaderCase):
         doc = self.run_json("sync")
         self.assertEqual(doc["counts"], {"published": 2, "unreadable": 0, "missing": 2, "readers": 0})
         self.assertFalse(os.path.exists(paths.reader_cache("people", rs.CY)))
+
+    def test_a_second_sync_decrypts_only_what_changed(self):
+        made = rs.build_team_vault(self)
+        first = self.run_json("sync")
+        total = first["files"]["decrypted"]
+        self.assertGreater(total, 0)
+        self.assertEqual(first["files"]["reused"], 0)
+        again = self.run_json("sync")
+        self.assertEqual(again["files"], {"decrypted": 0, "reused": total})
+        self.assertEqual(jsonio.read_jsonl(paths.reader_cache("people", rs.BO, "episodes", "2026-11.jsonl")),
+                         rs.episodes_for(rs.BO, "2026-11"))
+
+        row = dict(rs.episode((rs.BO, "b9", 1, "cursor", "2026-11-20T09:00:00Z", "Docs", "writing", 7, 9, 0)))
+        with as_home(made["homes"][rs.BO]):
+            cfg = config.load()
+            store.write_person_file(open_vault(cfg), cfg, layout.rel_episodes("2026-11"),
+                                    jsonio.dumps_jsonl([row]).encode("utf-8"))
+        changed = self.run_json("sync")
+        self.assertEqual(changed["files"], {"decrypted": 1, "reused": total - 1})
+        self.assertEqual(jsonio.read_jsonl(paths.reader_cache("people", rs.BO, "episodes", "2026-11.jsonl")), [row])
+
+    def test_the_record_of_opened_files_is_not_trusted_after_a_key_is_lost(self):
+        rs.build_team_vault(self)
+        total = self.run_json("sync")["files"]["decrypted"]
+        record = jsonio.read_json(paths.reader_cache("opened.json"))
+        record["held"].append({"scope": "all", "generation": 99})     # a key this reader no longer holds
+        jsonio.write_json(paths.reader_cache("opened.json"), record)
+        self.assertEqual(self.run_json("sync")["files"], {"decrypted": total, "reused": 0})
 
     def test_without_a_reader_key_only_clear_files_are_read(self):
         made = rs.build_team_vault(self)

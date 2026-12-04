@@ -11,9 +11,9 @@ on with `auto enable`, recorded in config `auto`:
 
 Safeguards a tick never skips, whatever is turned on: the privacy gate runs before every publish; any
 gate finding stops the publish; sensitive episodes never leave. A reader being added does not stop
-a publish, and the person is told at their next session start. A rotated scope key is accepted
-with a notice or stops the publish until the person confirms, as the vault's `readers_changes`
-policy says; a key that changed without a new generation always stops it. A stop is written to
+a publish, and the person is told at their next session start. A rotated scope key signed by the
+key before it is accepted with a notice; one that is not signed, or that changed without a new
+generation, stops the publish until the person confirms. A stop is written to
 local/auto-notice.json and shown at the person's next session start. It is never dropped silently
 and there is no flag that bypasses it.
 
@@ -498,6 +498,13 @@ def _publish(cfg, auto, state, built):
     if built["status"] != "ok":
         _watch_readers(cfg)
         return done("skipped", "nothing was built in this tick")
+    since = _minutes_since(past.get("last_ok"))
+    every = float(auto.get("publish_every_hours", 24)) * 60
+    if since is not None and since < every:
+        # Every publish is a commit in a repository the whole team pulls: batch a day's changes into one.
+        _watch_readers(cfg)
+        return done("skipped", "published %d minutes ago; automatic publishes happen at most every %s hours"
+                    % (int(since), auto.get("publish_every_hours", 24)))
     try:
         changed = shareview.changes()
         result = publish.publish(publish.STANDING)
@@ -957,7 +964,7 @@ def status():
             "share": bool(auto["share"]), "analyze": bool(auto["analyze"]),
             "consented_at": auto.get("consented_at") or "", "harness": auto.get("harness") or "",
             "harness_used": resolved, "harness_note": "" if resolved else where,
-            "settings": dict((key, auto[key]) for key in ("min_interval_minutes", "analyze_min_new_sessions",
+            "settings": dict((key, auto[key]) for key in ("min_interval_minutes", "publish_every_hours", "analyze_min_new_sessions",
                                                           "analyze_max_age_hours", "analyze_max_sessions",
                                                           "analyze_timeout_minutes")),
             "harnesses": rows, "schedule": fallback, "tick_running": running,

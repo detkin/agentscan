@@ -69,6 +69,40 @@ def check_consent(cfg, consent):
                                  "it on with: agentscan.py auto enable --share on")
 
 
+def _needs_reencrypting(doc, encrypt_set, published):
+    """The keys that earlier files must be encrypted to again, so that whoever reads them can open history.
+
+    A routine rotation needs nothing: the readers who stay hold the old generation too, and a reader added
+    later is given every generation, so files already published stay as they are and only new or changed
+    ones go to the new key. Everything is encrypted again when, for a key in this person's set:
+    - its scope is new to them: a team's first key, or a team they joined. Their earlier files were never
+      encrypted to it, so its readers could not open them;
+    - the chain from the generation they last published to, to the current one, is broken: a generation
+      on the way was replaced with `readers recover` or made after the scope was retired, so nobody holds
+      a key that opens the old files; or the key they published to was replaced without a new generation.
+    `published` is [{scope, generation, public_key}] of the last publish; None when that publish predates
+    the list, and then every key counts once."""
+    if published is None:
+        return list(encrypt_set)
+    last = dict((e["scope"], e) for e in published)
+    out = []
+    for entry in encrypt_set:
+        before = last.get(entry["scope"])
+        if before is None:
+            out.append(entry)
+            continue
+        if entry["generation"] == before["generation"]:
+            if entry.get("public_key") != before.get("public_key"):
+                out.append(entry)
+            continue
+        chain = [g for g in scopekeys.generations(doc, entry["scope"])
+                 if before["generation"] < g["generation"] <= entry["generation"]]
+        if entry["generation"] < before["generation"] or any(g.get("recovered") or g.get("follows_retired")
+                                                             for g in chain):
+            out.append(entry)
+    return out
+
+
 def _snapshot(plain):
     """Keep a plaintext copy of what was just published, so the next `share show --since-last-publish`
     can say what changed. Local only, like local/shared/ itself."""
@@ -112,7 +146,8 @@ def _once(cfg, person, consent):
         state = dict(state, files={}, scopes_fingerprint="", last_published="")
     fingerprint = scopekeys.fingerprint(found["encrypt_set"])
     first = not state["files"]
-    full = not first and state["scopes_fingerprint"] != fingerprint
+    full = not first and state["scopes_fingerprint"] != fingerprint and bool(
+        _needs_reencrypting(scopekeys.load(vault), found["encrypt_set"], state.get("scopes")))
     hashes = dict((rel, share.sha256(data)) for rel, data in plain.items())
 
     def in_vault(rel):
@@ -147,6 +182,8 @@ def _once(cfg, person, consent):
     share.write_status(person, now)
     jsonio.write_json(share.state_file(), {"version": share.STATE_VERSION, "vault": vault.url, "person": person,
                                            "scopes_fingerprint": fingerprint, "last_published": now,
+                                           "scopes": [dict((k, e[k]) for k in ("scope", "generation", "public_key"))
+                                                      for e in found["encrypt_set"]],
                                            "files": hashes})
     _snapshot(plain)
     result.update(files_written=len(to_write), files_removed=len(to_remove), committed=True, last_published=now)

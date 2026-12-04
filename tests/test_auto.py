@@ -313,10 +313,28 @@ class TickTest(AutoCase):
 
 @needs_git
 @needs_age
+class PublishBatchingTest(AutoCase):
+    """Every publish is a commit the whole team pulls: automatic ones are batched to one a day."""
+
+    def test_a_second_publish_within_the_day_waits(self):
+        self.settings(analyze_max_sessions=100)
+        self.enable("--share", "on")
+        self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
+        with acting_as(self.ann):
+            cfg = config.load()
+            state = self.state()
+            waited = auto._publish(cfg, config.auto(cfg), state, {"status": "ok"})
+            self.assertEqual(waited["status"], "skipped")
+            self.assertIn("at most every 24 hours", waited["reason"])
+            cfg["auto"] = dict(config.auto(cfg), publish_every_hours=0)
+            went = auto._publish(cfg, config.auto(cfg), state, {"status": "ok"})
+            self.assertEqual(went["status"], "ok", went)
+
+
 class SafeguardTest(AutoCase):
     def setUp(self):
         AutoCase.setUp(self)
-        self.settings(analyze_max_sessions=100)
+        self.settings(analyze_max_sessions=100, publish_every_hours=0)  # these tests publish tick after tick
 
     def published(self):
         return [n for n in self.remote_files() if n.startswith("people/%s/" % self.ann.person)]
@@ -373,14 +391,15 @@ class SafeguardTest(AutoCase):
         self.assertIn("Tom Ito <tom.ito@example.com> was added as a reader", cli(self.ann, "auto", "notice")[1])
         self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))
 
-    def test_a_rotation_under_notify_keeps_publishing_and_says_who_rotated(self):
+    def test_a_rotation_keeps_publishing_and_says_who_rotated(self):
         self.enable("--share", "on")
         self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
         cli(self.ann, "auto", "notice")
         rotated = run(self.rae, "readers", "rotate", "--scope", "all")["rotated"]
         self.assertEqual([(r["scope"], r["from_generation"], r["generation"]) for r in rotated], [("all", 1, 2)])
         went = self.tick()["steps"]["publish"]
-        self.assertEqual((went["status"], went["reencrypted_all"], went["committed"]), ("ok", True, True))
+        # A routine rotation re-encrypts nothing: what is already there stays on generation 1, which Rae holds.
+        self.assertEqual((went["status"], went["reencrypted_all"]), ("ok", False))
         code, out, _err = cli(self.ann, "auto", "notice", "--trigger", "claude")
         message = json.loads(out)["systemMessage"]
         self.assertIn("the key of scope `all` was rotated from generation 1 to 2 by Rae Diaz <rae.diaz@example.com> on "
@@ -388,18 +407,18 @@ class SafeguardTest(AutoCase):
         self.assertIn("(git author); the new key is held by Rae Diaz <rae.diaz@example.com>", message)
         self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))  # one notice, shown once
         self.assertEqual(self.tick()["notices"], [])
-        synced = run(self.rae, "sync")                                 # Rae reads the re-encrypted files
+        synced = run(self.rae, "sync")                                 # Rae still reads what was there
         self.assertEqual((synced["counts"]["published"], synced["counts"]["unreadable"]), (1, 0))
 
-    def test_a_rotation_under_confirm_stops_publishing_until_confirmed(self):
-        run(self.rae, "vault", "policy", "--readers-changes", "confirm")
+    def test_a_recovered_key_stops_publishing_until_confirmed(self):
         self.enable("--share", "on")
         self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
         cli(self.ann, "auto", "notice")                                # the one-time "it is on" note is read
         tom, key = self.add_tom()                                      # an addition does not stop anything
         self.assertEqual(self.tick()["steps"]["publish"]["status"], "ok")
         cli(self.ann, "auto", "notice")
-        run(self.rae, "readers", "remove", "--email", tom.email, "--yes")       # rotates `all`
+        run(self.rae, "readers", "remove", "--email", tom.email)       # rotates `all`, which would not stop anything
+        self.recover_all()                                             # nothing signs this key
         after_remove = self.remote_head()
 
         stopped = self.tick()
@@ -413,7 +432,7 @@ class SafeguardTest(AutoCase):
         self.assertEqual(len(out.splitlines()), 1)
         self.assertIn("automatic sharing is paused: the keys your files are encrypted to changed", out)
         self.assertIn("(and 1 more: agentscan.py auto status)", out)
-        self.assertIn("rotated from generation 1 to 2 by Rae Diaz", out)
+        self.assertIn("generation 3 was started with `readers recover` by Rae Diaz", out)
         self.assertNotIn(key, out)
         shown = json.loads(cli(self.ann, "auto", "notice", "--trigger", "claude")[1])
         self.assertEqual(list(shown), ["systemMessage"])
@@ -880,15 +899,14 @@ class NoticesWithoutAutomaticModeTest(AutoCase):
             os.rename(self.remote + ".away", self.remote)
 
     def test_a_key_that_needs_confirming_is_a_notice_that_stays_until_confirmed(self):
-        run(self.rae, "vault", "policy", "--readers-changes", "confirm")
         run(self.ann, "readers", "confirm")
         cli(self.ann, "auto", "notice")
-        run(self.rae, "readers", "rotate", "--scope", "all", "--yes")
+        self.recover_all()
         _watch_is_due(self.ann)
         for _ in range(2):
             out = cli(self.ann, "auto", "notice")[1]
             self.assertIn("the keys your files are encrypted to changed and need your confirmation", out)
-            self.assertIn("rotated from generation 1 to 2 by Rae Diaz", out)
+            self.assertIn("generation 2 was started with `readers recover` by Rae Diaz", out)
         run(self.ann, "readers", "confirm")
         self.assertEqual(cli(self.ann, "auto", "notice"), (0, "", ""))
 

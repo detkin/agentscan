@@ -32,7 +32,7 @@ All readers:
   Rae Kim <rae.kim@example.com> scopes=all key=age1...
 Readers who can open what you publish: rae.kim@example.com
 Your teams: platform
-A reader added later can open what you publish without asking you; you are told. When a key is rotated, your tool checks that the new key is signed by the one you see now, and you are told and your publishing carries on (vault policy readers_changes: notify). A new key that is not signed by the previous one, and a key replaced with `readers recover`, always wait for your confirmation.
+A reader added later can open what you publish without asking you; you are told. When a key is rotated, your tool checks that the new key is signed by the one you see now, and tells you who changed it, and your publishing carries on. A new key that is not signed by the previous one, and a key replaced with `readers recover`, wait for your confirmation.
 No session-start hook is installed, so you see a change of readers at your next `share show`, publish, or run of any agentscan mode. To be told at the start of every coding-agent session, with nothing collected or published: agentscan.py auto enable --notices-only
 ```
 
@@ -127,8 +127,8 @@ Readers who can open your files:
 
 - **Next month,** run collect, analyze and share again, or turn on [automatic mode](automatic-mode.md). `share show --since-last-publish` lists only what is new.
 - **When the readers change,** you get one line at the start of your next coding-agent session if you have a session-start hook (automatic mode, or the notice-only hook from setup). The hook looks at the vault at most once an hour. Without a hook you see it the next time you run `share show`, publish, or start any agentscan mode. The top of `share show` says it either way, under "Since you last looked". If you do not recognize a change, ask the vault's owner before you publish again.
-- **If a publish stops** with a message about keys you have not confirmed, your vault asks each person to approve key changes. Read the change with `readers list`, and run `readers confirm` once you recognize it.
-- **If the message says a key "WAS REPLACED WITHOUT THE OLD KEY",** a reader's key was lost and someone started a new one with `readers recover`. That always waits for you, whatever the vault's policy. Check with the vault's owner that it was meant before you confirm. After you confirm, publish once more: readers cannot open your earlier files until you do.
+- **If a publish stops** with a message about keys you have not confirmed, a key changed in a way your tool does not accept on its own: it is not signed by the previous key, your machine could not check it, or it changed without a new generation. Read the change with `readers list`, ask the vault's owner if you do not recognize it, and run `readers confirm` only once you do.
+- **If the message says a key "WAS REPLACED WITHOUT THE OLD KEY",** a reader's key was lost and someone started a new one with `readers recover`. That always waits for you. Check with the vault's owner that it was meant before you confirm. After you confirm, publish once more: readers cannot open your earlier files until you do.
 
 [Privacy](privacy.md) lists every field that is shared.
 

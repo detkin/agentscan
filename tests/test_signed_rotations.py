@@ -1,6 +1,6 @@
 """Signed key changes: a new scope key is taken only when the key before it signed it.
 
-The gap this closes: under the `notify` policy a person's tool used to accept any new generation of a
+The gap this closes: a person's tool used to accept any new generation of a
 scope key, so push access to the vault was enough to make people encrypt their next publish to a key
 of one's own. Now every generation carries a signature made with the generation before it, and a
 person's tool checks it against the key it has pinned.
@@ -370,7 +370,7 @@ class Case(base.AdminCase):
 
 @needs_ssh_keygen
 class LegitimateRotationTest(Case):
-    def test_under_notify_a_rotation_by_a_holder_is_verified_and_accepted(self):
+    def test_a_rotation_by_a_holder_is_verified_and_accepted(self):
         code, out, _ = self.cli("readers", "rotate", "--scope", "all", home=self.home("rae"))
         self.assertEqual(code, 0)
         self.assertIn("Rotated `all`: generation 1 -> 2, signed with the key of generation 1", out)
@@ -380,7 +380,8 @@ class LegitimateRotationTest(Case):
         self.assertTrue(sigs.is_public_key(new["signing_key"]))
         self.rebuild("bo", episodes=support.DEFAULT_EPISODES[:2])
         result = self.publish("bo")
-        self.assertTrue(result["committed"] and result["reencrypted_all"])
+        self.assertTrue(result["committed"])
+        self.assertFalse(result["reencrypted_all"])               # only the changed files go to the new key
         rotation = result["reader_changes"][0]
         self.assertEqual((rotation["kind"], rotation["signature"], rotation["signed_by"], rotation["signed_links"]),
                          ("rotated", "verified", "all", 1))
@@ -396,19 +397,6 @@ class LegitimateRotationTest(Case):
         code, out, _ = self.cli("readers", "list", home=self.home("cy"))
         self.assertIn("all generation 2: created", out)
         self.assertIn(", signed by generation 1", out)
-
-    def test_under_confirm_a_verified_rotation_still_waits_for_the_person(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm", home=self.home("rae"))
-        self.publish("bo")
-        self.run_json("readers", "rotate", "--scope", "all", "--yes", home=self.home("rae"))
-        err = self.blocked_publish("bo")
-        self.assertIn("rotated from generation 1 to 2 by Rae Diaz <rae@example.com>", err)
-        self.assertIn(VERIFIED, err)
-        self.assertNotIn(NOT_SIGNED, err)
-        mine = self.run_json("readers", "list", home=self.home("bo"))
-        self.assertEqual((mine["pin"], mine["pin_changes"][0]["signature"]), ("blocked", "verified"))
-        self.run_json("readers", "confirm", home=self.home("bo"))
-        self.assertTrue(self.publish("bo")["committed"])
 
     def test_several_rotations_nobody_looked_at_verify_link_by_link(self):
         for _ in range(3):
@@ -491,8 +479,7 @@ class JoiningATeamTest(Case):
 class ForgedGenerationTest(Case):
     """Mal can push. He adds a generation with keys of his own and a wrapped copy for a real reader."""
 
-    def test_under_notify_a_forged_generation_is_blocked_and_nothing_reaches_its_key(self):
-        self.assertEqual(self.run_json("vault", "policy", home=self.home("bo"))["readers_changes"], "notify")
+    def test_a_forged_generation_is_blocked_and_nothing_reaches_its_key(self):
         mal = self.forge()
         err = self.blocked_publish("bo")
         self.assertIn(NOT_SIGNED + ": the key of scope `all` was rotated from generation 1 to 2 by Mal Lory "
@@ -580,12 +567,6 @@ class ForgedGenerationTest(Case):
                          "not-signed")
         self.assert_opens_nothing(mal["secret"])
         self.assertTrue(self.publish("bo")["person"])            # Bo is not on that team: nothing changed for him
-
-    def test_under_confirm_it_is_blocked_and_says_it_is_not_signed(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm", home=self.home("rae"))
-        self.publish("bo")
-        self.forge()
-        self.assertIn(NOT_SIGNED, self.blocked_publish("bo"))
 
 
 @needs_ssh_keygen
@@ -715,7 +696,7 @@ class UnsignedVaultTest(Case):
         new = self.current("all")
         self.assertEqual((new["generation"], new["endorsement"], new["unsigned_predecessor"]), (2, None, True))
         self.assertTrue(sigs.is_public_key(new["signing_key"]))
-        # Accepted under the policy, this once, and said.
+        # Accepted, this once, and said.
         self.rebuild("bo", episodes=support.DEFAULT_EPISODES[:2])
         rotation = self.publish("bo")["reader_changes"][0]
         self.assertEqual((rotation["kind"], rotation["signature"]), ("rotated", "starts"))
@@ -742,14 +723,6 @@ class UnsignedVaultTest(Case):
         rotation = self.publish("cy")["reader_changes"][0]
         self.assertEqual((rotation["from_generation"], rotation["generation"], rotation["signature"]),
                          (1, 3, "starts"))
-
-    def test_under_confirm_the_first_signed_generation_waits_like_any_rotation(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm", home=self.home("rae"))
-        self.publish("bo")
-        self.run_json("readers", "rotate", "--scope", "all", "--yes", home=self.home("rae"))
-        err = self.blocked_publish("bo")
-        self.assertIn("Signatures start now", err)
-        self.assertNotIn(NOT_SIGNED, err)
 
 
 @needs_ssh_keygen

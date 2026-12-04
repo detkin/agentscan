@@ -5,13 +5,11 @@ public key) in config `pinned_scopes`. Adding a reader never changes that set, s
 publish; the person is told. The set changes when a key is rotated or a scope gets its first key.
 The tool then checks that the new key is signed by the one it replaces (rotations.py), starting
 from the keys it has accepted (`seen_scopes`: the pin, plus the last key of every scope that has
-since been retired). For a change that verifies, the vault's `policy.readers_changes` decides:
+since been retired). A change that verifies is accepted: the tool records a notice that names who
+made the change, when, who holds the new key and that it was signed by the previous key, and
+carries on.
 
-- `notify` (the default): the tool accepts the new keys, records a notice that names who made the
-  change, when, who holds the new key and that it was signed by the previous key, and carries on.
-- `confirm`: writes that encrypt stop until the person runs `readers confirm`.
-
-Under both, these stop every write that encrypts until the person has run `readers confirm`:
+These stop every write that encrypts until the person has run `readers confirm`:
 
 - a new key that is not signed by the previous one (or, for a team's first key, by `all`): push
   access to the vault is all it takes to put such a key in;
@@ -24,12 +22,9 @@ Under both, these stop every write that encrypts until the person has run `reade
 Whether or not automatic mode is on, `watch()` looks at the vault at most once an hour from the
 session-start hook and the router's Session start step (`auto notice`), so a change reaches a
 person at their next session and not at their next publish.
-A tool that has seen `confirm` keeps asking until its owner confirms, even when the manifest later
-says `notify`, because anyone who can push can edit the manifest.
 """
 
 import datetime
-import json
 
 import config as config_mod
 import jsonio
@@ -44,34 +39,12 @@ from errors import Blocked, UserError
 from vault import layout, open_vault
 
 ALL = readers.ALL
-NOTIFY, CONFIRM = "notify", "confirm"
-POLICIES = (NOTIFY, CONFIRM)
 MATCH, ACCEPTED, BLOCKED, UNCONFIRMED = "match", "accepted", "blocked", "unconfirmed"
 ADDED, REMOVED, ROTATED, CREATED, RETIRED, REPLACED = "added", "removed", "rotated", "created", "retired", "replaced"
 RECOVERED, FORKED = "recovered", "forked"
-STOPS_ALWAYS = (REPLACED, RECOVERED, FORKED)     # blocked under both policies
+STOPS_ALWAYS = (REPLACED, RECOVERED, FORKED)     # blocked until the person confirms
 WATCH_EVERY_MINUTES = 60
 WATCH_TIMEOUT_SECONDS = 5
-
-
-# ---------------------------------------------------------------- the vault's policy
-
-def vault_policy(vault):
-    """`policy.readers_changes` from the manifest; `notify` when it is not set."""
-    try:
-        manifest = json.loads(vault.read(layout.MANIFEST).decode("utf-8"))
-        found = (manifest.get("policy") or {}).get("readers_changes")
-    except (FileNotFoundError, ValueError, AttributeError):
-        found = None
-    return found if found in POLICIES else NOTIFY
-
-
-def policy(vault, cfg):
-    """(the policy this tool follows, the vault's policy, True when the vault went from confirm to
-    notify and this person has not confirmed that yet)."""
-    theirs = vault_policy(vault)
-    downgraded = cfg.get("readers_changes") == CONFIRM and theirs == NOTIFY
-    return (CONFIRM if downgraded else theirs), theirs, downgraded
 
 
 # ---------------------------------------------------------------- who can read a person's files
@@ -163,7 +136,7 @@ def verify(changes, scopes_doc, cfg):
 
 
 def stops_always(change):
-    """True for a change no policy lets through: the person has to confirm it."""
+    """True for a change the tool does not accept on its own: the person has to confirm it."""
     return change["kind"] in STOPS_ALWAYS or change.get("signature") in rotations.BLOCKING
 
 
@@ -279,6 +252,14 @@ def event_text(event):
     return "%s; %s" % (text, said) if said else text
 
 
+def _lost_generation(event):
+    """The generation a recovery replaced: the one just before it, whatever this person had pinned."""
+    try:
+        return int(event.get("generation")) - 1
+    except (TypeError, ValueError):
+        return event.get("from_generation")
+
+
 def _event_text(event):
     kind = event["kind"]
     who = "%s <%s>" % (event.get("name") or "?", event.get("email") or "?")
@@ -305,7 +286,7 @@ def _event_text(event):
                 "who can push to the vault can do this, so check with the vault's owner that it was meant before "
                 "you confirm. Readers cannot open what you published before until your next publish "
                 "re-encrypts it to the new key"
-                % (event["scope"], event.get("from_generation"), event.get("generation"), origin, held))
+                % (event["scope"], _lost_generation(event), event.get("generation"), origin, held))
     if kind == CREATED:
         return ("your files are now also encrypted to scope `%s` (generation %s, key added by %s), held by %s"
                 % (event["scope"], event.get("generation"), origin, held))
@@ -373,15 +354,12 @@ def _remember(events):
     notices.put(notices.READERS_CHANGED, notice_message(everything), {"events": everything}, once=True)
 
 
-def _block_message(state, changes, aud, downgraded):
+def _block_message(state, changes, aud):
     if state == UNCONFIRMED:
         lines = ["you have not confirmed who can read what you publish to this vault."]
     else:
         lines = ["the keys your files are encrypted to are not the ones you confirmed."]
         lines += ["  " + event_text(change) for change in changes]
-    if downgraded:
-        lines.append("  The vault's policy for such changes went from confirm to notify. Your tool keeps asking "
-                     "until you confirm.")
     lines.append("Readers who hold the current keys:")
     lines += ["  %s reads %s" % (readers.person(r), ", ".join(r["scopes"])) for r in aud["readers"]] or ["  (nobody)"]
     lines += ["  a key file exists for `%s`, who is not in readers.json" % s for s in aud["unlisted_holders"]]
@@ -395,7 +373,7 @@ def _block_message(state, changes, aud, downgraded):
 def review(vault, cfg, record=False):
     """Compare the keys this person would encrypt to with the pinned ones.
 
-    `state` is `match`, `accepted` (keys changed and the policy let them through), `blocked` or
+    `state` is `match`, `accepted` (keys changed, every change verified), `blocked` or
     `unconfirmed` (nothing pinned yet in a vault that has keys). A new key is `accepted` only when
     it is signed by a key this tool already accepted (`verify`). With `record`, an accepted change
     becomes the new pin, reader additions and removals since the person was last told are worked
@@ -405,7 +383,6 @@ def review(vault, cfg, record=False):
     sdoc = scopekeys.load(vault)
     aud = audience(vault, config_mod.teams(cfg), rdoc, sdoc)
     enc = aud["encrypt_set"]
-    effective, theirs, downgraded = policy(vault, cfg)
     pinned = cfg.get("pinned_scopes")
     changes = classify(diff(pinned, enc), sdoc)
     for change in changes:
@@ -420,16 +397,13 @@ def review(vault, cfg, record=False):
         state = UNCONFIRMED if enc else MATCH
     elif not changes:
         state = MATCH
-    elif effective == CONFIRM or any(stops_always(change) for change in changes):
+    elif any(stops_always(change) for change in changes):
         state = BLOCKED
     else:
         state = ACCEPTED
     events = []
     if record:
         dirty = False
-        if theirs == CONFIRM and cfg.get("readers_changes") != CONFIRM:
-            cfg["readers_changes"] = CONFIRM
-            dirty = True
         if state == ACCEPTED:
             events += [dict(change) for change in changes]
             _set_pin(cfg, enc)
@@ -440,13 +414,12 @@ def review(vault, cfg, record=False):
             config_mod.save(cfg)
         if events:
             _remember(events)
-    result = {"state": state, "policy": effective, "vault_policy": theirs, "policy_downgraded": downgraded,
-              "encrypt_set": enc, "pinned": pinned, "changes": changes, "events": events,
+    result = {"state": state, "encrypt_set": enc, "pinned": pinned, "changes": changes, "events": events,
               "readers": aud["readers"], "unlisted_holders": aud["unlisted_holders"],
               "legacy": bool(rdoc["readers"]) and not sdoc["scopes"], "has_readers": bool(rdoc["readers"]),
               "message": ""}
     if state in (BLOCKED, UNCONFIRMED):
-        result["message"] = _block_message(state, changes, aud, downgraded)
+        result["message"] = _block_message(state, changes, aud)
     return result
 
 
@@ -469,11 +442,11 @@ def check(vault, cfg):
 
 
 def pin(vault, cfg):
-    """Record the current keys, readers and policy as confirmed. Changes `cfg` in place; the caller
-    saves it. Returns the audience that was pinned."""
+    """Record the current keys and readers as confirmed. Changes `cfg` in place; the caller saves it.
+    Returns the audience that was pinned."""
     aud = audience(vault, config_mod.teams(cfg))
     _set_pin(cfg, aud["encrypt_set"])
-    cfg["readers_changes"] = vault_policy(vault)
+    cfg.pop("readers_changes", None)
     _write_seen(vault, cfg, aud["readers"])
     return aud
 
@@ -582,73 +555,6 @@ def overview_lines(view):
                 ", retired %s" % row["retired"] if row["retired"] else "",
                 " (declared lost)" if row.get("lost") else ""))
     return lines
-
-
-# ---------------------------------------------------------------- team names against scope names
-
-def team_notes(vault, teams, scopes_doc=None):
-    """What a person should know about their teams and the vault's team keys: a team of theirs with
-    no key while other teams have one (they are then readable only through `all`), and a team name
-    one or two characters away from a scope's name (a likely misspelling)."""
-    sdoc = scopes_doc if scopes_doc is not None else scopekeys.load(vault)
-    keyed = [name for name in scopekeys.names(sdoc) if name != ALL and scopekeys.current(sdoc, name)]
-    notes = []
-    for team in team_names.stored_list(teams):
-        if team in keyed or team == ALL:
-            continue
-        near = [name for name in keyed if 0 < team_names.distance(team, name) <= 2]
-        if near:
-            notes.append("your team `%s` has no key, and the vault has a key for `%s`: if that is your team, "
-                         "it is spelled differently (agentscan.py config set --team ...)" % (team, "`, `".join(near)))
-        elif keyed:
-            notes.append("your team `%s` has no key of its own while other teams do (%s): a reader of that team "
-                         "would not see you, and you are readable only through `all`. A reader of `all` can give "
-                         "it one: agentscan.py readers add-scope --scope %s"
-                         % (team, ", ".join("`%s`" % name for name in keyed), team))
-    return notes
-
-
-def roster_team_notes(vault, scopes_doc=None):
-    """Roster team names that are one or two characters away from a scope's name and are not a scope
-    themselves: [{team, scope, people}]."""
-    sdoc = scopes_doc if scopes_doc is not None else scopekeys.load(vault)
-    keyed = [name for name in scopekeys.names(sdoc) if name != ALL and scopekeys.current(sdoc, name)]
-    try:
-        roster = json.loads(vault.read(layout.MANIFEST).decode("utf-8")).get("roster") or []
-    except (FileNotFoundError, ValueError, AttributeError):
-        roster = []
-    on = {}
-    for entry in roster:
-        for team in team_names.stored_list((entry or {}).get("teams")):
-            on.setdefault(team, []).append(str((entry or {}).get("email") or ""))
-    found = []
-    for team in sorted(on):
-        if team in keyed:
-            continue
-        for name in keyed:
-            if 0 < team_names.distance(team, name) <= 2:
-                found.append({"team": team, "scope": name, "people": sorted(on[team])})
-    return found
-
-
-# ---------------------------------------------------------------- who a change stops
-
-def affected_people(vault, scopes, actor=""):
-    """Emails of the roster members whose encryption keys change when these scopes get a new key:
-    everyone for `all`, the people on the team for a team scope. The person making the change is
-    left out: their own change does not come back to them."""
-    try:
-        roster = json.loads(vault.read(layout.MANIFEST).decode("utf-8")).get("roster") or []
-    except (FileNotFoundError, ValueError, AttributeError):
-        return []
-    wanted, found = set(scopes), []
-    for entry in roster:
-        email = str((entry or {}).get("email") or "").strip().lower()
-        if not email or email == (actor or "").strip().lower():
-            continue
-        if ALL in wanted or wanted & set(team_names.stored_list((entry or {}).get("teams"))):
-            found.append(email)
-    return sorted(set(found))
 
 
 # ---------------------------------------------------------------- the session-start look at the vault

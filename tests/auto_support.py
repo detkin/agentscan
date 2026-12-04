@@ -180,6 +180,13 @@ class AutoCase(unittest.TestCase):
             cfg["auto"] = dict(config.auto(cfg), **values)
             config.save(cfg)
 
+    def recover_all(self):
+        """Rae loses her reader key and replaces the key of `all` without it: nothing can sign the new key,
+        so everyone has to confirm it before they publish again."""
+        os.rename(self.rae.path("keys", "reader.key"), self.rae.path("keys", "reader.key") + ".lost")
+        run(self.rae, "readers", "keygen")
+        return run(self.rae, "readers", "recover", "--scope", "all", "--accept-lost-history")
+
     def remote_files(self):
         out = subprocess.run(["git", "--git-dir", self.remote, "ls-tree", "-r", "--name-only", "main"],
                              stdout=subprocess.PIPE, check=True).stdout.decode("utf-8")

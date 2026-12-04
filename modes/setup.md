@@ -47,7 +47,7 @@ Ask which of these applies. Do not guess.
   - The vault has no readers yet, and a git vault refuses a publish with no reader. The first reader creates the vault's `all` key: `readers keygen`, then `readers add --scope all` for themselves (the `readers` mode). If the first reader is someone else, only that person can add further readers afterwards. Say so.
   - A vault with one reader of `all` depends on one key file. Tell the owner to add a second reader of `all` soon and to back up `keys/reader.key`; `doctor` and `readers list` warn until they do.
   - If the company has teams whose leads will read later, offer `readers add-scope --scope team1,team2` once the `all` key exists, so those leads can read back to this day when they are added.
-  - Ask the owner once how key changes should reach people: `notify` (the default: a rotated key is accepted and every person is told who rotated it) or `confirm` (every person's next publish waits until they confirm). Set it with `vault policy --readers-changes notify|confirm`. `modes/readers.md` has the trade to explain. Adding a reader never asks anyone under either.
+  - Tell the owner how key changes reach people: a rotated key signed by the one before it is accepted and every person is told who rotated it; adding a reader never asks anyone. To keep a removed reader from signing a competing key, restrict who can push to `readers.json` and `keys/` (`modes/readers.md`, "Who can change keys").
 - If `vault init` reports `"created": false`, the vault already existed. Show its `readers` and treat it like a join: the user confirms in the `readers` mode before sharing anything. If it reports `"legacy_readers": true`, a reader has to run `readers migrate` first.
 
 ## 5. Show who can read
@@ -55,8 +55,7 @@ Ask which of these applies. Do not guess.
 After `vault join`, show the user, from the command's JSON:
 
 - every reader: name, email, scopes (`all` or team names);
-- `readers_who_can_read_you`: the readers who hold a key this user's files are encrypted to;
-- `readers_changes`: the vault's policy for key changes.
+- `readers_who_can_read_you`: the readers who hold a key this user's files are encrypted to.
 
 `vault init` on a vault that already has readers returns `readers` but not `readers_who_can_read_you`, and it pins nothing. Run `readers list --json` to get both, and go to the `readers` mode ("Review a change that needs a confirmation").
 
@@ -64,10 +63,10 @@ After a join, say these things plainly, in this order:
 
 - These are the people who can open what you publish today.
 - The vault's owners can add a reader later without asking you. A new reader can open everything you have published, not only what comes after. `share show` always lists who can read. How soon you hear about a change depends on step 6: with a session-start hook, at the start of your next coding-agent session; with no hook, at your next `share show`, publish, or run of any agentscan mode.
-- If a reader is removed, the keys are replaced. Your tool checks that the new key is signed with the old one, which only someone who held the old key can do, and tells you who did it. With `readers_changes` `confirm`, your next publish waits until you have looked.
-- A new key that is not signed by the old one is never accepted for you. Your tool stops, says so, and waits for your confirmation, whatever the policy. Do not confirm such a change until the vault's owner has told you it was meant.
+- If a reader is removed, the keys are replaced. Your tool checks that the new key is signed with the old one, which only someone who held the old key can do, and tells you who did it.
+- A new key that is not signed by the old one is never accepted for you. Your tool stops, says so, and waits for your confirmation. Do not confirm such a change until the vault's owner has told you it was meant.
 - The keys you are shown now are the starting point: your tool takes them as they are, and checks every later change against them.
-- If a key is ever lost and replaced without the old one (`readers recover`), your tool always waits for your confirmation, whatever the policy, and tells you who did it.
+- If a key is ever lost and replaced without the old one (`readers recover`), your tool always waits for your confirmation and tells you who did it.
 
 Also from the join output:
 
@@ -86,7 +85,7 @@ Explain in plain words, all of it, before asking:
 - **It analyzes** new sessions by running their coding agent in the background. That uses their model quota or tokens without them watching.
 - **It publishes on its own** to the named readers, after the same privacy gate. List the readers by name and email, from `readers_who_can_read_you` in `readers list --json`.
 - **Readers can be added without asking them.** A new reader can open what they already published. They are told at their next session start, by the hook this installs.
-- **What gets stopped waits for them.** Anything the gate finds stops publishing. So does a replaced key when the vault's policy is `confirm`. A stop is shown to them at their next session.
+- **What gets stopped waits for them.** Anything the gate finds stops publishing. So does a replaced key that is not signed by the previous one, or that their machine cannot check. A stop is shown to them at their next session.
 - **Sensitive sessions are held back by the agent's judgment**, with "when unsure, sensitive". Nobody reviews each publish, so they are trusting that judgment.
 - **Teammates can see that they publish, and when.** Not what.
 - **How to turn it off:** `auto disable`. **How to see what was sent:** `share show`, `auto log`.

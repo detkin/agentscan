@@ -81,10 +81,6 @@ class PathVaultCase(TempHomeCase):
         config.save(self.cfg)
         return readers.load(self.vault)
 
-    def set_policy(self, value):
-        manifest = dict(EXAMPLES["manifest"], policy={"share_projects": False, "readers_changes": value})
-        self.vault.write(layout.MANIFEST, jsonio.dumps_json(manifest).encode("utf-8"))
-
 
 class PathVaultTest(PathVaultCase):
     def test_file_interface(self):
@@ -184,47 +180,26 @@ class PathVaultEncryptedTest(PathVaultCase):
     def test_an_added_reader_never_blocks_a_write(self):
         self.add_reader("rae@example.com", agecrypt.keygen(), "all")
         other = agecrypt.keygen(os.path.join(self.tmp, "other.key"))
-        for policy in ("notify", "confirm"):
-            self.set_policy(policy)
-            grant(self.vault, "Sam %s" % policy, "sam-%s@example.com" % policy, other, "all")
+        for sam in ("sam", "sam-too"):
+            grant(self.vault, sam, "%s@example.com" % sam, other, "all")
             rel = store.write_person_file(self.vault, config.load(), layout.rel_episodes("2026-11"), EPISODES)
             self.assertEqual(store.read_decrypted(self.vault, rel, os.path.join(self.tmp, "other.key")), EPISODES)
         # The person is told about both, once.
         events = access.pending()
         self.assertEqual([(e["kind"], e["email"]) for e in events],
-                         [("added", "sam-notify@example.com"), ("added", "sam-confirm@example.com")])
+                         [("added", "sam@example.com"), ("added", "sam-too@example.com")])
         self.assertEqual(access.review(self.vault, config.load(), record=True)["events"], [])
 
-    def test_a_rotated_key_follows_the_vaults_policy(self):
+    def test_a_rotated_key_goes_through_and_leaves_a_notice(self):
         self.add_reader("rae@example.com", agecrypt.keygen(), "all")
-        self.set_policy("confirm")
-        grants.rotate(self.vault, "all")
-        with self.assertRaises(agentscan.Blocked) as caught:
-            store.write_person_file(self.vault, config.load(), layout.rel_episodes("2026-11"), EPISODES)
-        self.assertIn("rotated from generation 1 to 2", str(caught.exception))
-        self.assertIn("readers confirm", str(caught.exception))
-        self.assertFalse(self.vault.exists(layout.episodes(self.person, "2026-11")))
-        with self.assertRaises(agentscan.Blocked):
-            store.write_shared_record(self.vault, config.load(), layout.facts(), b"{}\n")
-        # A tool that has seen `confirm` keeps asking when the manifest is switched back by someone else.
-        self.set_policy("notify")
-        self.assertEqual(config.load()["readers_changes"], "confirm")
-        with self.assertRaises(agentscan.Blocked) as caught:
-            store.write_person_file(self.vault, config.load(), layout.rel_episodes("2026-11"), EPISODES)
-        self.assertIn("went from confirm to notify", str(caught.exception))
-        cfg = config.load()
-        access.pin(self.vault, cfg)
-        config.save(cfg)
-        # Under notify the next rotation goes through and leaves a notice.
         grants.rotate(self.vault, "all")
         rel = store.write_person_file(self.vault, config.load(), layout.rel_episodes("2026-11"), EPISODES)
         self.assertEqual(store.read_decrypted(self.vault, rel), EPISODES)
-        self.assertEqual([(e["kind"], e["scope"], e["generation"]) for e in access.pending()], [("rotated", "all", 3)])
-        self.assertEqual(config.load()["pinned_scopes"][0]["generation"], 3)
+        self.assertEqual([(e["kind"], e["scope"], e["generation"]) for e in access.pending()], [("rotated", "all", 2)])
+        self.assertEqual(config.load()["pinned_scopes"][0]["generation"], 2)
 
     def test_a_key_replaced_without_a_new_generation_always_blocks(self):
         self.add_reader("rae@example.com", agecrypt.keygen(), "all")
-        self.set_policy("notify")
         mallory, _secret = agecrypt.generate()
         doc = scopekeys.load(self.vault)
         doc["scopes"][0]["public_key"] = mallory

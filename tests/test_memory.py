@@ -1,3 +1,4 @@
+import os
 import unittest
 
 from tests import reader_support as rs
@@ -8,6 +9,7 @@ import config
 import agecrypt
 import grants
 import jsonio
+import paths
 import schema
 import store
 from vault import layout, open_vault
@@ -126,18 +128,17 @@ class MemoryTest(rs.ReaderCase):
         self.assertIn(b"Ships on Thursdays.", opened)
         self.run_json("memory", "add", "--subject-type", "org", "--fact", "Something.")
 
-    def test_a_rotation_someone_else_made_blocks_a_write_under_the_confirm_policy(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm")
+    def test_a_key_recovered_without_the_old_one_blocks_a_write_until_confirmed(self):
         with as_home(self.data):
-            grants.rotate(self.vault(), "all")
+            os.rename(paths.reader_key(), paths.reader_key() + ".lost")
+            grants.recover(self.vault(), "all", "Rae Diaz", "rae@example.com", agecrypt.keygen())
         code, _, err = self.cli("memory", "add", "--subject-type", "org", "--fact", "Something.")
         self.assertEqual(code, 2)
-        self.assertIn("rotated from generation 1 to 2", err)
+        self.assertIn("generation 2 was started with `readers recover`", err)
         self.assertFalse(self.vault().exists(layout.facts()))
         self.run_json("readers", "confirm")
         self.run_json("memory", "add", "--subject-type", "org", "--fact", "Something.")
         self.assertTrue(self.vault().exists(layout.facts()))
-
 
 if __name__ == "__main__":
     unittest.main()

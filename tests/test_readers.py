@@ -7,6 +7,8 @@ import access
 import agecrypt
 import agentscan
 import config
+import jsonio
+import paths
 import readers
 import scopekeys
 
@@ -196,7 +198,13 @@ class ConfigTest(TempHomeCase):
     def test_nothing_is_pinned_at_first(self):
         cfg = make_identity("ann.lee@example.com", "Ann Lee", ["platform"])
         self.assertIsNone(cfg["pinned_scopes"])
-        self.assertEqual(cfg["readers_changes"], "")
+
+    def test_the_old_readers_changes_setting_is_dropped(self):
+        cfg = make_identity("ann.lee@example.com", "Ann Lee", ["platform"])
+        cfg["readers_changes"] = "confirm"
+        config.save(cfg)
+        self.assertNotIn("readers_changes", config.load())
+        self.assertNotIn("readers_changes", jsonio.read_json(paths.config_file()))   # written back without it
 
     def test_person_needs_an_identity(self):
         with self.assertRaises(agentscan.UserError) as caught:

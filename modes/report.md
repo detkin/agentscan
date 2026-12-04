@@ -33,6 +33,25 @@ One JSON document holds everything:
 
 `--recent N` changes how many recent episodes are listed per person (default 5). For a closer look at one thing, use `query` (see `modes/ask.md`); do not open files.
 
+### More than 15 people: write per team
+
+The full document is about 12 KB per person, too much to read at once for a large team. Start from the summary instead:
+
+```bash
+python3 scripts/agentscan.py report inputs --period 2026-11 --summary --json
+```
+
+It keeps `period`, `totals`, `usage`, `habits` and `token_data` as they are, and cuts the rest: `coverage` holds the four lists plus `gap_counts` and `people_with_gaps`; `augmentations` the 25 most widely used items (`items_total` says how many there are); `people` one short line each (`totals`, `work_types` and `sources` as episode counts, three `top_augmentations`); and `teams`, `[{team, people, published}]`, the split to write by.
+
+Then, for each team in `teams` with someone published, hand one sub-agent (if your tool has them; otherwise do it yourself, one team at a time) this job:
+
+- run `report inputs` with the same window plus `--team T --json`;
+- write, for each person in that team's `people`, the per-person section (step 3, item 6) and that person's entries for `comparison` (strengths and ideas to improve, from their numbers against the team's);
+- write the team's section for `team_sections`;
+- return those as JSON, with every claim tied to a number or an episode id from its own inputs, and nothing about anyone outside the team.
+
+A person on two teams is written once: give them to the first team that lists them and tell the other sub-agent to skip them. Write the org-wide sections (coverage, work, distribution, augmentations, habits, recommendations, caveats) yourself from the summary, then merge the sub-agents' JSON into one `report.json`. Never paste one team's full inputs into another team's sub-agent.
+
 ## 3. Write
 
 Create a working folder under the data root, for example `~/.agentscan/local/reports/drafts/2026-11/`. Never write a draft inside this repository or the vault.

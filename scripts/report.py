@@ -20,6 +20,8 @@ from vault.base import Conflict
 
 DEFAULT_RECENT = 5
 DEFAULT_TOP = 10
+SUMMARY_TOP = 3              # augmentations per person in the summary view
+SUMMARY_ITEMS = 25           # org-wide augmentations in the summary view
 _PRIVATE = ("episodes", "sessions", "tool_calls")
 
 
@@ -139,8 +141,59 @@ def _person_section(entry, rows, docs, recent, top):
             "private": _private(docs)}
 
 
-def inputs(index, flt, recent=DEFAULT_RECENT, top=DEFAULT_TOP):
-    """One document with every number the report mode uses. People are always listed by person slug."""
+def _counts(groups):
+    """{key: episodes} from query.group() output."""
+    return dict((g["key"], g["episodes"]) for g in groups)
+
+
+def _person_brief(section):
+    """A person's section cut to what an org-wide view needs: no narrative, habits or episodes."""
+    brief = dict((k, section[k]) for k in ("person", "name", "role", "teams", "totals", "private"))
+    brief["work_types"] = _counts(section["work_types"])
+    brief["sources"] = _counts(section["sources"])
+    brief["top_augmentations"] = [dict((k, a[k]) for k in ("kind", "name", "calls"))
+                                  for a in section["top_augmentations"][:SUMMARY_TOP]]
+    return brief
+
+
+def _team_plan(index, sc):
+    """[{team, people, published}] for every team with someone in scope: how to split the writing."""
+    teams = {}
+    for entry in index["people"]:
+        if entry["person"] not in sc[reader.PUBLISHED] and entry["person"] not in sc[reader.MISSING]:
+            continue
+        for team in entry.get("teams") or ["(no team)"]:
+            row = teams.setdefault(team, {"team": team, "people": [], "published": 0})
+            row["people"].append(entry["person"])
+            row["published"] += entry["person"] in sc[reader.PUBLISHED]
+    return [teams[t] for t in sorted(teams)]
+
+
+def summarize(doc, index, sc):
+    """The `--summary` view of an inputs document: the org-wide numbers and one short line per person,
+    sized for a team of 100. Per-person detail (narratives, habits, recent episodes) is read per team
+    with `report inputs --team T`."""
+    out = dict((k, doc[k]) for k in ("schema_version", "generated_at", "synced_at", "org", "period", "filters",
+                                     "totals", "usage", "habits", "token_data"))
+    cov = doc["coverage"]
+    gap_counts = {}
+    for gap in cov["gaps"]:
+        gap_counts[gap["kind"]] = gap_counts.get(gap["kind"], 0) + 1
+    out["view"] = "summary"
+    out["coverage"] = dict((k, cov[k]) for k in ("published", "missing", "unreadable", "readers"))
+    out["coverage"].update(gap_counts=gap_counts, people_with_gaps=sorted(set(g["person"] for g in cov["gaps"])))
+    items = sorted(doc["augmentations"]["items"], key=lambda a: (-a["people"], -a["calls"], a["kind"], a["name"]))
+    out["augmentations"] = {"people_total": doc["augmentations"]["people_total"], "items_total": len(items),
+                            "items": [dict((k, a[k]) for k in ("kind", "name", "calls", "sessions", "people"))
+                                      for a in items[:SUMMARY_ITEMS]]}
+    out["people"] = [_person_brief(p) for p in doc["people"]]
+    out["teams"] = _team_plan(index, sc)
+    return out
+
+
+def inputs(index, flt, recent=DEFAULT_RECENT, top=DEFAULT_TOP, summary=False):
+    """One document with every number the report mode uses. People are always listed by person slug.
+    With `summary`, the org-wide view (`summarize`)."""
     for name in ("source", "work_type", "activity"):
         if getattr(flt, name):
             raise UserError("report inputs takes --since or --period, --team and --person only")
@@ -153,7 +206,7 @@ def inputs(index, flt, recent=DEFAULT_RECENT, top=DEFAULT_TOP):
     teams = dict((p["person"], sorted(p.get("teams") or [])) for p in index["people"])
     known = dict((p["person"], p) for p in index["people"])
     periods = sorted(set(d.get("period") or "" for d in docs))
-    return {
+    doc = {
         "schema_version": 1, "generated_at": flt.now, "synced_at": index.get("synced_at"), "org": index.get("org"),
         "period": {"start": start, "end": end, "months": months, "since_days": flt.since_days,
                    "period": flt.period},
@@ -171,6 +224,7 @@ def inputs(index, flt, recent=DEFAULT_RECENT, top=DEFAULT_TOP):
         "private": [dict(_private([d for d in docs if d["person"] == person]), person=person)
                     for person in sc[reader.PUBLISHED]],
     }
+    return summarize(doc, index, sc) if summary else doc
 
 
 # --- save ---

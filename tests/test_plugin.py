@@ -158,7 +158,7 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(status.get("auto"), "ready")
         text = read(os.path.join(ROOT, "modes", "auto.md"))
         for phrase in ("The privacy gate runs before every publish.", "A new reader does not stop anything, and is never silent.",
-                       "A replaced key follows the vault's policy.",
+                       "A replaced key is checked.",
                        "Sensitive episodes never leave the machine.", "A stop is never silent.",
                        "uses their model quota or tokens", "auto disable", "share show", "auto log",
                        "--dry-run"):

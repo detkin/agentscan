@@ -416,16 +416,17 @@ class ShareShowTest(ShareCase):
         rae = agecrypt.keygen()
         self.run_json("readers", "add", "--name", "Rae Diaz", "--email", "rae@example.com", "--key", rae,
                       "--scope", "all")
-        self.run_json("vault", "policy", "--readers-changes", "confirm")
-        self.run_json("readers", "rotate", "--scope", "all")     # our own rotation is ours: no block
+        self.run_json("readers", "rotate", "--scope", "all")     # a signed rotation: no block
         share.build()
         self.assertEqual(self.run_json("share", "show")["pin"], "match")
-        grants.rotate(open_vault(config.load()), "all")          # someone else's
+        os.rename(paths.reader_key(), paths.reader_key() + ".lost")
+        grants.recover(open_vault(config.load()), "all", "Rae Diaz", "rae@example.com", agecrypt.keygen())
         doc = self.run_json("share", "show")
-        self.assertEqual((doc["pin"], doc["pin_matches"], doc["readers_changes_policy"]), ("blocked", False, "confirm"))
+        self.assertEqual((doc["pin"], doc["pin_matches"]), ("blocked", False))
+        self.assertNotIn("readers_changes_policy", doc)
         code, out, _ = self.cli("share", "show")
         self.assertIn("not the ones you confirmed", out)
-        self.assertIn("rotated from generation 2 to 3", out)
+        self.assertIn("generation 3 was started with `readers recover`", out)
 
     def test_show_is_a_screen_a_person_can_read(self):
         self.path_vault()

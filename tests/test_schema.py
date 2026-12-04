@@ -142,6 +142,7 @@ class RecordSchemaTest(unittest.TestCase):
                     node = node[step]
                 node[path[-1]] = value
                 self.assertTrue(schema.validate(record, schema.load(kind)))
+        # `readers_changes` is a legacy field: a manifest that still carries it stays valid, and it is ignored.
         manifest = copy.deepcopy(EXAMPLES["manifest"])
         for value, ok in (("notify", True), ("confirm", True), ("ask", False)):
             manifest["policy"]["readers_changes"] = value

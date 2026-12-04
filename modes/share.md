@@ -67,7 +67,7 @@ Rules for this step:
 
 ## When a key change needs the user
 
-Adding a reader never stops a publish. `share publish` stops with exit 2 only when the keys the files would be encrypted to changed and either the vault's policy is `confirm`, or the new key is not signed by the previous one, or this machine cannot check the signature (no `ssh-keygen`), or a key changed without a new generation, or a lost key was replaced with `readers recover`, or the user has never confirmed this vault. The message lists each change and who holds the current keys. Nothing has been written.
+Adding a reader never stops a publish. `share publish` stops with exit 2 only when the keys the files would be encrypted to changed and either the new key is not signed by the previous one, or this machine cannot check the signature (no `ssh-keygen`), or a key changed without a new generation, or a lost key was replaced with `readers recover`, or the user has never confirmed this vault. The message lists each change and who holds the current keys. Nothing has been written.
 
 - Run `readers list --json` and read `pin_changes` to the user in full: which scope, from which generation to which, who made the change and when, who holds the new key, and whether it is signed by the previous key (`signature`).
 - A change that begins "NOT SIGNED BY THE PREVIOUS KEY" or "A FORK IN THE KEY HISTORY" was not made by someone who held the old key, or cannot be told apart from one that was not. Say so plainly. The user should not confirm until the vault's owner has told them, outside the vault, that it was meant. The `readers` mode ("Review a change that needs a confirmation") has what each case means.

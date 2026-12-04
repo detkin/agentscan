@@ -31,7 +31,8 @@ from tests.fixtures.make_fixtures import (AUTOMATED_PROMPT, DUPLICATE_MARKERS, O
                                           PLANTED_SECRETS, SKIPPED_MARKERS, build)
 from tests.vault_support import bare_repo, needs_age, needs_git, remote_git
 
-import schema  # noqa: E402  (tests.helpers puts scripts/ on the path)
+import agecrypt  # noqa: E402  (tests.helpers puts scripts/ on the path)
+import schema  # noqa: E402
 from errors import UserError  # noqa: E402
 
 ENV_KEYS = ("AGENTSCAN_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "APPDATA", "CODEX_HOME")
@@ -488,8 +489,8 @@ class TeamGitVaultTest(unittest.TestCase):
         self.assertEqual(persons, [self.rae.person])
 
     def republish_everyone(self):
-        """Bring every engineer back to a published state on the vault's current keys (after a rotation).
-        The vault's policy is `notify`, so nobody has to confirm; the confirm also clears the notice."""
+        """Bring every engineer back to a published state after a rotation. A rotation signed by the
+        previous key needs nobody's confirmation; the confirm here only clears the notice."""
         for user in self.engineers:
             run(user, "share", "publish", "--yes")
             run(user, "readers", "confirm")
@@ -1190,11 +1191,14 @@ class SecondManagerTest(unittest.TestCase):
         self.assertEqual(len(run(rae, "memory", "list")["facts"]), 2)
 
         # Later she moves on. Rae removes her: the key rotates, people keep publishing and are told.
+        # Nothing already there is re-encrypted; it stays on generation 1, which Rae still holds.
+        kept = ring_of(mia)                                             # what Mia could keep: generation 1
+        self.assertEqual(kept.held(), [{"scope": "all", "generation": 1}])
         removed = run(rae, "readers", "remove", "--email", mia.email)
         self.assertEqual([(r["scope"], r["generation"]) for r in removed["rotated"]], [("all", 2)])
         for user in (ann, bo, cy):
             result = run(user, "share", "publish", "--yes")
-            self.assertTrue(result["committed"] and result["reencrypted_all"], user.slug)
+            self.assertEqual((result["committed"], result["reencrypted_all"]), (False, False), user.slug)
             self.assertEqual([e["kind"] for e in result["reader_changes"]], ["rotated", "removed"])
             self.assertEqual(result["reader_changes"][0]["signature"], "verified")
             told = cli(user, "auto", "notice")[1]
@@ -1205,6 +1209,17 @@ class SecondManagerTest(unittest.TestCase):
         self.assertEqual([(e["generation"], (e["endorsement"] or {}).get("generation")) for e in listed],
                          [(1, None), (2, 1)])
         self.assertEqual(run(mia, "sync")["counts"]["unreadable"], 3)
+        # What Ann publishes next goes to generation 2: the key Mia kept does not open it, Rae's does.
+        run(ann, "config", "set", "--share-projects", "off")
+        run(ann, "share", "build")
+        result = run(ann, "share", "publish", "--yes")
+        self.assertEqual((result["committed"], result["reencrypted_all"]), (True, False))
+        self.assertTrue(result["written"])
+        files, raes = self.people_files(), ring_of(rae)
+        for name in result["written"]:
+            with self.assertRaises(agecrypt.CryptError):
+                kept.decrypt(files[name])
+            self.assertTrue(raes.decrypt(files[name]), name)
         after = run(rae, "sync")
         self.assertEqual((after["counts"]["published"], after["counts"]["unreadable"]), (3, 0))
         self.assertEqual(after["shared"]["reports"], [saved["id"]])     # written under generation 1, still hers

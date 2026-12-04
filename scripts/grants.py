@@ -20,7 +20,7 @@ What needs what:
   came from someone who held the old one (rotations.py). Making a key needs `ssh-keygen`.
 - Recovering a scope whose key is lost (`recover`) needs no key at all, only push access. That is
   why it is loud: the new generation is marked `recovered`, and every person's tool refuses to
-  encrypt to it until its owner has confirmed, under both policies (access.py).
+  encrypt to it until its owner has confirmed (access.py).
 
 Every function takes `dry_run=True` to work out the result without writing anything.
 """
@@ -134,7 +134,7 @@ def _made(scope, generation, entry=None):
     """A `created` row. `previous_generation` is there when the scope had a key before that was retired:
     what was published then is not readable with the new key. `unsigned` is there when such a key
     could be signed by nothing (no `all` key to vouch for it): people's tools then stop until
-    confirmed, under both policies."""
+    confirmed."""
     row = {"scope": scope, "generation": generation}
     if generation > 1:
         row["previous_generation"] = generation - 1

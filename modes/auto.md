@@ -11,7 +11,7 @@ One command does the work, `auto tick`. It is called by a lifecycle hook when a 
 | collect | Reads new sessions into the local layer, as the `collect` mode does | Always |
 | analyze | Starts the user's coding agent in the background with a fixed prompt (`modes/auto-analyze.md`) to write episodes for new sessions | `analyze` is on, at least 3 sessions are waiting (or one is a day old), and none of them was active in the last 30 minutes |
 | build | `episodes build`, `summary build` for the months touched, `share build` | An identity is set and something has been analyzed |
-| publish | The same publish as `share publish`, with standing consent | `share` is on |
+| publish | The same publish as `share publish`, with standing consent | `share` is on and the last automatic publish was at least `publish_every_hours` (24) ago |
 
 Ticks are at least 60 minutes apart, and only one runs at a time.
 
@@ -21,7 +21,7 @@ Say these to the user before turning sharing on, in these terms. They are never 
 
 - **The privacy gate runs before every publish.** Any finding stops the publish.
 - **A new reader does not stop anything, and is never silent.** The vault's owners can add a reader without asking; that reader can open what is already published. The user is told at their next session start: the session-start hook looks at the vault itself, at most once an hour.
-- **A replaced key follows the vault's policy.** With `readers_changes` `notify` the tool accepts a rotation and tells the user who rotated; with `confirm` the publish stops until they confirm. A key that changed without a new generation always stops it, and so does a key that was replaced with `readers recover` (a lost key, replaced without the old one): the user confirms that one under both policies.
+- **A replaced key is checked.** A rotation signed by the previous key is accepted and the user is told who rotated. A key that is not signed, that changed without a new generation, or that was replaced with `readers recover` (a lost key, replaced without the old one) stops the publish until the user confirms.
 - **Sensitive episodes never leave the machine.** Only their count does.
 - **A stop is never silent.** It is recorded and shown as one line at the start of their next coding-agent session, and by `auto status`.
 
@@ -58,7 +58,7 @@ A user with no hooks at all hears about a change of readers at their next `share
 - It analyzes new sessions by running their coding agent in the background. That uses their model quota or tokens without them watching. Name the agent (`harness_used`).
 - With sharing on, it publishes on its own to the readers of the vault, after the same privacy gate. Name every reader in `readers`, by name and email.
 - A reader added later can open what they already published; they are told at their next session start.
-- Anything the gate stops will wait, and is shown to them at their next session. So will a replaced key when the vault asks for a confirmation.
+- Anything the gate stops will wait, and is shown to them at their next session. So will a replaced key that needs their confirmation (one not signed by the previous key, or one their machine cannot check).
 - Sensitive sessions are held back by the agent's judgment, with "when unsure, sensitive". Nobody reviews each publish, so they are trusting that judgment.
 - Teammates with access to the vault can see that they publish, and when.
 - How to turn it off: `auto disable`. How to see what was sent: `share show`, `auto log`.
@@ -105,7 +105,7 @@ python3 scripts/agentscan.py auto status --json
 | `kind` | Means | What to do |
 | --- | --- | --- |
 | `enabled` | Shown once after turning it on | Nothing |
-| `readers` | The keys the user's files are encrypted to changed and the user has to confirm (the vault's policy is `confirm`, a key changed without a new generation, or a lost key was replaced with `readers recover`). Publishing is stopped. The line is repeated at every session start until they confirm | The `readers` mode, "Review a change that needs a confirmation". After `readers confirm` the next tick publishes, re-encrypting everything to the new keys |
+| `readers` | The keys the user's files are encrypted to changed and the user has to confirm (a new key that is not signed by the previous one or could not be checked, a key changed without a new generation, or a lost key was replaced with `readers recover`). Publishing is stopped. The line is repeated at every session start until they confirm | The `readers` mode, "Review a change that needs a confirmation". After `readers confirm` the next tick publishes to the new keys (after `readers recover`, everything the user published is encrypted again) |
 | `readers-changed` | News, shown once: a reader was added or removed, or a key was rotated, with who did it and who holds the new key. Publishing carried on | Read the whole line to the user. If they do not recognize a reader or a rotation, they should raise it with the vault's owner and can stop sharing with `auto disable` meanwhile. `readers list` has the detail |
 | `gate` | The privacy gate found something. Publishing is stopped. `detail.rules` has rule names and counts | The `share` mode, step 3: run `validate --json`, fix the analysis text, rebuild. The next tick publishes |
 | `analysis` | The background analysis failed three times in a row | Show `last_analysis.reason`. Offer the `analyze` mode, which does the same work with the user present |

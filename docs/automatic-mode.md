@@ -83,11 +83,12 @@ Both the hooks and the hourly entry call one command, `auto tick`. A tick does u
 | Collect | Reads new sessions from every tool into `~/.agentscan/local/`, with secrets and email addresses stripped | Every tick |
 | Analyze | Starts your coding agent in the background with a fixed prompt, to split new sessions into episodes and mark what is sensitive | Analysis is on, and the waiting rules below are met |
 | Build | Computes the numbers and rebuilds the shareable copy | An identity is set and something has been analyzed |
-| Publish | The same publish as `share publish`, under your standing consent | Sharing is on and the build succeeded |
+| Publish | The same publish as `share publish`, under your standing consent | Sharing is on, the build succeeded, and the last automatic publish was at least 24 hours ago |
 
 The limits that keep it quiet and cheap:
 
 - **At most one tick an hour.** A hook that fires after every turn costs one fast Python start and nothing more. Only one tick runs at a time.
+- **At most one publish a day.** Every publish is a commit in a repository the whole team pulls, so a day's changes go up together (`publish_every_hours`, 24 by default).
 - **The 30-minute quiet rule.** Analysis never touches a session that was active in the last 30 minutes, so it does not read a conversation you are still having.
 - **It waits for a batch.** Analysis starts when at least three sessions are waiting, or when one has waited a day.
 - **Limits per run.** One run analyzes at most 25 sessions and is stopped after 20 minutes. The rest wait for the next run.
@@ -117,8 +118,8 @@ These apply to every automatic publish, and no flag turns them off.
 - **The privacy gate runs before every publish.** Any finding stops the publish.
 - **Sensitive episodes never leave the machine.** Only their count does.
 - **A new reader does not stop anything and is never silent.** The vault's owners can add a reader without asking you, and that reader can open what you already published. You are told at the start of your next session: the session-start hook looks at the vault itself, at most once an hour.
-- **A key replaced with `readers recover` always waits for you.** When a reader's key was lost and a new one was started without it, your tool does not encrypt to the new key until you have confirmed it, whatever the vault's policy says.
-- **A replaced key is checked, then follows the vault's policy.** Your tool verifies that the new key is signed by the one before it. Under `notify` it then accepts the rotation and tells you who rotated. Under `confirm` publishing pauses until you confirm. A new key that is not signed by the previous one, one your machine cannot check because it has no `ssh-keygen`, and a key that changed without a new generation always pause it: standing consent never covers a key nobody signed.
+- **A key replaced with `readers recover` always waits for you.** When a reader's key was lost and a new one was started without it, your tool does not encrypt to the new key until you have confirmed it.
+- **A replaced key is checked.** Your tool verifies that the new key is signed by the one before it. When it is, your tool accepts the rotation, tells you who rotated, and publishing carries on. A new key that is not signed by the previous one, one your machine cannot check because it has no `ssh-keygen`, and a key that changed without a new generation always pause it: standing consent never covers a key nobody signed.
 - **A stop is never silent.** It is recorded, shown as one line at the start of your next coding-agent session, and listed by `auto status`.
 - **The agent's own session is set aside.** The background analysis is marked so the collector does not count it as your work.
 

@@ -59,7 +59,7 @@ def show(args):
 
     vault_view = {"configured": False, "type": "", "encrypted": False}
     who, pin_matches, pin, reader_changes, pin_changes, scopes, unlisted = [], None, "", [], [], [], []
-    policy, problem = "", ""
+    problem = ""
     if (cfg.get("vault") or {}).get("type"):
         vault = open_vault(cfg)
         vault.sync()
@@ -71,7 +71,7 @@ def show(args):
         reader_changes = access.pending()
         notices.clear(notices.READERS_CHANGED)
         vault_view = {"configured": True, "type": vault.kind, "encrypted": bool(scopes)}
-        policy, problem = found["policy"], access.no_recipient_error(found, vault)
+        problem = access.no_recipient_error(found, vault)
 
     projects = shareview.projects_view(cfg)
     result = {"person": person, "period": period or "", "episodes": episodes, "coverage": coverage,
@@ -79,7 +79,7 @@ def show(args):
               "projects_shared": projects["shared"], "projects": projects, "readers": who,
               "pin_matches": pin_matches, "pin": pin, "pin_changes": pin_changes, "scopes": scopes,
               "reader_changes": reader_changes, "unlisted_holders": unlisted, "vault": vault_view,
-              "readers_changes_policy": policy, "publish_problem": problem,
+              "publish_problem": problem,
               "totals": shareview.totals(episodes, summaries),
               "automatic_sharing": bool(config.auto(cfg)["enabled"] and config.auto(cfg)["share"]),
               "files": [rel for rel in files if not period or period in rel or "/" not in rel]}

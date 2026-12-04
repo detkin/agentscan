@@ -5,6 +5,7 @@ import datetime
 import fcntl
 import hashlib
 import os
+import random
 import shutil
 import subprocess
 import time
@@ -14,6 +15,22 @@ from errors import UserError
 from vault.base import Conflict, Vault
 
 DEFAULT_BRANCH = "main"
+
+
+PUSH_ATTEMPTS = 8           # a vault many people publish to: pushes race, and each loser rebases and retries
+BACKOFF_BASE, BACKOFF_CAP = 0.5, 15.0
+_REJECTED = ("rejected", "non-fast-forward", "fetch first", "failed to update ref", "cannot lock ref")
+
+
+def _rejected(err):
+    """True when the remote turned a push away because it moved on, not because it could not be reached."""
+    text = (err or "").lower()
+    return any(marker in text for marker in _REJECTED)
+
+
+def _backoff(attempt):
+    """Seconds to wait before attempt `attempt` (1-based): doubling, capped, with full jitter."""
+    return random.uniform(0, min(BACKOFF_CAP, BACKOFF_BASE * (2 ** attempt)))
 
 
 class GitVault(Vault):
@@ -155,9 +172,53 @@ class GitVault(Vault):
                 self._git("symbolic-ref", "HEAD", "refs/heads/" + branch)
             return
         branch = self._branch()
+        if self._remote_has(branch) and self._rewritten(branch):
+            # The vault's owner replaced its history (`vault compact`). Nothing in a clone is unpublished:
+            # every command commits and pushes in one go, and a failed push resets the clone. So it is
+            # replaced by a fresh one rather than rebased onto a history it shares nothing with.
+            self._clone()
+            self._update()
+            return
         if self._remote_has(branch) and not self._rebase(branch):
             raise UserError("the vault clone at %s has local commits that conflict with the remote; "
                             "delete that folder and run the command again" % self.root)
+
+    def history_length(self):
+        """Commits on this clone's branch."""
+        if not self._has_commits():
+            return 0
+        _, count, _ = self._git("rev-list", "--count", "HEAD")
+        return int(count.strip() or 0)
+
+    def compact(self, message):
+        """Replace the remote branch's history with one commit holding the current tree. Pushed with a lease:
+        when anyone pushed since this clone's last fetch, nothing is replaced and Conflict is raised. Returns
+        the number of commits the history had."""
+        with self._lock():
+            branch = self._branch()
+            if not self._has_commits() or not self._remote_has(branch):
+                return 0
+            count = self.history_length()
+            _, remote_head, _ = self._git("rev-parse", "origin/" + branch)
+            self._git("checkout", "-q", "--orphan", "agentscan-compact")
+            self._git("commit", "-q", "-m", message)
+            self._git("branch", "-M", "agentscan-compact", branch)
+            code, _, err = self._git("push", "-q", "--force-with-lease=%s:%s" % (branch, remote_head.strip()),
+                                     "origin", "HEAD:refs/heads/" + branch, check=False)
+            if code != 0:
+                self._git("fetch", "-q", "origin", check=False)
+                self._git("reset", "-q", "--hard", "origin/" + branch, check=False)
+                if _rejected(err) or "stale info" in (err or ""):
+                    raise Conflict("someone published while the history was being replaced; nothing was changed. "
+                                   "Run the command again.")
+                raise UserError("could not replace the vault's history: %s" % ((err or "no output").splitlines()[-1]))
+            self._git("fetch", "-q", "--prune", "origin", check=False)
+            return count
+
+    def _rewritten(self, branch):
+        """True when the remote branch shares no commit with this clone: its history was replaced."""
+        code, _, _ = self._git("merge-base", "HEAD", "origin/" + branch, check=False)
+        return code != 0
 
     def introduced(self, rel, text):
         self._abs(rel)
@@ -209,20 +270,26 @@ class GitVault(Vault):
                     return
             refspec = "HEAD:refs/heads/" + branch
             first = not self._remote_branches()
-            code, _, err = self._git("push", "-q", "origin", refspec, check=False)
-            if code == 0:
-                if first:
-                    self.head_note = self._remote_head_problem(branch)
-                return
-            # Someone else pushed first (or the remote is unreachable): fetch, rebase, push once more.
-            fetch_code, _, fetch_err = self._git("fetch", "-q", "origin", check=False)
-            if fetch_code != 0:
-                raise UserError("could not push to the vault: %s" % ((fetch_err or err).splitlines() or ["?"])[-1])
-            if self._remote_has(branch) and not self._rebase(branch):
-                self._git("reset", "-q", "--hard", "origin/" + branch)
-                raise Conflict("someone else changed the same vault file at the same time; nothing was "
-                                "published and the local clone was reset. Run the command again.")
-            code, _, err = self._git("push", "-q", "origin", refspec, check=False)
-            if code != 0:
-                raise UserError("could not push to the vault after a rebase: %s"
-                                % ((err or "no output").splitlines()[-1]))
+            for attempt in range(PUSH_ATTEMPTS):
+                code, _, err = self._git("push", "-q", "origin", refspec, check=False)
+                if code == 0:
+                    if first:
+                        self.head_note = self._remote_head_problem(branch)
+                    return
+                if not _rejected(err) and attempt:
+                    break
+                # Someone else pushed first: wait a little (more each time, never in step with the others
+                # who are doing the same), take in what they pushed, and try again. Everyone writes their
+                # own folder and the audit log merges by union, so this almost never conflicts.
+                if attempt:
+                    time.sleep(_backoff(attempt))
+                fetch_code, _, fetch_err = self._git("fetch", "-q", "origin", check=False)
+                if fetch_code != 0:
+                    raise UserError("could not push to the vault: %s"
+                                    % ((fetch_err or err).splitlines() or ["?"])[-1])
+                if self._remote_has(branch) and not self._rebase(branch):
+                    self._git("reset", "-q", "--hard", "origin/" + branch)
+                    raise Conflict("someone else changed the same vault file at the same time; nothing was "
+                                    "published and the local clone was reset. Run the command again.")
+            raise UserError("could not push to the vault after %d attempts: %s"
+                            % (PUSH_ATTEMPTS, ((err or "no output").splitlines() or ["?"])[-1]))

@@ -16,6 +16,7 @@
     "vault.policy",
     "vault.work_types",
     "vault.remove_person",
+    "vault.compact",
     "readers.add",
     "readers.remove",
     "readers.add_scope",

@@ -231,16 +231,6 @@ class AddingAReaderTest(ScopeKeyCase):
         self.assertTrue(self.publish("cy")["committed"])
         self.assertTrue(all(self.opens(self.ring("sam"), self.people_blobs()).values()))
 
-    def test_the_confirm_policy_does_not_block_an_addition_either(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm", home=self.home("rae"))
-        self.person("sam", "Sam Roe")
-        self.add_reader("sam", "Sam Roe", "all")
-        self.rebuild("bo", episodes=support.DEFAULT_EPISODES[:2])
-        result = self.publish("bo")
-        self.assertTrue(result["committed"])
-        self.assertEqual([e["kind"] for e in result["reader_changes"]], ["added"])
-        self.assertEqual([self.states("sam")[p] for p in (BO, CY)], ["published", "published"])
-
 
 class OnlyAHolderCanGrantTest(ScopeKeyCase):
     def test_someone_without_the_key_cannot_grant_it_through_the_cli(self):
@@ -426,15 +416,20 @@ class RemovingAReaderTest(ScopeKeyCase):
         self.assertTrue(history[("all", 1)]["retired"])
         self.assertEqual(history[("all", 2)]["committed_by"], "Rae Diaz <rae@example.com>")
 
-        # Each person's next publish re-encrypts all their files to the new generation.
-        for who, person in (("bo", BO), ("cy", CY)):
+        # A routine rotation re-encrypts nothing by itself: each person's next publish sends only what
+        # changed, to the new generation. What did not change stays on generation 1, which Rae still holds.
+        written = []
+        for who in ("bo", "cy"):
+            self.rebuild(who, episodes=support.DEFAULT_EPISODES[:2])
             result = self.publish(who)
-            self.assertTrue(result["committed"] and result["reencrypted_all"])
-            self.assertEqual(result["written"], encrypted(person))
+            self.assertTrue(result["committed"])
+            self.assertFalse(result["reencrypted_all"])
+            self.assertTrue(result["written"])
             self.assertEqual([(s["scope"], s["generation"]) for s in result["scopes"]], [("all", 2)])
             self.assertFalse(self.publish(who)["committed"])
+            written += result["written"]
 
-        # Through the tool Sam opens nothing now.
+        # Through the tool Sam opens nothing now: his copy of generation 1 is gone from the vault.
         self.assertEqual([self.states("sam")[p] for p in (BO, CY)], ["unreadable", "unreadable"])
         # Sam kept his key and a copy of the vault from before he was removed. With them he still opens
         # what was published before the rotation, and nothing published after it.
@@ -446,8 +441,9 @@ class RemovingAReaderTest(ScopeKeyCase):
         old, new = self.opens(kept_ring, self.people_blobs(before_removal)), self.opens(kept_ring, self.people_blobs())
         self.assertEqual(sorted(old), sorted(encrypted(BO) + encrypted(CY)))
         self.assertTrue(all(old.values()))
-        self.assertEqual(sorted(new), sorted(encrypted(BO) + encrypted(CY)))
-        self.assertFalse(any(new.values()))
+        self.assertTrue(set(written) <= set(new))
+        self.assertFalse(any(new[name] for name in written))
+        self.assertTrue(all(ok for name, ok in new.items() if name not in written))
         # Rae reads both generations: what is there now, and what the history holds.
         rae_ring = self.ring("rae")
         self.assertEqual(rae_ring.held(), [{"scope": "all", "generation": 1}, {"scope": "all", "generation": 2}])
@@ -455,14 +451,16 @@ class RemovingAReaderTest(ScopeKeyCase):
         self.assertTrue(all(self.opens(rae_ring, self.people_blobs()).values()))
         self.assertEqual([self.states("rae")[p] for p in (BO, CY)], ["published", "published"])
 
-    def test_under_notify_people_keep_publishing_and_get_one_notice_naming_who_rotated(self):
+    def test_people_keep_publishing_and_get_one_notice_naming_who_rotated(self):
         self.person("sam", "Sam Roe")
         self.add_reader("sam", "Sam Roe", "all")
         self.publish("bo")
         self.notice("bo")                                                # Bo has heard about Sam
         self.run_json("readers", "remove", "--email", "sam@example.com", home=self.home("rae"))
+        self.rebuild("bo", episodes=support.DEFAULT_EPISODES[:2])
         result = self.publish("bo")
-        self.assertTrue(result["committed"] and result["reencrypted_all"])
+        self.assertTrue(result["committed"])
+        self.assertFalse(result["reencrypted_all"])
         rotation = result["reader_changes"][0]
         self.assertEqual((rotation["kind"], rotation["scope"], rotation["from_generation"], rotation["generation"]),
                          ("rotated", "all", 1, 2))
@@ -477,26 +475,6 @@ class RemovingAReaderTest(ScopeKeyCase):
         self.assertIn("Sam Roe <sam@example.com> is no longer a reader of your files", line)
         self.assertEqual(self.notice("bo"), "")
         self.assertEqual(self.publish("bo")["reader_changes"], [])
-
-    def test_under_confirm_people_are_blocked_until_they_confirm(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm", home=self.home("rae"))
-        self.publish("bo")                                               # Bo's tool learns the policy
-        self.run_json("readers", "rotate", "--scope", "all", "--yes", home=self.home("rae"))
-        head = self.head()
-        for _ in range(2):
-            code, out, err = self.cli("share", "publish", "--yes", "--json", home=self.home("bo"))
-            self.assertEqual((code, out), (2, ""))
-            self.assertIn("rotated from generation 1 to 2 by Rae Diaz <rae@example.com>", err)
-        self.assertEqual(self.head(), head)
-        status = self.run_json("vault", "status", home=self.home("bo"))
-        self.assertEqual((status["pin"], status["pin_matches"]), ("blocked", False))
-        code, out, _ = self.cli("doctor", "--json", home=self.home("bo"))
-        self.assertEqual(code, 1)
-        self.assertEqual(dict((c["check"], c["status"]) for c in json.loads(out)["checks"])["readers-pin"], "fail")
-        confirmed = self.run_json("readers", "confirm", home=self.home("bo"))
-        self.assertEqual([c["kind"] for c in confirmed["confirmed_changes"]], ["rotated"])
-        result = self.publish("bo")
-        self.assertTrue(result["committed"] and result["reencrypted_all"])
 
     def test_no_rotate_keeps_the_generation(self):
         self.person("sam", "Sam Roe")
@@ -562,20 +540,9 @@ class ReplacedKeyTest(ScopeKeyCase):
         self.push_by_hand("Mal Lory", "mal@example.com", edit)
         return public
 
-    def test_under_confirm_the_pin_catches_it(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm", home=self.home("rae"))
-        self.publish("bo")
-        self.replace_key(new_generation=True)
-        head = self.head()
-        self.rebuild("bo", episodes=support.DEFAULT_EPISODES[:2])
-        code, out, err = self.cli("share", "publish", "--yes", "--json", home=self.home("bo"))
-        self.assertEqual((code, out), (2, ""))
-        self.assertIn("rotated from generation 1 to 2 by Mal Lory <mal@example.com>", err)
-        self.assertEqual(self.head(), head)
-
-    def test_under_notify_it_is_blocked_too_and_the_notice_says_who_and_when(self):
-        # Until key changes were signed this went through under `notify`: push access to keys/ decided
-        # who read future data. Mal holds no key, so nothing signs his generation, and Bo's tool stops.
+    def test_it_is_blocked_and_the_notice_says_who_and_when(self):
+        # Until key changes were signed this went through: push access to keys/ decided who read
+        # future data. Mal holds no key, so nothing signs his generation, and Bo's tool stops.
         public = self.replace_key(new_generation=True)
         head = self.head()
         self.rebuild("bo", episodes=support.DEFAULT_EPISODES[:2])
@@ -629,7 +596,7 @@ class ReplacedKeyTest(ScopeKeyCase):
             self.assertEqual(check["status"], "fail", who)
             self.assertIn("scope `all` generation 2 has no holder in readers.json", check["detail"])
 
-    def test_a_key_swapped_in_place_is_refused_under_notify_too(self):
+    def test_a_key_swapped_in_place_is_refused(self):
         self.replace_key(new_generation=False)
         head = self.head()
         self.rebuild("bo", episodes=support.DEFAULT_EPISODES[:2])
@@ -854,11 +821,11 @@ class LastReaderTest(AdminCase):
         self.assertEqual(set(self.opens(self.ring("rae"), before).values()), set([False]))
         self.assertEqual(self.states("rae")[BO], "unreadable")
         self.assertIn("Nothing could sign the new key of `all`", out)
-        self.assertIn("stopped, under both policies, until they run `readers confirm`", out)
+        self.assertIn("until they run `readers confirm`", out)
         # Both people's tools see a rotation: the one that still had the old key pinned, and the one
         # that had already seen the scope go. Nobody held the retired key, so nothing signed the new
         # one, and retiring a key and adding another is also what someone with push access and no key
-        # could do. Both tools stop under `notify` until their owner confirms.
+        # could do. Both tools stop until their owner confirms.
         for who in ("bo", "cy"):
             mine = self.run_json("readers", "list", home=self.home(who))
             change = mine["pin_changes"][0]
@@ -926,7 +893,7 @@ class RecoverTest(AdminCase):
         self.assertIn("a reader of `all` can still open or replace the key of `platform`", err)
         self.assertEqual(self.head(), head)
 
-    def test_a_lost_all_key_is_recovered_loudly_and_everyone_confirms_under_both_policies(self):
+    def test_a_lost_all_key_is_recovered_loudly_and_everyone_confirms(self):
         self.run_json("readers", "add-scope", "--scope", "platform", home=self.home("rae"))
         self.publish("bo")
         self.notice("bo")
@@ -941,7 +908,7 @@ class RecoverTest(AdminCase):
         self.assertIn("What is NOT recovered: everything encrypted to the lost generation is unreadable to every "
                       "reader", out)
         self.assertIn("after that person's next publish", out)
-        self.assertIn("3 people on the roster will be blocked, under both policies", out)
+        self.assertIn("3 people on the roster will be blocked", out)
         self.assertIn("rae@example.com is no longer listed for `all`", out)
         listed = self.run_json("readers", "list", home=self.home("mia"))
         self.assertEqual([r["email"] for r in listed["readers"]], ["mia@example.com"])
@@ -960,8 +927,7 @@ class RecoverTest(AdminCase):
         self.assertEqual(checks["scope-keys"]["status"], "ok", checks["scope-keys"]["detail"])
         self.assertEqual(checks["scope-holders"]["status"], "warn")
 
-        # Under `notify` a rotation would go through. This does not: Bo is stopped and told, loudly.
-        self.assertEqual(self.run_json("vault", "policy", home=self.home("bo"))["readers_changes"], "notify")
+        # A signed rotation would go through. This does not: Bo is stopped and told, loudly.
         head = self.head()
         code, out, err = self.cli("share", "publish", "--yes", "--json", home=self.home("bo"))
         self.assertEqual((code, out), (2, ""))
@@ -1015,8 +981,7 @@ class RecoverTest(AdminCase):
         self.run_json("readers", "rotate", "--scope", "platform", home=self.home("tom"))
         self.assertIn({"scope": "platform", "generation": 2}, self.ring("mia").held())
 
-    def test_recover_under_confirm_blocks_too_and_can_name_another_holder(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm", home=self.home("rae"))
+    def test_recover_blocks_and_can_name_another_holder(self):
         self.lose_raes_key()
         self.person("mia", "Mia Wu")
         self.person("ned", "Ned Ek")
@@ -1177,42 +1142,17 @@ class RemovePersonTest(AdminCase):
 
 
 class BlockedPeopleTest(AdminCase):
-    def test_under_confirm_a_key_change_says_who_it_blocks_and_needs_yes(self):
-        self.run_json("vault", "policy", "--readers-changes", "confirm", home=self.home("rae"))
-        self.person("sam", "Sam Roe")
-        self.add_reader("sam", "Sam Roe", "all")
-        head = self.head()
-        for argv, people in ((["readers", "add-scope", "--scope", "web"], ["cy.ng@example.com"]),
-                             (["readers", "rotate", "--scope", "all"],
-                              ["bo.kim@example.com", "cy.ng@example.com", "sam@example.com"]),
-                             (["readers", "remove", "--email", "sam@example.com"],
-                              ["bo.kim@example.com", "cy.ng@example.com"])):
-            code, out, err = self.cli(*argv, home=self.home("rae"))
-            self.assertEqual((code, out), (1, ""), argv)
-            self.assertIn("%d %s on the roster will be blocked" % (len(people), "person" if len(people) == 1
-                                                                    else "people"), err)
-            self.assertIn("`confirm` policy", err)
-            self.assertIn("--yes", err)
-            self.assertIn("They are: " + ", ".join(people), err)
-        self.assertEqual(self.head(), head)                      # nothing was written by any of them
-        made = self.run_json("readers", "add-scope", "--scope", "web", "--yes", home=self.home("rae"))
-        self.assertEqual((made["impact"]["blocked"], made["impact"]["people"], made["impact"]["policy"]),
-                         (1, ["cy.ng@example.com"], "confirm"))
-        code, _out, _err = self.cli("share", "publish", "--yes", home=self.home("cy"))
-        self.assertEqual(code, 2)                                # what `confirm` means, and the owner was told
-        self.assertEqual(self.publish("bo")["committed"], False)
-        # A team nobody on the roster is on blocks nobody, so it needs no --yes.
-        none = self.run_json("readers", "add-scope", "--scope", "data", home=self.home("rae"))
-        self.assertEqual((none["impact"]["blocked"], none["impact"]["people"]), (0, []))
-        code, out, _ = self.cli("readers", "remove", "--email", "sam@example.com", "--yes", home=self.home("rae"))
-        self.assertEqual(code, 0)
-        self.assertIn("2 people on the roster will be blocked: under this vault's `confirm` policy", out)
-
-    def test_under_notify_nobody_is_blocked_and_no_yes_is_needed(self):
+    def test_a_signed_key_change_blocks_nobody(self):
         done = self.run_json("readers", "rotate", "--scope", "all", home=self.home("rae"))
-        self.assertEqual((done["impact"]["blocked"], done["impact"]["people"], done["impact"]["policy"]),
-                         (0, ["bo.kim@example.com", "cy.ng@example.com"], "notify"))
+        self.assertEqual((done["impact"]["blocked"], done["impact"]["people"]),
+                         (0, ["bo.kim@example.com", "cy.ng@example.com"]))
+        self.assertNotIn("policy", done["impact"])
         code, out, _ = self.cli("readers", "add-scope", "--scope", "platform", home=self.home("rae"))
         self.assertEqual(code, 0)
-        self.assertIn("1 person on the roster will be told and keep publishing (policy `notify`); nobody is "
-                      "blocked.", out)
+        self.assertIn("1 person on the roster will be told and keep publishing; nobody is blocked.", out)
+        # A team nobody on the roster is on: nobody to tell.
+        none = self.run_json("readers", "add-scope", "--scope", "data", home=self.home("rae"))
+        self.assertEqual((none["impact"]["blocked"], none["impact"]["people"]), (0, []))
+        # The removed --yes is refused, not silently taken.
+        code, _out, _err = self.cli("readers", "rotate", "--scope", "all", "--yes", home=self.home("rae"))
+        self.assertNotEqual(code, 0)

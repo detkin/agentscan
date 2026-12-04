@@ -10,6 +10,7 @@ import output
 import paths
 import access
 import readers
+import rosterteams
 import rotations
 import scopekeys
 import sigs
@@ -96,7 +97,7 @@ def run_checks():
     if vault is not None:
         try:
             found = access.review(vault, cfg)
-            said = "%d scope key(s) pinned; policy for changes: %s" % (len(found["encrypt_set"]), found["policy"])
+            said = "%d scope key(s) pinned" % len(found["encrypt_set"])
             unsigned = [e["scope"] for e in found["encrypt_set"] if not e.get("signing_key")]
             if found["state"] == access.MATCH and unsigned:
                 add("readers-pin", WARN, "%s; the key of %s was made before key changes were signed, so its next "
@@ -106,8 +107,8 @@ def run_checks():
             elif found["state"] == access.MATCH:
                 add("readers-pin", OK, said)
             elif found["state"] == access.ACCEPTED:
-                add("readers-pin", WARN, "the keys your files are encrypted to changed; the vault's policy lets "
-                                         "them through at your next publish, and you are told then: "
+                add("readers-pin", WARN, "the keys your files are encrypted to changed; the new keys are signed "
+                                         "and are taken at your next publish, and you are told then: "
                                          + "; ".join(access.event_text(c) for c in found["changes"]))
             else:
                 add("readers-pin", FAIL, "the keys your files are encrypted to are not the ones you confirmed; "
@@ -121,8 +122,8 @@ def run_checks():
             single = [access.single_holder_text(row) for row in view["scopes"] if row.get("single_holder")]
             add("scope-holders", WARN if single else OK,
                 "; ".join(single) or "every scope has a second holder, or is held through `all`")
-            notes = access.team_notes(vault, config.teams(cfg))
-            near = access.roster_team_notes(vault)
+            notes = rosterteams.team_notes(vault, config.teams(cfg))
+            near = rosterteams.roster_team_notes(vault)
             notes += ["roster team `%s` (%s) is spelled almost like scope `%s`: if they are one team, the people "
                       "on it are not covered by that key until they set the same name (agentscan.py config set "
                       "--team %s, then vault join)" % (row["team"], ", ".join(row["people"]), row["scope"],

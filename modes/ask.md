@@ -54,7 +54,7 @@ Useful details:
 
 Then answer: three to five opportunities, ordered by likely impact, each with the evidence (numbers, window, command), who it applies to, and a first step someone can take this week. Say plainly where the data is thin (few people, a short window, a source that logs little). Offer to record what the user agrees with as facts (`memory add`) or a trend (`modes/trends.md`), so the next conversation starts from it.
 
-For 50 people, never load episodes wholesale: aggregate first (`report inputs`, `query usage`, `query augmentations`, `query habits`), then drill into episodes with filters (`query episodes --person P --work-type W --fields objective,summary,started --limit 20`) only where an answer needs an example.
+For more than 15 people, never load episodes or full inputs wholesale. Aggregate first: `report inputs --summary` (one short line per person and the `teams` split), `query usage --by team`, `query augmentations`, `query habits`. Then drill into episodes with filters (`query episodes --person P --work-type W --fields objective,summary,started --limit 20`) only where an answer needs an example. When a question needs per-person detail across many teams ("who could teach the review skill on each team?"), split it by team: one sub-agent per team, if your tool has them, each running `report inputs --team T --json` and returning a short answer with its evidence; then combine their answers. The counting stays in the commands either way.
 
 ## Remember and forget
 

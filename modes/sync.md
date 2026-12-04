@@ -35,7 +35,7 @@ A reader who also publishes is `published` like anyone else.
 For an `unreadable` person, give the likely reasons and nothing more:
 
 - This reader's scope is a list of teams and the person is on none of them. That is the vault working as designed.
-- This reader is the first reader of a team that had no key before. Each person on the team becomes readable at their own next publish, which re-encrypts their history.
+- This reader is the first reader of a team that had no key before. Each person on the team becomes readable at their own next publish, which encrypts their history to the team key.
 - This reader has not been added yet, or was removed. `scope_keys` is empty then.
 - Something is wrong with the vault's keys. If a reader of `all` sees people as unreadable who published recently, run `doctor --json` and read `scope-keys`: a wrapped key that does not open, or a generation nobody holds, means the keys were changed by someone other than a reader. Tell the user to raise it with the vault's owner at once.
 - `readers list --json` shows this reader's scopes and who holds each key.

@@ -5,12 +5,14 @@ import os
 
 import access
 import audit
+import compact
 import config
 import grants
 import jsonio
 import output
 import paths
 import readers
+import rosterteams
 import schema
 import store
 import teams as team_names
@@ -114,11 +116,6 @@ def _reader_lines(doc):
     return ["  " + readers.describe(r) for r in doc.get("readers", [])] or ["  (no readers yet)"]
 
 
-def _readers_changes(manifest):
-    """The vault's policy for key changes; a manifest that does not say means notify."""
-    return manifest["policy"].get("readers_changes") or access.NOTIFY
-
-
 def init(args):
     cfg = config.load()
     entry = _roster_entry(cfg)
@@ -172,7 +169,7 @@ def init(args):
     view = access.overview(vault, doc)
     result = {"created": state["created"], "vault": dict(settings, root=vault.root), "org": state["manifest"]["org"],
               "written": state["changed"], "readers": _readers_view(doc), "scopes": view["scopes"],
-              "readers_changes": _readers_changes(state["manifest"]), "legacy_readers": grants.is_legacy(vault),
+              "legacy_readers": grants.is_legacy(vault),
               "pin_matches": access.pin_matches(vault, cfg)}
     lines = ["%s vault for %s at %s" % ("Created" if state["created"] else "Already initialized:",
                                          result["org"], settings["url"])]
@@ -216,7 +213,7 @@ def _team_lines(cfg, vault, renamed):
     mine = config.teams(cfg)
     lines = team_names.rename_lines(renamed)
     lines.append("Your teams: %s" % (", ".join(mine) or "(none; set them with: agentscan.py config set --team T)"))
-    lines += ["  " + text for text in access.team_notes(vault, mine)]
+    lines += ["  " + text for text in rosterteams.team_notes(vault, mine)]
     return lines
 
 
@@ -249,8 +246,7 @@ def join(args):
     result = {"vault": dict(settings, root=vault.root), "org": state["manifest"]["org"],
               "written": state["changed"], "readers": _readers_view(doc),
               "readers_who_can_read_you": [r["email"] for r in aud["readers"]],
-              "pinned_scopes": cfg["pinned_scopes"], "readers_changes": _readers_changes(state["manifest"]),
-              "pin_matches": True}
+              "pinned_scopes": cfg["pinned_scopes"], "pin_matches": True}
     lines = ["Joined the %s vault at %s" % (result["org"], settings["url"]),
              "Your files will be encrypted to: %s" % (", ".join(
                  "scope `%s` (generation %d)" % (e["scope"], e["generation"]) for e in aud["encrypt_set"])
@@ -262,13 +258,11 @@ def join(args):
     lines += _team_lines(cfg, vault, renamed)
     result["teams"] = config.teams(cfg)
     result["team_renames"] = [{"typed": a, "stored": b} for a, b in renamed]
-    result["team_notes"] = access.team_notes(vault, result["teams"])
+    result["team_notes"] = rosterteams.team_notes(vault, result["teams"])
     lines.append("A reader added later can open what you publish without asking you; you are told. When a key "
-                 "is rotated, your tool checks that the new key is signed by the one you see now, and you are %s "
-                 "(vault policy readers_changes: %s). A new key that is not signed by the previous one, and a "
-                 "key replaced with `readers recover`, always wait for your confirmation."
-                 % ("asked to confirm before your next publish" if result["readers_changes"] == access.CONFIRM
-                    else "told and your publishing carries on", result["readers_changes"]))
+                 "is rotated, your tool checks that the new key is signed by the one you see now, tells you who "
+                 "changed it, and your publishing carries on. A new key that is not signed by the previous one, "
+                 "and a key replaced with `readers recover`, wait for your confirmation.")
     lines += _session_lines()
     output.emit(args, result, lines)
     return 0
@@ -359,7 +353,7 @@ def status(args):
     found = access.review(vault, cfg)
     view = access.overview(vault, doc)
     result = {"vault": {"type": vault.kind, "url": cfg["vault"]["url"], "root": vault.root},
-              "org": manifest["org"], "policy": manifest["policy"], "readers_changes": _readers_changes(manifest),
+              "org": manifest["org"], "policy": manifest["policy"],
               "roster": manifest["roster"],
               "work_types": list(manifest["policy"].get("work_types") or []),
               "readers": _readers_view(doc), "scopes": view["scopes"], "key_history": view["history"],
@@ -375,13 +369,10 @@ def status(args):
     lines.append("Readers (%d):" % len(doc["readers"]))
     lines += _reader_lines(doc)
     lines += access.overview_lines(view)
-    lines.append("When a key changes and the new key is signed by the one before it, people are %s (policy "
-                 "readers_changes: %s). A new key that is not signed always waits for each person's "
-                 "confirmation." % (
-                     "asked to confirm" if result["readers_changes"] == access.CONFIRM else "told and keep publishing",
-                     result["readers_changes"]))
+    lines.append("When a key changes and the new key is signed by the one before it, people are told and keep "
+                 "publishing. A new key that is not signed waits for each person's confirmation.")
     lines.append("Your pinned keys: %s" % {
-        access.MATCH: "match", access.ACCEPTED: "differ; the policy lets the new keys through at your next publish",
+        access.MATCH: "match", access.ACCEPTED: "differ; the new keys are signed and are taken at your next publish",
         access.BLOCKED: "DO NOT MATCH; review and run: agentscan.py readers confirm",
         access.UNCONFIRMED: "not confirmed; review and run: agentscan.py readers confirm"}[found["state"]])
     lines += ["  " + access.event_text(change) for change in found["changes"]]
@@ -483,11 +474,6 @@ def policy(args):
         if value not in ("on", "off"):
             raise UserError("--share-projects takes on or off")
         wanted = value == "on"
-    changes = None
-    if args.readers_changes is not None:
-        changes = args.readers_changes.strip().lower()
-        if changes not in access.POLICIES:
-            raise UserError("--readers-changes takes notify or confirm")
     vault = open_vault(cfg)
     state = {}
 
@@ -500,8 +486,6 @@ def policy(args):
         detail = {}
         if wanted is not None and manifest["policy"].get("share_projects") is not wanted:
             manifest["policy"]["share_projects"] = detail["share_projects"] = wanted
-        if changes is not None and (manifest["policy"].get("readers_changes") or access.NOTIFY) != changes:
-            manifest["policy"]["readers_changes"] = detail["readers_changes"] = changes
         if detail:
             changed.append(_save_manifest(vault, manifest))
             changed.append(audit.append(vault, "vault.policy", manifest["org"], detail))
@@ -510,7 +494,7 @@ def policy(args):
                 for key, value in sorted(detail.items())), changed)
         state.update(manifest=manifest, changed=changed)
 
-    if wanted is None and changes is None:
+    if wanted is None:
         vault.sync()
         state.update(manifest=load_manifest(vault), changed=[])
         if state["manifest"] is None:
@@ -521,26 +505,27 @@ def policy(args):
     manifest = state["manifest"]
     mine = (cfg.get("share") or {}).get("projects") is True
     shared = manifest["policy"].get("share_projects") is True
-    key_policy = _readers_changes(manifest)
-    if changes is not None and state["changed"]:
-        # The person who set the policy has agreed to it; everyone else agrees at their next confirm.
-        cfg["readers_changes"] = key_policy
-        config.save(cfg)
-    result = {"org": manifest["org"], "policy": manifest["policy"], "readers_changes": key_policy,
+    result = {"org": manifest["org"], "policy": manifest["policy"],
               "changed": bool(state["changed"]),
               "written": state["changed"], "your_share_projects": mine, "projects_shared": bool(mine and shared)}
     lines = ["Vault policy for %s%s" % (manifest["org"], " (changed)" if state["changed"] else ""),
              "  share project and ticket names: %s" % _on_off(shared),
-             "  when a scope key is rotated or a scope gets its first key (readers_changes): %s"
-             % ("confirm: each person's next publish waits until they run `readers confirm`"
-                if key_policy == access.CONFIRM else
-                "notify: each person's tool checks that the new key is signed by the one before it, tells them "
-                "who changed it, and they keep publishing"),
+             "  when a scope key is rotated or a scope gets its first key: each person's tool checks that the new "
+             "key is signed by the one before it, tells them who changed it, and they keep publishing",
              "  a new key that is not signed by the previous one, or that was made with `readers recover`: each "
-             "person's next publish waits until they run `readers confirm`, under both settings",
+             "person's next publish waits until they run `readers confirm`",
              "Your own setting (config set --share-projects): %s" % _on_off(mine),
              "Project and ticket names are in what you share: %s (both must be on)"
              % ("yes" if result["projects_shared"] else "no")]
+    output.emit(args, result, lines)
+    return 0
+
+
+def compact_(args):
+    result = compact.compact()
+    lines = ["The vault's history was %d commit(s) and is now one. Every current file is kept; earlier versions "
+             "of republished records are gone from the history. Other clones replace themselves at their next "
+             "sync. Anyone who cloned before still has the old history." % result["commits_before"]]
     output.emit(args, result, lines)
     return 0
 
@@ -567,12 +552,6 @@ def register(sub):
     p_policy.add_argument("--share-projects", metavar="on|off",
                           help="allow project and ticket names in what people share; each person must also "
                                "turn on their own `config set --share-projects on`")
-    p_policy.add_argument("--readers-changes", dest="readers_changes", metavar="notify|confirm",
-                          help="what a person's tool does when a scope key is rotated or a scope gets its first "
-                               "key, and the new key is signed by the one before it: tell them and carry on "
-                               "(notify, the default), or stop their next publish until they run `readers "
-                               "confirm` (confirm). A key that is not signed always stops. Adding a reader "
-                               "never needs either")
     output.add_json_flag(p_policy)
     p_policy.set_defaults(func=policy)
     p_types = inner.add_parser("work-types", help="show or set the work-type labels everyone in the vault uses")
@@ -587,5 +566,9 @@ def register(sub):
                         help="also remove the person's folder from the vault's tree")
     output.add_json_flag(p_gone)
     p_gone.set_defaults(func=remove_person)
+    p_compact = inner.add_parser("compact", help="git vault: replace the history with one commit holding every "
+                                                 "current file (the holder of the `all` key only)")
+    output.add_json_flag(p_compact)
+    p_compact.set_defaults(func=compact_)
     output.add_json_flag(parser)
     parser.set_defaults(func=status)

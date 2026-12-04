@@ -80,8 +80,8 @@ def write_person_file(vault, cfg, rel_under_person, plaintext, check_pin=True):
 
     It is encrypted to the scope keys that cover the person and lands at `people/{person}/{rel}.age`;
     a path vault with no readers at all gets it unencrypted without `.age`; no key in any other case
-    is a UserError. Raises Blocked first when the keys are not the pinned ones and the vault's policy
-    asks for a confirmation (pass check_pin=False only after the caller has done that check itself).
+    is a UserError. Raises Blocked first when the keys are not the pinned ones and the change
+    needs the person's confirmation (pass check_pin=False only after the caller has done that check itself).
     Returns the vault path written. `status.json` is always clear: use write_status().
     """
     person = config_mod.person(cfg)

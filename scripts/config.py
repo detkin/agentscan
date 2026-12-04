@@ -18,15 +18,14 @@ DEFAULT = {
     # join a vault or confirm; see scripts/access.py. `seen_scopes` is the newest key of every scope
     # this tool has accepted, in the same shape: the pin, plus scopes that have since been retired or
     # left, so a key that turns up for one of them later is checked and not taken on first use.
-    # `readers_changes` is the vault policy they last agreed to ("notify" or "confirm").
     "pinned_scopes": None,
     "seen_scopes": None,
-    "readers_changes": "",
     "share": {"projects": False},
     # Automatic mode (see scripts/auto.py). Off until the person turns it on with `auto enable`.
     # `share` is the standing consent to publish without a per-publish yes.
     "auto": {"enabled": False, "share": False, "analyze": False, "consented_at": "", "harness": "",
-             "min_interval_minutes": 60, "analyze_min_new_sessions": 3, "analyze_max_age_hours": 24,
+             "min_interval_minutes": 60, "publish_every_hours": 24, "analyze_min_new_sessions": 3,
+             "analyze_max_age_hours": 24,
              "analyze_max_sessions": 25, "analyze_timeout_minutes": 20,
              # `auto enable --notices-only`: only the session-start hook is installed, so the person is
              # told when who can read their data changes. Nothing is collected, analyzed or published.
@@ -58,6 +57,10 @@ def load():
         raise UserError("config file %s must hold a JSON object" % path)
     cfg = _merged(raw)
     changed, renamed = _one_spelling(cfg)
+    if "readers_changes" in cfg:
+        # The `confirm` policy for key changes is gone: a signed key is always accepted with a notice.
+        cfg.pop("readers_changes")
+        changed = True
     if cfg.get("seen_scopes") is None:
         # A config written before key changes were signed: what was pinned is what was accepted.
         cfg["seen_scopes"] = [dict(e) for e in cfg.get("pinned_scopes") or [] if isinstance(e, dict)]

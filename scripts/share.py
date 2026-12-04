@@ -285,7 +285,8 @@ def read_state():
         state = {}
     return {"version": STATE_VERSION, "vault": state.get("vault") or "", "person": state.get("person") or "",
             "scopes_fingerprint": state.get("scopes_fingerprint") or "",
-            "last_published": state.get("last_published") or "", "files": dict(state.get("files") or {})}
+            "last_published": state.get("last_published") or "", "files": dict(state.get("files") or {}),
+            "scopes": state.get("scopes") if isinstance(state.get("scopes"), list) else None}
 
 
 def state_file():

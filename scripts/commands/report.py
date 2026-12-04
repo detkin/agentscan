@@ -15,12 +15,16 @@ from errors import UserError
 def inputs(args):
     index = reader.load_index()
     flt = query.Filters.from_args(args)
-    doc = report.inputs(index, flt, recent=args.recent, top=args.top)
+    doc = report.inputs(index, flt, recent=args.recent, top=args.top, summary=args.summary)
     cov, totals = doc["coverage"], doc["totals"]
-    lines = ["Report inputs %s to %s" % (doc["period"]["start"], doc["period"]["end"]),
+    gaps = sum(cov["gap_counts"].values()) if args.summary else len(cov["gaps"])
+    lines = ["Report inputs %s to %s%s" % (doc["period"]["start"], doc["period"]["end"],
+                                            " (summary)" if args.summary else ""),
              "Published %d, missing %d, unreadable %d, readers who do not publish %d; %d gaps"
-             % (len(cov["published"]), len(cov["missing"]), len(cov["unreadable"]), len(cov["readers"]),
-                len(cov["gaps"]))]
+             % (len(cov["published"]), len(cov["missing"]), len(cov["unreadable"]), len(cov["readers"]), gaps)]
+    if args.summary:
+        lines += ["  team %-20s %d people, %d published" % (t["team"], len(t["people"]), t["published"])
+                  for t in doc["teams"]]
     lines += query.table([totals], list(query.METRICS))
     lines.append("Use --json for the full document.")
     output.emit(args, doc, lines)
@@ -100,6 +104,9 @@ def register(sub):
                           help="recent episodes listed per person (default %d)" % report.DEFAULT_RECENT)
     p_inputs.add_argument("--top", type=int, default=report.DEFAULT_TOP,
                           help="augmentations listed per person (default %d)" % report.DEFAULT_TOP)
+    p_inputs.add_argument("--summary", action="store_true",
+                          help="the org-wide view for a large team: totals, one short line per person and "
+                               "the teams to write per; no narratives, habits or recent episodes")
     output.add_json_flag(p_inputs)
     p_inputs.set_defaults(func=inputs)
     p_save = inner.add_parser("save", help="validate, encrypt and store DIR/report.json and DIR/report.md")
