@@ -15,6 +15,11 @@ from errors import UserError
 
 KEY_PATTERN = r"^age1[0-9a-z]{20,}$"
 SECRET_PREFIX = "AGE-SECRET-KEY-"
+# age 1.3 added post-quantum keys (`age1pq1...`), and age 1.4 makes them by default. A vault holds
+# whatever keys its readers' age made, so every member needs an age that can open them.
+MIN_VERSION = (1, 3, 0)
+RELEASES = "https://github.com/FiloSottile/age/releases"
+_CHECKED = {}
 
 
 class CryptError(UserError):
@@ -25,7 +30,49 @@ def _binary(name):
     found = shutil.which(name)
     if not found:
         raise CryptError("the `%s` binary is not installed; see https://github.com/FiloSottile/age" % name)
+    if name in ("age", "age-keygen"):
+        _require_version()
     return found
+
+
+def parse_version(text):
+    """(major, minor, patch) from `age --version` output ("v1.4.0", "1.1.1"); None for a build that
+    does not say (a development build)."""
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", text or "")
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def version():
+    """The installed age's version as a tuple, None when it does not say. Raises CryptError when age
+    is not installed."""
+    if "version" not in _CHECKED:
+        found = shutil.which("age")
+        if not found:
+            raise CryptError("the `age` binary is not installed; see https://github.com/FiloSottile/age")
+        proc = subprocess.run([found, "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        _CHECKED["version"] = parse_version(proc.stdout.decode("utf-8", "replace"))
+    return _CHECKED["version"]
+
+
+def too_old(found):
+    return found is not None and found < MIN_VERSION
+
+
+def version_problem():
+    """"" when the installed age is new enough, otherwise what to tell the person."""
+    found = version()
+    if not too_old(found):
+        return ""
+    return ("age %s is too old: agentscan needs age %s or newer, which opens the post-quantum keys "
+            "(age1pq1...) that current age makes. Linux distributions often ship an older age; install a "
+            "current release from %s (or: brew install age)"
+            % (".".join(str(p) for p in found), ".".join(str(p) for p in MIN_VERSION), RELEASES))
+
+
+def _require_version():
+    problem = version_problem()
+    if problem:
+        raise CryptError(problem)
 
 
 def _run(argv, data=None):

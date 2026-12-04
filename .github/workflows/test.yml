@@ -27,8 +27,16 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       # age encrypts; OpenSSH's ssh-keygen signs and verifies key changes (-Y, OpenSSH 8.1 or newer).
+      # agentscan needs age 1.3 or newer (post-quantum keys) and Ubuntu's package is older, so age
+      # comes from its release.
       - name: Install age and OpenSSH
-        run: sudo apt-get update && sudo apt-get install -y age openssh-client
+        env:
+          AGE_VERSION: v1.4.0
+        run: |
+          sudo apt-get update && sudo apt-get install -y openssh-client
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/$AGE_VERSION/age-$AGE_VERSION-linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
+          age --version
       - name: Check that ssh-keygen signs
         run: |
           ssh -V

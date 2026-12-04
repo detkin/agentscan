@@ -9,6 +9,7 @@ import config
 import output
 import paths
 import access
+import agecrypt
 import readers
 import rosterteams
 import rotations
@@ -50,6 +51,11 @@ def run_checks():
         needed = binary != "git" or vault_kind == "git"
         add("binary:" + binary, OK if found else (FAIL if needed else WARN),
             found or ("not found on PATH" + ("" if needed else " (only needed for git vaults)")))
+    if shutil.which("age"):
+        problem = agecrypt.version_problem()
+        found = agecrypt.version()
+        add("age-version", FAIL if problem else OK,
+            problem or ("age %s" % ".".join(str(p) for p in found) if found else "age (a build that gives no version)"))
 
     # Signing and checking key changes. A person needs it the moment a key of their vault changes
     # (without it their tool stops and asks), a reader for every key they make.

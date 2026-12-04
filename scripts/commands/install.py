@@ -47,10 +47,12 @@ def _path_lines(view, change=None):
 
 def _binary_lines(rows):
     missing = [row for row in rows if not row["found"]]
-    if not missing:
+    old = [row for row in rows if row["found"] and row.get("problem")]
+    if not missing and not old:
         return ["  age and ssh-keygen are installed (needed for team vaults only)."]
-    return ["  %s is not installed. It is needed for team vaults only, and nothing was installed for you: %s"
-            % (row["binary"], row["install"]) for row in missing]
+    return (["  %s is not installed. It is needed for team vaults only, and nothing was installed for you: %s"
+             % (row["binary"], row["install"]) for row in missing]
+            + ["  %s. Nothing was installed for you." % row["problem"] for row in old])
 
 
 def install(args):

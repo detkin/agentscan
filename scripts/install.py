@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 
+import agecrypt
 import apppaths
 import jsonio
 import paths
@@ -328,12 +329,14 @@ def optional_binaries():
     """`age` and `ssh-keygen` are needed for a team vault only. Reported, never installed."""
     mac = sys.platform == "darwin"
     rows = []
-    for name, how in (("age", "brew install age" if mac else "your distribution's `age` package (apt install age, "
-                                                             "dnf install age, pacman -S age)"),
+    for name, how in (("age", "brew install age" if mac else "a current release from %s (distribution "
+                                                             "packages are often older than 1.3)" % agecrypt.RELEASES),
                       ("ssh-keygen", "it ships with macOS" if mac else "your distribution's OpenSSH client package "
                                                                        "(apt install openssh-client)")):
         found = shutil.which(name)
-        rows.append({"binary": name, "found": found, "needed_for": "team vaults", "install": "" if found else how})
+        problem = agecrypt.version_problem() if found and name == "age" else ""
+        rows.append({"binary": name, "found": found, "needed_for": "team vaults",
+                     "install": "" if found and not problem else how, "problem": problem})
     return rows
 
 

@@ -69,7 +69,7 @@ find_python() {
 # not use sudo, so it only tells you.
 age_install_hint() {
   if command -v brew >/dev/null 2>&1; then printf 'brew install age'
-  elif command -v apt-get >/dev/null 2>&1; then printf 'sudo apt-get install age'
+  elif command -v apt-get >/dev/null 2>&1; then printf 'a release from https://github.com/FiloSottile/age/releases (Debian and Ubuntu ship an age older than 1.3)'
   elif command -v dnf >/dev/null 2>&1; then printf 'sudo dnf install age'
   elif command -v pacman >/dev/null 2>&1; then printf 'sudo pacman -S age'
   elif command -v apk >/dev/null 2>&1; then printf 'sudo apk add age'
@@ -80,8 +80,23 @@ age_install_hint() {
 
 # age encrypts everything shared; ssh-keygen 8.1 or newer (-Y) checks that a new key is signed by the
 # one before it. Without them, collect and analyze work and publishing or reading a vault does not.
+# age 1.3 added the post-quantum keys (age1pq1...) that current age makes; an older age cannot open them.
+age_too_old() {
+  v=$(age --version 2>/dev/null | sed -n 's/^v\{0,1\}\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -n 1)
+  [ -n "$v" ] || return 1
+  set -- $v
+  [ "$1" -lt 1 ] || { [ "$1" -eq 1 ] && [ "$2" -lt 3 ]; }
+}
+
 check_tools() {
-  if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
+  if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 && age_too_old; then
+    say "  age:           $(command -v age) is version $(age --version 2>/dev/null), too old: agentscan needs"
+    say "                 age 1.3 or newer to open a vault's post-quantum keys. Linux distributions often ship"
+    say "                 an older one. Install a current release from https://github.com/FiloSottile/age/releases"
+    if command -v brew >/dev/null 2>&1; then
+      say "                 (or: brew install age)"
+    fi
+  elif command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
     say "  age:           $(command -v age)"
   else
     hint=$(age_install_hint)

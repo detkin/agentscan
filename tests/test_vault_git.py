@@ -369,6 +369,11 @@ class TimeoutTest(GitVaultCase):
             self.assertEqual([n for n in os.listdir(os.path.dirname(vault.root)) if "cloning" in n], [])
 
 
+# A machine with no git identity of its own (a CI runner) still commits: the vault's identity comes
+# from agentscan's config, as it does for every real caller.
+IDENTITY = {"identity": {"email": "ann@example.com", "name": "Ann"}}
+
+
 @needs_git
 class PartialCloneTest(TempHomeCase):
 
@@ -376,7 +381,7 @@ class PartialCloneTest(TempHomeCase):
         remote = bare_repo(self.tmp)
         # GitHub and GitLab serve partial clones; a bare repository needs it switched on.
         subprocess.run(["git", "-C", remote, "config", "uploadpack.allowFilter", "true"], check=True)
-        writer = GitVault("file://" + remote)
+        writer = GitVault("file://" + remote, IDENTITY)
         writer.sync()
         for n in range(3):
             writer.write("people/x/episodes/2026-11.jsonl.age", os.urandom(4096) + bytes([n]))
@@ -398,7 +403,7 @@ class PushRaceTest(TempHomeCase):
 
     def test_a_push_that_keeps_losing_the_race_still_lands(self):
         remote = bare_repo(self.tmp)
-        mine, theirs = GitVault("file://" + remote), GitVault("file://" + remote + "/")
+        mine, theirs = GitVault("file://" + remote, IDENTITY), GitVault("file://" + remote + "/", IDENTITY)
         mine.sync()
         theirs.sync()
         theirs.write("people/b/status.json", b"{}")

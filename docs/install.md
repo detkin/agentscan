@@ -27,7 +27,7 @@ What it does, in order:
 3. Writes a launcher, `~/.local/bin/agentscan`, so that `agentscan doctor` works from any folder.
 4. Prints everything it created. The same list is kept in `~/.local/share/agentscan/install.json`.
 
-It does not install `age` or `ssh-keygen`, but it checks for both and, when one is missing, prints the command that installs it on your machine (`brew install age`, `sudo apt-get install age`, and so on). Both are needed only to publish to or read a vault; collecting and analysing work without them.
+It does not install `age` or `ssh-keygen`, but it checks for both and, when one is missing, prints the command that installs it on your machine (`brew install age`, `sudo dnf install age`, and so on). It needs age 1.3 or newer, which opens the post-quantum keys (`age1pq1...`) current age makes, and says so when the age it finds is older; Debian and Ubuntu ship an older age, so on those install a release from https://github.com/FiloSottile/age/releases. Both are needed only to publish to or read a vault; collecting and analysing work without them. `doctor` checks the version too (`age-version`).
 
 Options, all of them optional:
 
