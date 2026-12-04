@@ -21,9 +21,9 @@
 
 agentscan shows you, and your team, how you really work with AI coding agents. Claude Code, Codex, Cursor and a dozen other tools already keep a log of every session on your disk. agentscan reads those logs, has the coding agent you already use turn them into a plain account of what you worked on and how, and keeps all of that on your laptop. If you choose to share, a redacted summary goes to a private git repository, encrypted so that only the readers you can see by name (a manager, for example) can open it. They get team reports and a dashboard. Your prompts never leave your machine.
 
-<p align="center"><img src="docs/images/dashboard-summary.png" alt="Part of the reader dashboard, built from synthetic data: team totals and usage by week" width="720"></p>
+<p align="center"><img src="docs/images/report-summary.png" alt="The top of a team report, built from synthetic data: totals, each person's share of the work, a breakdown by workflow, and per-person summaries" width="720"></p>
 
-*Part of the reader dashboard, here built from made-up data. It is one static HTML file on the reader's own machine. [The team guide](docs/team-guide.md) shows the whole page.*
+*The top of a team report, here built from made-up data. It is a static HTML page on the reader's own machine. [The team guide](docs/team-guide.md#3-write-a-report) shows how a reader writes one.*
 
 ## The 2-minute version
 
