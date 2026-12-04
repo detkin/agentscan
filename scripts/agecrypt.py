@@ -14,6 +14,10 @@ import paths
 from errors import UserError
 
 KEY_PATTERN = r"^age1[0-9a-z]{20,}$"
+# A post-quantum (ML-KEM-768 + X25519) public key. Reader keys must be one: a scope key wrapped to a
+# classical X25519 key is only as strong as that key, so one classical reader undoes the vault's
+# post-quantum protection for every scope they hold.
+PQ_PREFIX = "age1pq1"
 SECRET_PREFIX = "AGE-SECRET-KEY-"
 # age 1.3 added post-quantum keys (`age1pq1...`), and age 1.4 makes them by default. A vault holds
 # whatever keys its readers' age made, so every member needs an age that can open them.
@@ -87,6 +91,21 @@ def is_public_key(text):
     return bool(re.match(KEY_PATTERN, text or ""))
 
 
+def is_pq_public_key(text):
+    return is_public_key(text) and text.startswith(PQ_PREFIX)
+
+
+def require_pq_public_key(key):
+    """Raise UserError unless `key` is a post-quantum age public key."""
+    if not is_public_key(key):
+        raise UserError("not an age public key (expected %s...): %s" % (PQ_PREFIX, key))
+    if not is_pq_public_key(key):
+        raise UserError("not a post-quantum age key (expected %s..., got %s...): readers need one, or a "
+                        "classical key would weaken the vault's encryption. Make one with age %s or newer: "
+                        "agentscan.py readers keygen (or: age-keygen -pq)"
+                        % (PQ_PREFIX, key[:12], ".".join(str(p) for p in MIN_VERSION)))
+
+
 def public_key(identity_path=None):
     """The age public key (`age1...`) of an identity file. Raises CryptError when the file is absent."""
     identity_path = identity_path or paths.reader_key()
@@ -105,7 +124,7 @@ def keygen(identity_path=None):
             os.chmod(parent, 0o700)
         except OSError:
             pass
-        _run([_binary("age-keygen"), "-o", identity_path])
+        _run([_binary("age-keygen"), "-pq", "-o", identity_path])
     os.chmod(identity_path, 0o600)
     return public_key(identity_path)
 
@@ -128,7 +147,7 @@ def encrypt(data, recipients):
 def generate():
     """A fresh age key pair as (public key, secret key), made in memory: nothing is written to disk.
     Scope keys are made this way; the caller wraps the secret to readers and forgets it."""
-    text = _run([_binary("age-keygen")]).decode("ascii", "replace")
+    text = _run([_binary("age-keygen"), "-pq"]).decode("ascii", "replace")
     secret = next((line.strip() for line in text.splitlines() if line.startswith(SECRET_PREFIX)), "")
     if not secret:
         raise CryptError("age-keygen printed no key")

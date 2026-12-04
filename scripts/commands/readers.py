@@ -22,7 +22,12 @@ def keygen(args):
     path = paths.reader_key()
     created = not os.path.isfile(path)
     public = agecrypt.keygen(path)
-    output.emit(args, {"public_key": public, "path": path, "created": created}, public)
+    pq = agecrypt.is_pq_public_key(public)
+    text = public if pq else (
+        "%s\nThis key is not post-quantum, so it cannot be added as a reader. It was made by an age older "
+        "than 1.3 or with -pq=false; move %s aside and run this again to make a post-quantum one."
+        % (public, path))
+    output.emit(args, {"public_key": public, "path": path, "created": created, "post_quantum": pq}, text)
     return 0
 
 
@@ -377,7 +382,7 @@ def register(sub):
                                          "approve")
     p_add.add_argument("--name", required=True)
     p_add.add_argument("--email", required=True)
-    p_add.add_argument("--key", required=True, help="the reader's age public key (age1...)")
+    p_add.add_argument("--key", required=True, help="the reader's post-quantum age public key (age1pq1...)")
     p_add.add_argument("--scope", required=True, help="all, or team1,team2")
     output.add_json_flag(p_add)
     p_add.set_defaults(func=add)
@@ -407,7 +412,8 @@ def register(sub):
                                 "person publishes again, and that every person has to confirm the new key")
     p_recover.add_argument("--name", help="the new holder's name (default: you)")
     p_recover.add_argument("--email", help="the new holder's email (default: you)")
-    p_recover.add_argument("--key", help="the new holder's age public key (default: this machine's reader key)")
+    p_recover.add_argument("--key", help="the new holder's post-quantum age public key "
+                                         "(default: this machine's reader key)")
     output.add_json_flag(p_recover)
     p_recover.set_defaults(func=recover)
     p_migrate = inner.add_parser("migrate", help="give a vault from before scope keys its keys")

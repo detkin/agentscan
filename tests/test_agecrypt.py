@@ -14,11 +14,27 @@ import paths
 class CryptTest(TempHomeCase):
     def test_keygen_writes_a_private_file_and_returns_the_public_key(self):
         public = agecrypt.keygen()
-        self.assertTrue(public.startswith("age1"))
-        self.assertTrue(agecrypt.is_public_key(public))
+        self.assertTrue(public.startswith("age1pq1"))
+        self.assertTrue(agecrypt.is_pq_public_key(public))
         self.assertTrue(os.path.isfile(paths.reader_key()))
         self.assertEqual(stat.S_IMODE(os.stat(paths.reader_key()).st_mode), 0o600)
         self.assertEqual(agecrypt.public_key(), public)
+
+    def test_generated_scope_keys_are_post_quantum(self):
+        public, secret = agecrypt.generate()
+        self.assertTrue(agecrypt.is_pq_public_key(public))
+        self.assertEqual(agecrypt.public_of(secret), public)
+
+    def test_only_post_quantum_keys_pass_the_reader_key_check(self):
+        public = agecrypt.keygen()
+        agecrypt.require_pq_public_key(public)
+        classical = "age1" + "q" * 58
+        self.assertTrue(agecrypt.is_public_key(classical))
+        self.assertFalse(agecrypt.is_pq_public_key(classical))
+        with self.assertRaisesRegex(agecrypt.UserError, "not a post-quantum age key"):
+            agecrypt.require_pq_public_key(classical)
+        with self.assertRaisesRegex(agecrypt.UserError, "not an age public key"):
+            agecrypt.require_pq_public_key("AGE-SECRET-KEY-1QQQQ")
 
     def test_keygen_never_overwrites(self):
         first = agecrypt.keygen()

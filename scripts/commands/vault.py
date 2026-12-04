@@ -182,7 +182,7 @@ def init(args):
         lines += _reader_lines(doc)
     else:
         lines += ["No readers yet. The first one creates the vault's `all` key: agentscan.py readers add --name N "
-                  "--email E --key age1... --scope all",
+                  "--email E --key age1pq1... --scope all",
                   "If that first reader is not you, only they can add further readers: a key can only be passed "
                   "on by someone who holds it."]
     if vault.kind == "git":

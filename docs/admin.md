@@ -66,7 +66,7 @@ You will see:
 
 ```text
 Created vault for Your Org at git@github.com:your-org/agentscan-vault.git
-No readers yet. The first one creates the vault's `all` key: agentscan.py readers add --name N --email E --key age1... --scope all
+No readers yet. The first one creates the vault's `all` key: agentscan.py readers add --name N --email E --key age1pq1... --scope all
 If that first reader is not you, only they can add further readers: a key can only be passed on by someone who holds it.
 Protect readers.json and keys/ in the vault repository: ...
 No session-start hook is installed, so you see a change of readers at your next `share show`, publish, or run of any agentscan mode. ...

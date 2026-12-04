@@ -429,10 +429,13 @@ class GitVaultCliTest(CliCase):
     def test_bad_reader_input_changes_nothing(self):
         self.setup_reader_and_vault()
         before = remote_git(self.remote, "rev-parse", "main")
-        for key, scope in (("AGE-SECRET-KEY-1QQQQ", "all"), ("age1" + "q" * 58, " , ")):
+        for key, scope in (("AGE-SECRET-KEY-1QQQQ", "all"), ("age1pq1" + "q" * 58, " , "),
+                           ("age1" + "q" * 58, "all")):
             code, _, err = self.cli("readers", "add", "--name", "X", "--email", "x@example.com", "--key", key,
                                     "--scope", scope, home=self.home_r)
             self.assertEqual(code, 1, err)
+            if key == "age1" + "q" * 58:
+                self.assertIn("not a post-quantum age key", err)
         self.assertEqual(remote_git(self.remote, "rev-parse", "main"), before)
         self.assertEqual(len(self.run_json("readers", "list", home=self.home_r)["readers"]), 1)
 

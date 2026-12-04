@@ -207,8 +207,7 @@ def add(vault, name, email, key, scope):
     key = (key or "").strip()
     if not email:
         raise UserError("a reader needs an email")
-    if not agecrypt.is_public_key(key):
-        raise UserError("not an age public key (expected age1...): %s" % key)
+    agecrypt.require_pq_public_key(key)
     wanted = readers.parse_scopes(scope)
     changed = set()
     migrated = _migrate(vault) if is_legacy(vault) else None
@@ -496,8 +495,7 @@ def recover(vault, scope, name, email, key):
     key = (key or "").strip()
     if not email:
         raise UserError("the new holder needs an email")
-    if not agecrypt.is_public_key(key):
-        raise UserError("not an age public key (expected age1...): %s" % key)
+    agecrypt.require_pq_public_key(key)
     if is_legacy(vault):
         raise UserError("this vault lists readers in the earlier format and has no scope keys yet; run: "
                         "agentscan.py readers migrate")
