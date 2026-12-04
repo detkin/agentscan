@@ -40,7 +40,7 @@ Read every number below with these limits in mind.
 ## Habits that go with effective use
 
 {For each habit worth describing: what it is, what it looks like in an episode, and "N of M people do this".
-Medians come from habits.{period}.medians. No ranking and no comparison of named people.}
+Medians come from habits.{period}.medians. Comparisons of named people belong to the page's per-person cards (sections.comparison), not here.}
 
 ## People
 

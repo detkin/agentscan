@@ -155,12 +155,12 @@ python3 scripts/agentscan.py stats --period 2026-11 --json
 Read the output (described in `modes/me.md`), then write `local/analysis/narrative/2026-11.json` in the same folder as the analysis file:
 
 ```json
-{"workflows": [{"title": "Spec, build, test, pull request", "description": "Feature episodes start from a short written spec and end in a pull request.", "episodes": 4}],
+{"workflows": [{"title": "Spec, build, test, pull request", "description": "Feature episodes start from a short written spec and end in a pull request.", "episodes": 2, "episode_ids": ["0f4e297332f5e613:1", "5b2c90d1aa3e4f07:2"]}],
  "patterns": [{"name": "Lets the agent check its own work", "evidence": "0.72 of prompts that edit files also run a test or build; 41 test runs."}],
  "try_next": [{"title": "Plan before larger features", "why": "Plan mode was used once across 9 feature episodes."}]}
 ```
 
-- `workflows`: recurring ways of working that span several episodes, each with the number of `ok` episodes that follow it. Count them, from the episodes you wrote in step 2 and what you saw of each in the batches (`detail.episodes` in the `stats` output lists the same episodes with their numbers, but not the per-prompt work); do not estimate. A workflow seen once is not a workflow.
+- `workflows`: recurring ways of working that span several episodes, each with the number of `ok` episodes that follow it and their ids in `episode_ids` (`thread:ordinal`, as `detail.episodes[].id` in the `stats` output lists them; the count must equal the number of ids). The report page uses the ids for each workflow's numbers and session drill-down. Count them, from the episodes you wrote in step 2 and what you saw of each in the batches (`detail.episodes` in the `stats` output lists the same episodes with their numbers, but not the per-prompt work); do not estimate. A workflow seen once is not a workflow.
 - `patterns`: habits the numbers clearly show. Each needs evidence quoted from the `stats` output: the number and what it counts. `modes/references/patterns.md` lists the habits to look for and the numbers that support each. Leave out a habit the data does not show.
 - `try_next`: at most three suggestions. Each must be tied to a gap you observed in this month's numbers or episodes, and to work the person already does. No generic advice.
 - The narrative is published with the summary. The writing rules above apply to every string: no prompt quotes, names, paths or project names. Use nothing from sensitive episodes.

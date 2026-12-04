@@ -232,11 +232,13 @@ class ReportSaveTest(ReportCase):
         self.assertEqual(saved["id"], REPORT_ID)
         self.assertEqual(saved["generated_by"], "rae-example-com")
         self.assertEqual(saved["written"], ["reports/%s/report.json.age" % REPORT_ID,
-                                            "reports/%s/report.md.age" % REPORT_ID])
+                                            "reports/%s/report.md.age" % REPORT_ID,
+                                            "reports/%s/report.html.age" % REPORT_ID])
         self.assertEqual((saved["replaced"], saved["team_md"], saved["recipients"]), (False, False, 1))
 
         vault = self.vault()
-        self.assertEqual(vault.list(layout.report_dir(REPORT_ID)), ["report.json.age", "report.md.age"])
+        self.assertEqual(vault.list(layout.report_dir(REPORT_ID)),
+                         ["report.html.age", "report.json.age", "report.md.age"])
         for rel in saved["written"]:
             raw = vault.read(rel)
             self.assertNotIn(b"November", raw)
@@ -414,7 +416,7 @@ class ReportSaveGitTest(ReportCase):
         self.run_json("report", "save", "--dir", self.write_dir(team=TEAM_MD), "--team-md", "--allow-small-team")
         added = sorted(set(remote_files(made["url"])) - set(before))
         self.assertEqual(added, [".agentscan/audit/%s.jsonl" % jsonio.now_iso()[:7],
-                                 "reports/%s/report.json.age" % REPORT_ID,
+                                 "reports/%s/report.html.age" % REPORT_ID, "reports/%s/report.json.age" % REPORT_ID,
                                  "reports/%s/report.md.age" % REPORT_ID, "reports/%s/team.md" % REPORT_ID])
         self.run_json("sync")
         self.assertEqual([r["id"] for r in self.run_json("report", "list")["reports"]], [REPORT_ID])

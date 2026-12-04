@@ -11,6 +11,7 @@ import jsonio
 import paths
 import query
 import reader
+import reporthtml
 import schema
 import store
 from errors import Blocked, UserError
@@ -273,6 +274,7 @@ def save(folder, team_md=False, allow_small_team=False):
     if not os.path.isdir(folder):
         raise UserError("not a folder: %s" % folder)
     doc, markdown = load_dir(folder, cfg)
+    page = reporthtml.render_report(reporthtml.team_doc(reader.load_index(), doc))
     team_text = _read_text(os.path.join(folder, "team.md"), "team.md") if team_md else None
     published = check_team_size(doc, allow_small_team) if team_md else None
     small = bool(team_md and published < SMALL_TEAM)
@@ -292,7 +294,8 @@ def save(folder, team_md=False, allow_small_team=False):
             layout.clear(layout.report_json(doc["id"])))
         changed = [store.write_shared_record(vault, cfg, layout.report_json(doc["id"]),
                                              jsonio.dumps_json(doc).encode("utf-8")),
-                   store.write_shared_record(vault, cfg, layout.report_md(doc["id"]), markdown.encode("utf-8"))]
+                   store.write_shared_record(vault, cfg, layout.report_md(doc["id"]), markdown.encode("utf-8")),
+                   store.write_shared_record(vault, cfg, layout.report_html(doc["id"]), page.encode("utf-8"))]
         written = list(changed)
         team_rel = layout.report_team_md(doc["id"])
         if team_text is not None:

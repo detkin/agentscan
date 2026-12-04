@@ -159,7 +159,7 @@ def _sync_shared(vault, key, root):
             continue
         try:
             opened = [(layout.join(base, names[plain]), _open(vault, layout.join(base, names[plain]), key))
-                      for plain in ("report.json", "report.md") if plain in names]
+                      for plain in ("report.json", "report.md", "report.html") if plain in names]
         except agecrypt.CryptError:
             result["reports_unreadable"].append(report_id)
             if vault.exists(layout.report_team_md(report_id)):

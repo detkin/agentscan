@@ -111,6 +111,11 @@ def reports_dir():
     return local("reports")
 
 
+def report_pages_dir(*parts):
+    """The person's private report pages (`report me`) and their index."""
+    return local("reports", "html", *parts)
+
+
 def shared_dir(*parts):
     return local("shared", *parts)
 

@@ -166,6 +166,13 @@
        "description": {
         "type": "string"
        },
+       "episode_ids": {
+        "items": {
+         "pattern": "^[0-9a-f]{16}:[1-9][0-9]*$",
+         "type": "string"
+        },
+        "type": "array"
+       },
        "episodes": {
         "minimum": 0,
         "type": "integer"

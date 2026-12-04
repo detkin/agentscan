@@ -1,6 +1,6 @@
 # Mode: report
 
-For readers. Writes a period report across the people this reader can open, then stores it encrypted in the vault. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
+For readers. Writes a period report across the people this reader can open, then stores it encrypted in the vault, with its HTML page (`templates/report.html`): the same layout as Pulse's AI Insights report, with charts, per-person cards, work cards that expand to their sessions, recommendations, and role and team filters. Run every command from `PROJECT_ROOT` as `python3 scripts/agentscan.py ...` with `--json`, and read the JSON, not the prose.
 
 The script counts; this mode reads, describes and recommends. Every number in the report comes from command output. Never count by reading cache or vault files.
 
@@ -62,13 +62,32 @@ Write `report.json` next to it:
 ```
 
 - Copy the four `coverage` lists and `totals` from the inputs unchanged (not `coverage.people` or `coverage.gaps`; `readers` may be left out, and reports saved before it existed do not have it). Leave out `id`, `generated_at` and `generated_by`; `report save` fills them. The id becomes `{period_end date}-{slug of title}`.
-- No other top-level keys are accepted. `sections` is free-form.
+- No other top-level keys are accepted. `sections` is free-form, and the page reads these keys from it:
+
+```json
+{"comparison": {"summary": "One paragraph: how the group uses AI, from the numbers.",
+                "highlights": ["One line each: a practice worth noticing."],
+                "assessments": [{"name": "<person slug>", "pattern": "Two to four words naming how they work",
+                                 "assessment": "Two or three sentences from their numbers and episodes.",
+                                 "strengths": ["Short tag"], "growth_areas": ["One concrete idea to improve"]}],
+                "problems": []},
+ "recommendations": [{"title": "A practice worth spreading", "person": "<slug of who already does it>",
+                      "what": "What they do", "how": "How they do it, from their episodes",
+                      "examples": ["An episode objective"], "tools": [{"kind": "skill|mcp|agent", "name": "..."}],
+                      "evidence": "The numbers, with the period", "adopters": [{"name": "<slug>",
+                      "reason": "Why it fits their work", "first_steps": "What to try this week"}]}],
+ "roles": {"<person slug>": "Engineering|Product|Design|Support|Customer Success|Sales|Marketing|Operations|Leadership|Other"},
+ "work_type_descriptions": {"<work type label>": "One sentence on what the label covers"}}
+```
+
+- `roles` buckets each person's free-text role (`people[].role` in the inputs) into one of those categories; the page filters by them. Every count on the page (totals, shares, workflows, work types, augmentations, coverage) is computed by `report save` from the reader cache over the report's people and window, so nothing numeric goes into these sections except the `evidence` sentences, which quote input numbers.
+- Workflows on the page come from each person's narratives (their `episode_ids` give the drill-down), not from the report.
 
 ## Rules for the text
 
-- Describe, do not grade. No rankings, no ordering of people by any number, no "top", "most productive", "behind" or "lagging", no comparison of one named person against another.
-- People appear in the order the script gives (alphabetical by folder name). Do not reorder them.
-- A per-person number is fine as description ("ran tests in most editing sessions"). The same number as a score is not.
+- The page compares people the way Pulse does: each person's share of the work, people ordered by it, a "well below team average" flag (fewer than 30% of the median session count, counted by the page), and the strengths and growth areas you write. Ground every assessment, strength and growth area in the inputs: name the habit or number it comes from.
+- No invented scores, tiers, levels or leaderboards, and no "most productive" or "lagging": shares describe how much of the work was someone's, not how good it was.
+- In `report.md`, people appear in the order the script gives (alphabetical by folder name).
 - Sources log different amounts. A person with few tool calls on a source that does not log them is not a person who did less. Say so where it matters.
 - Tokens are input plus output tokens; cache reads and cache writes are not counted. Sum or compare them only across sources where `has_token_data` is true, and say which sources those are.
 - Sensitive work appears only as the count in `private`, and only where it explains coverage. Never guess what it was.
@@ -99,7 +118,9 @@ python3 scripts/agentscan.py report save --dir DIR --json            # add --tea
 ```
 
 - Exit 2 is a block: `report.json` failed its schema, `team.md` names someone, too few people published for a team version, or a key the report would be encrypted to changed and the user has to confirm it. For that case go to `modes/readers.md`, "Review a change that needs a confirmation". Do not retry around a block.
-- On success show `id` and `written`. Run `sync --json`, then `report list --json` to confirm the report is there. `report show ID --json` returns it.
+- `report save` renders the page from the reader cache, so run it after `sync`. It stores `report.html` encrypted beside `report.json` and `report.md`.
+- On success show `id` and `written`. Run `sync --json`, then `report list --json` to confirm the report is there. `report show ID --json` returns the markdown.
+- Run `report html --json` and give the user the `index` path: a paginated list of every report in the cache, each opening its page. Reports saved before pages existed are rendered from the cache. The pages hold decrypted data: they stay on this machine.
 - Offer to record durable facts the user stated along the way (`memory add`, see `modes/ask.md`) and to check trends (`modes/trends.md`).
 
 ## Do not

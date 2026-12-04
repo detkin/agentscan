@@ -1,9 +1,15 @@
-"""report inputs | save | list | show."""
+"""report inputs | save | list | show | html | me."""
 
+import calendar
+import datetime
+
+import jsonio
 import output
 import query
 import reader
 import report
+import reporthtml
+from errors import UserError
 
 
 def inputs(args):
@@ -52,6 +58,39 @@ def show(args):
     return 0
 
 
+def html(args):
+    result = reporthtml.reader_pages()
+    lines = ["Wrote %d report page(s) and the index: %s" % (result["reports"], result["index"]), result["warning"]]
+    output.emit(args, result, lines)
+    return 0
+
+
+def me_window(period=None, since=None, now=None):
+    """(start, end, file name, title) of a private report."""
+    now = now or jsonio.now_iso()
+    if period and since:
+        raise UserError("use --since or --period, not both")
+    if period:
+        query.Filters(period=period)
+        year, month = int(period[:4]), int(period[5:7])
+        end = "%s-%02dT23:59:59Z" % (period, calendar.monthrange(year, month)[1])
+        title = datetime.date(year, month, 1).strftime("%B %Y")
+        return period + "-01T00:00:00Z", min(end, now), period, title
+    days = query.parse_since(since or "30d")
+    start = (datetime.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - datetime.timedelta(days=days))
+    return start.strftime("%Y-%m-%dT%H:%M:%SZ"), now, "last-%dd-%s" % (days, now[:10]), "Last %d days" % days
+
+
+def me(args):
+    start, end, name, title = me_window(args.period, args.since)
+    result = reporthtml.me_page(start, end, name, title)
+    lines = ["Wrote your private report (%d episodes in %d sessions): %s" % (result["episodes"], result["sessions"],
+                                                                         result["path"]),
+             "All your private reports: %s" % result["index"]]
+    output.emit(args, result, lines)
+    return 0
+
+
 def register(sub):
     parser = sub.add_parser("report", help="reader: report inputs, and storing a finished report")
     inner = parser.add_subparsers(dest="report_command")
@@ -79,5 +118,13 @@ def register(sub):
     p_show.add_argument("id")
     output.add_json_flag(p_show)
     p_show.set_defaults(func=show)
+    p_html = inner.add_parser("html", help="write every cached report's page and the paginated index")
+    output.add_json_flag(p_html)
+    p_html.set_defaults(func=html)
+    p_me = inner.add_parser("me", help="write your private report page from your own analysed data")
+    p_me.add_argument("--period", metavar="YYYY-MM", help="one calendar month")
+    p_me.add_argument("--since", metavar="Nd", help="last N days (default 30d)")
+    output.add_json_flag(p_me)
+    p_me.set_defaults(func=me)
     output.add_json_flag(parser)
     parser.set_defaults(func=list_)

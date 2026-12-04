@@ -135,6 +135,16 @@ def report_md(report_id):
     return report_dir(report_id) + "/report.md" + AGE
 
 
+def report_html(report_id):
+    """The rendered page (templates/report.html), encrypted like the report it shows."""
+    return report_dir(report_id) + "/report.html" + AGE
+
+
+def report_page_href(report_id):
+    """The link from the reports index (`reports/index.html`) to one report's page."""
+    return "%s/report.html" % _name(report_id, "report id")
+
+
 def report_team_md(report_id):
     """The optional clear version without per-person sections."""
     return report_dir(report_id) + "/team.md"

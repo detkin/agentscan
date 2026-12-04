@@ -82,3 +82,12 @@ def append_jsonl(path, row):
     _ensure_parent(path)
     with open(path, "a", encoding="utf-8", newline="\n") as handle:
         handle.write(canonical_json(row) + "\n")
+
+
+def embed_json(doc):
+    """JSON text that is safe inside a <script> element: no `<`, `>`, `&`, U+2028 or U+2029 survives raw."""
+    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    for char, escaped in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"), (" ", "\\u2028"),
+                          (" ", "\\u2029")):
+        text = text.replace(char, escaped)
+    return text

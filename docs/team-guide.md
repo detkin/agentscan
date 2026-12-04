@@ -194,7 +194,7 @@ python3 scripts/agentscan.py report inputs --period 2026-11
 - Writing is a regular use: runbook updates, design notes, incident summaries.
 ```
 
-You read the draft and approve it before it is stored, encrypted, in the vault. Reports describe and do not grade: people appear alphabetically and nothing ranks them. `/agentscan compare`, `/agentscan ask` and `/agentscan trends` work over the same cache.
+You read the draft and approve it before it is stored, encrypted, in the vault. The report page compares people on counted work: shares, ordered by share, with strengths and ideas to improve. Nothing invents a score or tier. `/agentscan compare`, `/agentscan ask` and `/agentscan trends` work over the same cache.
 
 ### 4. Build the dashboard
 

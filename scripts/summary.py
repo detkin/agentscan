@@ -64,6 +64,10 @@ def narrative_problems(doc):
             for key in keys:
                 if not item[key].strip():
                     problems.append("$.%s[%d].%s: empty" % (section, index, key))
+    for index, item in enumerate(doc["workflows"]):
+        ids = item.get("episode_ids")
+        if ids is not None and len(ids) != item["episodes"]:
+            problems.append("$.workflows[%d].episode_ids: %d ids for %d episodes" % (index, len(ids), item["episodes"]))
     if len(doc["try_next"]) > MAX_TRY_NEXT:
         problems.append("$.try_next: more than %d suggestions" % MAX_TRY_NEXT)
     return problems

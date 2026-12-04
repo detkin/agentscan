@@ -835,7 +835,8 @@ class TeamGitVaultTest(unittest.TestCase):
         report_id = "%s-e2e-team-report" % inputs["period"]["end"][:10]
         self.assertEqual((saved["id"], saved["replaced"], saved["team_md"]), (report_id, False, False))
         self.assertEqual(saved["written"], ["reports/%s/report.json.age" % report_id,
-                                            "reports/%s/report.md.age" % report_id])
+                                            "reports/%s/report.md.age" % report_id,
+                                            "reports/%s/report.html.age" % report_id])
         self.assertEqual(saved["generated_by"], rae.person)
         self.assertNotEqual(self.head(), head)
         remote = self.remote_tree()

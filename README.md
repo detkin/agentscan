@@ -55,7 +55,7 @@ Most teams know how much they spend on AI coding agents and very little about ho
 - **Encrypted, and only named readers hold the key.** What you share is encrypted with [age](https://age-encryption.org) to the vault's keys, which only its readers hold. Teammates with access to the repository hold your files and cannot open them. A reader can only be added by someone who already is one, and you are told when that happens. A replaced key has to be signed by the one before it, or your tool stops and asks you.
 - **Works across 15+ agent tools.** One collector reads Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, Kiro, OpenCode, Cline and more, so a person who uses three tools gets one picture.
 - **Set up once.** Session hooks in your agents keep the data current after that. You choose whether that includes sharing, and you can turn it off with one command.
-- **Describes, does not grade.** Reports say what people worked on and which habits show up. People are listed alphabetically and no output ranks them.
+- **Compares on counted work only.** The team report shows each person's share of the work, ordered by share, with strengths and ideas to improve grounded in the numbers. No output invents a score or tier, and the other modes only describe.
 
 ## Quickstart
 

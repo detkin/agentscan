@@ -37,7 +37,7 @@ Useful details:
 - Lead with the answer, then the numbers behind it, each with its period and filter ("7 episodes in November across 3 people, from `query usage --period 2026-11`").
 - Say what the numbers do not cover: anyone in `scope.unreadable` or `scope.missing`, sources without token data, a short window. `scope.readers` is not a gap: those people read and do not publish, so do not list them as missing or count them among the people expected to publish.
 - Thin data: when an answer rests on a handful of episodes or one person, say so and do not generalize.
-- Describe, do not grade. If the question asks for a ranking of people ("who is the best", "who uses it least"), say that agentscan does not rank people, and offer what it can do: per-person description, adoption counts, or practices worth spreading (`modes/compare.md`).
+- Describe, do not grade. If the question asks for a ranking of people ("who is the best", "who uses it least"), say that `ask` does not rank people (the report page shows each person's share of the work), and offer what it can do: per-person description, adoption counts, or practices worth spreading (`modes/compare.md`).
 - Per-person numbers are fine as description. List people in the order the output gives.
 - Episode objectives and summaries are manager-safe by design. Still, do not paste long lists of them; summarize.
 - Sensitive work exists only as counts. Do not speculate about it.

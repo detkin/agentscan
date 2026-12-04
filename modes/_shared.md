@@ -12,8 +12,9 @@ Read this before any other mode file.
 
 ## How to describe people
 
-- Describe, do not grade. The goal is to find what works and spread it.
-- No rankings, no "behind", no comparisons of one named person against another.
+- The goal is to find what works and spread it.
+- The report (`modes/report.md`) is the one place people are compared: shares of the work, ordered by share, a counted "well below team average" flag, and per-person strengths and ideas to improve grounded in the numbers. Everywhere else, describe: no rankings, no "behind", no comparison of one named person against another.
+- Never invent a score, tier or leaderboard, in any output.
 - Every number comes from script output. If the data is thin, say so.
 
 ## How to read sessions

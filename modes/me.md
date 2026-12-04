@@ -120,6 +120,16 @@ How to fill each section:
 - No prompt text. You have not read any in this mode, and the report must not contain any.
 - This report may name projects and tools because it is private. Say so if the user asks to send it to someone, and offer `share` instead once that mode is ready.
 
+## The HTML page
+
+After the markdown report, render the same window as a page:
+
+```bash
+python3 scripts/agentscan.py report me --period 2026-11 --json      # or --since 90d
+```
+
+It uses the team report's layout (`templates/report.html`) for one person: totals, the work breakdown chart, workflows and work types that expand to their sessions, the month's suggestions as recommendations, and the skills, MCP servers, sources and coverage behind them. Every number on it is counted from the local episodes, summaries and coverage. It is written to `local/reports/html/`, with an `index.html` listing every private page; nothing on it is published. Give the user `path` and `index`.
+
 ## Afterwards
 
-Give the user the path of the report and a three-line summary of it. Do not paste the whole report into the conversation unless they ask.
+Give the user the path of the report and of the page, and a three-line summary of the report. Do not paste the whole report into the conversation unless they ask.

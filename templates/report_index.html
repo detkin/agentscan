@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title><!--AGENTSCAN_TITLE--></title>
+<style>
+/*AGENTSCAN_CSS*/
+.rows { display: flex; flex-direction: column; gap: 8px; }
+.rrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 1px solid var(--line);
+  background: var(--surface); border-radius: 6px; padding: 12px 16px; color: var(--text); }
+.rrow:hover { background: var(--soft); text-decoration: none; }
+.rmain { min-width: 0; flex: 1; }
+.rtitle { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
+.mix { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.mixbar { display: flex; height: 6px; width: 128px; overflow: hidden; border-radius: 4px; background: var(--soft); }
+.mixtext { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rperiod { font-size: 13px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pager { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; font-size: 13px; color: var(--muted); }
+.pager button { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; }
+.pager button[disabled] { opacity: .4; cursor: default; }
+h2.group { margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+</style>
+</head>
+<body>
+<main class="wrap" id="app"><noscript>This page needs JavaScript to render.</noscript></main>
+<script type="application/json" id="index-data">/*AGENTSCAN_DATA*/</script>
+<script>
+"use strict";
+// The list of reports, newest first, a page at a time (Pulse's AI Insights report list).
+(function () {
+  var DATA = JSON.parse(document.getElementById("index-data").textContent);
+  var PAGE = 20, page = 0;
+  var COLORS = {"claude-code": "#3b82f6", "claude-cowork": "#6366f1", "codex": "#a855f7"};
+  var LABELS = {"claude-code": "Claude Code (CLI)", "claude-cowork": "Claude Cowork", "codex": "Codex"};
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      var v = attrs[k];
+      if (v === null || v === undefined || v === false) return;
+      if (k === "class") el.className = v; else if (k === "text") el.textContent = v;
+      else if (k.slice(0, 2) === "on") el.addEventListener(k.slice(2), v); else el.setAttribute(k, v);
+    });
+    for (var i = 2; i < arguments.length; i++) {
+      var c = arguments[i];
+      if (c === null || c === undefined || c === false) continue;
+      (Array.isArray(c) ? c : [c]).forEach(function (x) { if (x) el.appendChild(typeof x === "string" ? document.createTextNode(x) : x); });
+    }
+    return el;
+  }
+  function fmt(iso) { return iso ? new Date(iso).toLocaleDateString(undefined, {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"}) : ""; }
+  function mix(sources) {
+    var byTools = sources.some(function (s) { return s.tool_calls > 0; });
+    var total = sources.reduce(function (a, s) { return a + (byTools ? s.tool_calls : s.episodes); }, 0);
+    if (!total) return [];
+    return sources.map(function (s) { return {source: s.source, pct: Math.round((byTools ? s.tool_calls : s.episodes) / total * 100)}; });
+  }
+  function row(r) {
+    var m = mix(r.sources || []);
+    return h("a", {"class": "rrow", href: r.href}, h("div", {"class": "rmain"},
+      h("div", {"class": "rtitle"}, h("span", {text: r.title || "AI Insight report"}),
+        h("span", {"class": "badge c-gray", text: r.kind === "individual" ? "Individual" : "Team"}),
+        r.people.length ? h("span", {"class": "badge c-gray", title: r.people.join("\n"), text: "👥 " + r.people.length + " subject" + (r.people.length === 1 ? "" : "s")}) : null),
+      m.length ? h("div", {"class": "mix"}, h("div", {"class": "mixbar"}, m.map(function (s) {
+        return h("div", {style: "width:" + s.pct + "%;background:" + (COLORS[s.source] || "#9ca3af"), title: (LABELS[s.source] || s.source) + " " + s.pct + "%"});
+      })), h("span", {"class": "mixtext", text: m.map(function (s) { return (LABELS[s.source] || s.source) + " " + s.pct + "%"; }).join(" · ")})) : null),
+      h("span", {"class": "rperiod", text: fmt(r.period_start) + " – " + fmt(r.period_end)}));
+  }
+  function draw() {
+    var root = document.getElementById("app");
+    root.textContent = "";
+    var reports = DATA.reports.slice().sort(function (a, b) { return (b.generated_at || "").localeCompare(a.generated_at || ""); });
+    var pages = Math.max(1, Math.ceil(reports.length / PAGE));
+    page = Math.min(page, pages - 1);
+    var shown = reports.slice(page * PAGE, page * PAGE + PAGE);
+    root.appendChild(h("div", {"class": "crumbs", text: "agentscan / AI Insights"}));
+    root.appendChild(h("div", {style: "margin-bottom:24px"}, h("h1", {text: "AI Insights Reports"}),
+      h("p", {"class": "subtitle", text: DATA.subtitle || ""})));
+    if (!reports.length) {
+      root.appendChild(h("div", {"class": "alert blue"}, h("b", {text: "No reports yet"}), DATA.empty || ""));
+      return;
+    }
+    root.appendChild(h("div", {"class": "rows"}, shown.map(row)));
+    if (pages > 1) {
+      root.appendChild(h("div", {"class": "pager"},
+        h("button", {text: "← Newer", disabled: page === 0 ? "disabled" : null, onclick: function () { page -= 1; draw(); }}),
+        h("span", {text: "Page " + (page + 1) + " of " + pages + " · " + reports.length + " reports"}),
+        h("button", {text: "Older →", disabled: page >= pages - 1 ? "disabled" : null, onclick: function () { page += 1; draw(); }})));
+    }
+  }
+  draw();
+})();
+</script>
+</body>
+</html>

@@ -103,7 +103,7 @@ If that trade is wrong for you, choose "collect and analyze only", which keeps y
 
 ## Team reports
 
-A reader's report is stored in the vault encrypted to the `all` key, so readers of `all` and the report's author can open it. Reports describe and do not grade: people are listed alphabetically and no output ranks them.
+A reader's report is stored in the vault encrypted to the `all` key, so readers of `all` and the report's author can open it. A report compares people on counted work only: each person's share, ordered by share, a counted low-usage flag, and strengths and ideas to improve written from the numbers. No output invents a score or tier.
 
 A reader may also store a team version that everyone with repository access can read, unencrypted. Two rules apply to it:
 

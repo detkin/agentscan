@@ -60,7 +60,7 @@ A folder or a private git repository. See `docs/PLAN.md` for the full layout.
 | `people/{person}/episodes` | Yes | Objective, summary, stats, tools, skills, MCP server names | Prompt text, file paths, secrets, sensitive episodes |
 | `people/{person}/summaries` | Yes | Per-period summary document | The same exclusions |
 | `people/{person}/inventory.json` | Yes | Names of installed skills, commands, agents, MCP servers | Their contents or configuration |
-| `reports/` | Yes, except an optional `team.md`, which is refused when fewer than four people published in the period unless the reader accepts that | Cross-person analysis | Rankings of people |
+| `reports/` | Yes, except an optional `team.md`, which is refused when fewer than four people published in the period unless the reader accepts that | Cross-person analysis: shares of the work, ordered by share, with strengths and ideas to improve | Scores, tiers or leaderboards |
 | `memory/`, `trends/` | Yes | Durable facts, detected trends | Raw prompt text |
 | `.agentscan/audit/` | No | Who published or generated what, when, and whether a publish was approved by hand or went out under standing consent | Content |
 
