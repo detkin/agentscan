@@ -82,10 +82,11 @@ age_install_hint() {
 # one before it. Without them, collect and analyze work and publishing or reading a vault does not.
 # age 1.3 added the post-quantum keys (age1pq1...) that current age makes; an older age cannot open them.
 age_too_old() {
-  v=$(age --version 2>/dev/null | sed -n 's/^v\{0,1\}\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -n 1)
+  v=$(age --version 2>/dev/null | sed -n 's/^v\{0,1\}\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1.\2/p' | head -n 1)
   [ -n "$v" ] || return 1
-  set -- $v
-  [ "$1" -lt 1 ] || { [ "$1" -eq 1 ] && [ "$2" -lt 3 ]; }
+  major=${v%%.*}
+  minor=${v#*.}
+  [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 3 ]; }
 }
 
 check_tools() {
