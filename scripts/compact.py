@@ -23,7 +23,8 @@ MESSAGE = ("chore: compact vault history\n\n"
 
 
 def compact(cfg=None):
-    """Compact the configured vault. Returns {org, commits_before, commits_after}."""
+    """Compact the configured vault. Returns {commits_before, commits_after}: `commits_before` is the
+    history's length before this command, the number its audit line records."""
     cfg = cfg if cfg is not None else config_mod.load()
     config_mod.identity(cfg)
     vault = open_vault(cfg)
@@ -39,5 +40,5 @@ def compact(cfg=None):
     before = vault.history_length()
     rel = audit.append(vault, "vault.compact", "", {"commits_before": before})
     vault.commit("chore: record a compaction of the vault history", [rel])
-    replaced = vault.compact(MESSAGE)
-    return {"commits_before": replaced or before, "commits_after": 1}
+    vault.compact(MESSAGE)
+    return {"commits_before": before, "commits_after": 1}
