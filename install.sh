@@ -5,7 +5,8 @@
 #   sh install.sh [--dir PATH] [--ref REF] [--from PATH] [--dry-run] [--no-path] [--add-to-path] [--agents a,b]
 #
 # What it does, and nothing else:
-#   1. checks for git and Python 3.9 or newer;
+#   1. checks for git and Python 3.9 or newer, and says how to install age (encryption) and a recent
+#      OpenSSH (key signatures) when they are missing; collecting and analysing work without them;
 #   2. clones the repository into one fixed app directory (or fast-forwards the copy already there);
 #   3. runs `agentscan.py install` from that directory, which links the skill for the coding agents
 #      on this machine and puts an `agentscan` command in ~/.local/bin.
@@ -62,6 +63,41 @@ find_python() {
     fi
   done
   return 1
+}
+
+# The command that installs age on this machine, or "" when none is known. Never run: this script does
+# not use sudo, so it only tells you.
+age_install_hint() {
+  if command -v brew >/dev/null 2>&1; then printf 'brew install age'
+  elif command -v apt-get >/dev/null 2>&1; then printf 'sudo apt-get install age'
+  elif command -v dnf >/dev/null 2>&1; then printf 'sudo dnf install age'
+  elif command -v pacman >/dev/null 2>&1; then printf 'sudo pacman -S age'
+  elif command -v apk >/dev/null 2>&1; then printf 'sudo apk add age'
+  elif command -v port >/dev/null 2>&1; then printf 'sudo port install age'
+  elif command -v winget >/dev/null 2>&1; then printf 'winget install --id FiloSottile.age'
+  fi
+}
+
+# age encrypts everything shared; ssh-keygen 8.1 or newer (-Y) checks that a new key is signed by the
+# one before it. Without them, collect and analyze work and publishing or reading a vault does not.
+check_tools() {
+  if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
+    say "  age:           $(command -v age)"
+  else
+    hint=$(age_install_hint)
+    say "  age:           not found. It encrypts what you share and is needed to publish or read a vault."
+    if [ -n "$hint" ]; then
+      say "                 Install it with: $hint"
+    else
+      say "                 Install it from https://github.com/FiloSottile/age#installation"
+    fi
+  fi
+  if command -v ssh-keygen >/dev/null 2>&1 && ssh-keygen -Y 2>&1 | grep -q -- '-Y sign'; then
+    say "  ssh-keygen:    $(command -v ssh-keygen)"
+  else
+    say "  ssh-keygen:    missing or older than OpenSSH 8.1. It checks that a vault's new keys are signed"
+    say "                 by the old ones; install a current OpenSSH before joining a vault."
+  fi
 }
 
 is_checkout() {
@@ -194,6 +230,7 @@ main() {
   say "  app directory: $APP"
   say "  source:        $SOURCE ($REF)"
   say "  python:        $PYTHON"
+  check_tools
 
   if [ -e "$APP" ] && ! is_checkout "$APP"; then
     if [ -d "$APP" ] && [ -z "$(ls -A "$APP" 2>/dev/null)" ]; then

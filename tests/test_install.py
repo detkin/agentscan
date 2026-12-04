@@ -341,6 +341,21 @@ class InstallShTest(InstallCase):
         self.assertEqual(read(self.launcher), "#!/bin/sh\necho mine\n")
         self.assertFalse(os.path.lexists(self.home(".agents")))
 
+    def test_missing_age_is_explained_and_does_not_stop_the_install(self):
+        tools = os.path.join(self.tmp, "no-age-bin")
+        os.makedirs(tools)
+        for name in ("sh", "dirname", "id", "pwd", "cat", "ls", "git", "grep", "mkdir", "rm", "cp", "mv", "basename"):
+            found = shutil.which(name)
+            if found:
+                os.symlink(found, os.path.join(tools, name))
+        with open(os.path.join(tools, "brew"), "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(tools, "brew"), 0o755)
+        out = self.install("--dry-run", env=self.env(PATH=tools))
+        self.assertIn("age:           not found", out)
+        self.assertIn("Install it with: brew install age", out)
+        self.assertIn("ssh-keygen:    missing or older than OpenSSH 8.1", out)
+
     def test_missing_python_or_git_stops_with_a_clear_message(self):
         empty = os.path.join(self.tmp, "empty-bin")
         os.makedirs(empty)

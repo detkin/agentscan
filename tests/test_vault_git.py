@@ -365,3 +365,26 @@ class TimeoutTest(GitVaultCase):
                 vault.sync()
             self.assertFalse(os.path.exists(vault.root))
             self.assertEqual([n for n in os.listdir(os.path.dirname(vault.root)) if "cloning" in n], [])
+
+
+@needs_git
+class PartialCloneTest(TempHomeCase):
+
+    def test_a_clone_fetches_only_the_files_it_checks_out(self):
+        remote = bare_repo(self.tmp)
+        # GitHub and GitLab serve partial clones; a bare repository needs it switched on.
+        subprocess.run(["git", "-C", remote, "config", "uploadpack.allowFilter", "true"], check=True)
+        writer = GitVault("file://" + remote)
+        writer.sync()
+        for n in range(3):
+            writer.write("people/x/episodes/2026-11.jsonl.age", os.urandom(4096) + bytes([n]))
+            writer.commit("v%d" % n, ["people/x/episodes/2026-11.jsonl.age"])
+        reader = GitVault("file://" + remote + "/")
+        reader.sync()
+        filtered = subprocess.run(["git", "-C", reader.root, "config", "remote.origin.partialclonefilter"],
+                                  capture_output=True, text=True).stdout.strip()
+        self.assertEqual(filtered, "blob:none")
+        missing = subprocess.run(["git", "-C", reader.root, "rev-list", "--objects", "--all", "--missing=print"],
+                                 capture_output=True, text=True).stdout
+        self.assertEqual(len([line for line in missing.splitlines() if line.startswith("?")]), 2)
+        self.assertEqual(len(reader.read("people/x/episodes/2026-11.jsonl.age")), 4097)

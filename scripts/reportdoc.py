@@ -6,6 +6,10 @@ category and the work type descriptions. The same shape serves a person's privat
 reader's team report, which only adds people, team and role sections.
 
 Shares are weighted by tool calls, or by episodes when the records hold no tool calls at all.
+
+Each episode is written once, in the top-level `episodes` table; every card's `evidence` lists ids into
+it, and the team and role sections carry only their own counts and card lists. The page stays the size
+of the data it shows rather than growing with every section that shows the same episode.
 """
 
 import datetime
@@ -45,8 +49,9 @@ def _ep_ref(row, names):
 
 
 def _evidence(rows, names):
+    """The ids of the newest episodes behind a card, and how many more there are."""
     newest = sorted(rows, key=lambda r: r.get("started") or "", reverse=True)
-    return [_ep_ref(r, names) for r in newest[:EVIDENCE_LIMIT]], max(0, len(newest) - EVIDENCE_LIMIT)
+    return [r.get("id") or "" for r in newest[:EVIDENCE_LIMIT]], max(0, len(newest) - EVIDENCE_LIMIT)
 
 
 def _uses(row):
@@ -259,7 +264,8 @@ def report(meta, people, rows, summaries, coverage_lines, authored=None, thin=()
         role_sections.append({"category": category, "people": [names[m] for m in members],
                               "doc": doc(mine, sums, names, days, thin, descriptions)})
     out = doc(rows, summaries, names, days, thin, descriptions)
-    out.update({"meta": meta, "people": sections, "team_sections": team_sections, "role_sections": role_sections,
+    out.update({"meta": meta, "episodes": dict((r.get("id") or "", _ep_ref(r, names)) for r in rows),
+                "people": sections, "team_sections": team_sections, "role_sections": role_sections,
                 "comparison": _comparison(authored.get("comparison"), names),
                 "recommendations": _recommendations(authored.get("recommendations"), names),
                 "coverage": coverage(coverage_lines, meta["period_start"], meta["period_end"])})

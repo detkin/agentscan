@@ -18,6 +18,7 @@ import readers
 import schema
 import teams as team_names
 import scopekeys
+import store
 from errors import UserError
 from vault import layout, open_vault
 
@@ -76,7 +77,7 @@ def _open(vault, rel, key):
         return data
     if not key:
         raise agecrypt.CryptError("no reader key")
-    return key.decrypt(data)
+    return store.unpack(key.decrypt(data))
 
 
 def _put(root, rel, data):

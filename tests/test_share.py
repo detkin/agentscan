@@ -17,6 +17,7 @@ import paths
 import schema
 import scopekeys
 import share
+import store
 import validate as gate
 from vault import layout, open_vault
 
@@ -640,7 +641,7 @@ class SharePublishPathTest(ShareCase):
             self.assertNotEqual(vault_tree[name], plain)
             self.assertNotIn(b"CSV export", vault_tree[name])
             vault = open_vault(config.load())
-            self.assertEqual(scopekeys.Keyring(vault, reader_key).decrypt(vault_tree[name]), plain)
+            self.assertEqual(store.unpack(scopekeys.Keyring(vault, reader_key).decrypt(vault_tree[name])), plain)
             with self.assertRaises(agecrypt.CryptError):
                 scopekeys.Keyring(vault, other_key).decrypt(vault_tree[name])
             with self.assertRaises(agecrypt.CryptError):          # encrypted to the scope key, not to Rae's own

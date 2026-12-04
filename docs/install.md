@@ -27,7 +27,7 @@ What it does, in order:
 3. Writes a launcher, `~/.local/bin/agentscan`, so that `agentscan doctor` works from any folder.
 4. Prints everything it created. The same list is kept in `~/.local/share/agentscan/install.json`.
 
-It does not install `age` or `ssh-keygen`. Both are needed only for a team vault, and the script says how to get them when they are missing (`brew install age` on macOS, your distribution's `age` package on Linux).
+It does not install `age` or `ssh-keygen`, but it checks for both and, when one is missing, prints the command that installs it on your machine (`brew install age`, `sudo apt-get install age`, and so on). Both are needed only to publish to or read a vault; collecting and analysing work without them.
 
 Options, all of them optional:
 

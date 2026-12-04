@@ -246,8 +246,14 @@
     var tags = on ? h("div", {"class": "tags"}, list.map(function (x) { return badge(cls, prefix + x); })) : null;
     return {chip: chip, tags: tags};
   }
-  function evidenceList(items, more) {
-    if (!items || !items.length) return h("div", {"class": "empty", text: "No session drill-down available."});
+  // A card lists episode ids into DATA.episodes; pages saved before that embedded the episodes themselves.
+  function episodesOf(items) {
+    return (items || []).map(function (e) { return typeof e === "string" ? (DATA.episodes || {})[e] : e; })
+      .filter(Boolean);
+  }
+  function evidenceList(ids, more) {
+    var items = episodesOf(ids);
+    if (!items.length) return h("div", {"class": "empty", text: "No session drill-down available."});
     return h("div", null, h("p", {"class": "sub", text: "Sessions"}), h("div", {"class": "ev"}, items.map(function (e) {
       return h("div", {"class": "ev-row"}, h("div", {style: "min-width:0"}, h("div", {"class": "ev-obj", text: e.objective || "(unclassified)"}),
         e.summary ? h("div", {"class": "ev-sum", text: e.summary}) : null,

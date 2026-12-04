@@ -4,6 +4,7 @@ Nothing here commits: every write returns the vault path it wrote, and the calle
 collected paths to `vault.commit(message, paths)` once.
 """
 
+import gzip
 import json
 import os
 
@@ -40,6 +41,22 @@ def shared_recipients(vault, cfg, scopes_doc=None, readers_doc=None):
     return sorted(keys)
 
 
+GZIP_MAGIC = b"\x1f\x8b"
+
+
+def pack(plaintext):
+    """What goes inside an encrypted record: the plaintext, gzipped. Ciphertext does not compress and
+    git cannot delta it, so this is the only place a record gets smaller. mtime is fixed so the same
+    plaintext packs to the same bytes."""
+    return gzip.compress(bytes(plaintext), compresslevel=9, mtime=0)
+
+
+def unpack(data):
+    """The plaintext of a decrypted record. Records written before packing are plain JSON or text, which
+    never starts with the gzip magic bytes, so they come back as they are."""
+    return gzip.decompress(data) if data[:2] == GZIP_MAGIC else data
+
+
 def _write(vault, rel, plaintext, recipients):
     """Encrypt to `recipients` and write `rel`.age. With none: a path vault that has no readers at all
     gets the clear file; anything else is an error."""
@@ -47,7 +64,7 @@ def _write(vault, rel, plaintext, recipients):
         raise TypeError("plaintext must be bytes")
     clear_rel, age_rel = layout.clear(rel), layout.encrypted(rel)
     if recipients:
-        vault.write(age_rel, agecrypt.encrypt(bytes(plaintext), recipients))
+        vault.write(age_rel, agecrypt.encrypt(pack(plaintext), recipients))
         vault.remove(clear_rel)
         return age_rel
     if vault.kind != "path" or readers.load(vault)["readers"]:
@@ -115,8 +132,8 @@ def read_decrypted(vault, rel, identity_path=None, keyring=None):
     data = vault.read(rel)
     ring = keyring if keyring is not None else scopekeys.Keyring(vault, identity_path)
     if ring.identity is None:
-        return agecrypt.decrypt(data, identity_path)      # raises the "no reader key" error
-    return ring.decrypt(data)
+        return unpack(agecrypt.decrypt(data, identity_path))      # raises the "no reader key" error
+    return unpack(ring.decrypt(data))
 
 
 def write_status(vault, cfg, periods, last_published=None):

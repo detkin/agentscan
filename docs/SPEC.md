@@ -235,7 +235,7 @@ A person who uses agentscan has one copy of this repository at a fixed place, th
 
 `install.json` (indent 1, sorted keys): `version` (1), `app`, `ref`, `installed_at`, `updated_at`, `python`, `copy`, `agents` (the `--agents` choice, or empty for all), `launcher` (`path`, `created_dirs`; null when not installed or not ours), `path_entry` (`file`, `line`, `created_file`; null when no line was added), `links` (per entry: `id`, `label`, `path`, `method` = `symlink` or `copy`, `target`, `sha256` for a copy, `created_dirs`). The app is the copy the command runs from, so `install.json` is read at `<that copy>/../install.json` and counts only when its `app` names that copy.
 
-`install.sh [--dir PATH] [--ref REF] [--from PATH] [--dry-run]` plus every flag of `install`, which it passes on. It needs git and Python 3.9 or newer (`AGENTSCAN_PYTHON` names one), stops when either is missing, never runs sudo, clones `AGENTSCAN_REPO_URL` (default: this repository on GitHub) at `--ref` (default `main`), and fast-forwards an existing checkout or stops when that checkout has local changes. `--from PATH` clones a local checkout and lays that checkout's uncommitted files on top (listed in `<app>/.git/agentscan-overlay`, taken out again before the next update). It then runs `agentscan.py install --here --ref REF`.
+`install.sh [--dir PATH] [--ref REF] [--from PATH] [--dry-run]` plus every flag of `install`, which it passes on. It needs git and Python 3.9 or newer (`AGENTSCAN_PYTHON` names one), stops when either is missing, checks for `age`, `age-keygen` and an `ssh-keygen` with `-Y` and, when one is missing, prints the command that installs it on this machine (`brew`, `apt-get`, `dnf`, `pacman`, `apk`, `port` or `winget`, else the age project page) and carries on, since collecting and analysing work without them; it never runs sudo, clones `AGENTSCAN_REPO_URL` (default: this repository on GitHub) at `--ref` (default `main`), and fast-forwards an existing checkout or stops when that checkout has local changes. `--from PATH` clones a local checkout and lays that checkout's uncommitted files on top (listed in `<app>/.git/agentscan-overlay`, taken out again before the next update). It then runs `agentscan.py install --here --ref REF`.
 
 Rules:
 
@@ -458,13 +458,15 @@ people/{person}/coverage/YYYY-MM.jsonl.age      month = the window's `captured_e
 people/{person}/episodes/YYYY-MM.jsonl.age      month = the episode's `started`
 people/{person}/summaries/{period}.json.age
 people/{person}/inventory.json.age
-reports/{id}/report.json.age  report.md.age  [team.md clear, optional]
+reports/{id}/report.json.age  report.md.age  report.html.age  [team.md clear, optional]
 memory/facts.jsonl.age
 trends/YYYY-MM.jsonl.age             month = the trend's `created`; its status changes go to the same file
 .agentscan/audit/YYYY-MM.jsonl       month = the event's `ts`                   [clear]
 .github/CODEOWNERS                   written by `vault init` for git vaults: how to protect readers.json and keys/, as comments
 .gitattributes                       `.agentscan/audit/*.jsonl merge=union`
 ```
+
+Every record under `people/` and `reports/`, and the facts and trends files, is gzipped before it is encrypted (`store.pack`): ciphertext does not compress, and git cannot delta one encrypted version against the next, so this is the only point where a record can get smaller. A reader gunzips after decrypting whenever the plaintext starts with the gzip magic bytes; a record written before packing is plain JSON or text and is read as it is. Key wraps under `keys/` are not packed. A git vault is a partial clone (git's blob:none filter): every commit, but file contents only for the version checked out, so a new reader or publisher does not download every month anyone ever republished; git fetches an old version on demand (`introduced` reads the history of `keys/scopes.json`). The server has to allow it (GitHub and GitLab do; a bare repository needs `uploadpack.allowFilter`), and without it the clone is a full one.
 
 `{scope}` in a path is the scope's name with every run of characters outside `[a-z0-9]` as one dash; two scopes that would share a folder (`data_eng` and `data-eng`) are refused. An entry in `keys/scopes.json` may carry `retired` (a time), `lost` (declared lost by `readers recover`), `recovered` (started by `readers recover`, without the key before it) and `follows_retired` (made for a scope whose last generation had been retired, so it opens nothing published before). `{reader}` is the person slug of the reader's email.
 

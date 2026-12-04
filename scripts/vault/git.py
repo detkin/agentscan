@@ -128,7 +128,10 @@ class GitVault(Vault):
         building = "%s.cloning-%d" % (self.root, os.getpid())
         shutil.rmtree(building, ignore_errors=True)
         try:
-            self._git("clone", "-q", self.url, building, cwd=os.path.dirname(self.root))
+            # A partial clone: every commit, but file contents only for the version checked out. Encrypted
+            # records do not delta, so the history of every month ever republished is most of a vault's
+            # size; git fetches an old version on demand (`introduced` reads keys/scopes.json history).
+            self._git("clone", "-q", "--filter=blob:none", self.url, building, cwd=os.path.dirname(self.root))
             os.replace(building, self.root)
         finally:
             shutil.rmtree(building, ignore_errors=True)
